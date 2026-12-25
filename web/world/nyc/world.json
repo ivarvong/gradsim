@@ -1261,102 +1261,39 @@
    ]
   },
   "imagery": {
-   "product": "USDA NAIP (National Agriculture Imagery Program) orthoimagery, natural colour bands 1-3",
-   "service": "https://imagery.nationalmap.gov/arcgis/rest/services/USGSNAIPImagery/ImageServer",
-   "requests": 12,
-   "licence": "Public domain (U.S. Government work, USDA FPAC-BC)",
-   "vintage": [
+   "product": "fused by bake/nyc_ground.py: luminance from lidar intensity, colour from orthophotography",
+   "parts": [
     {
-     "state": "NJ",
-     "year": 2023,
-     "resolution_m": 0.3,
-     "agency": "USDA",
-     "images": 17,
-     "dates": [
-      "2023-08-09",
-      "2023-08-20",
-      "2023-09-01"
-     ]
+     "product": "2017 New York City topobathymetric lidar, 1064 nm intensity",
+     "url": "https://noaa-nos-coastal-lidar-pds.s3.amazonaws.com/",
+     "licence": "Public domain (U.S. Government work, NOAA; City of New York)"
     },
     {
-     "state": "NY",
-     "year": 2019,
-     "resolution_m": 0.6,
-     "agency": "USDA",
-     "images": 33,
-     "dates": [
-      "2019-08-09",
-      "2019-08-30"
-     ]
+     "product": "USDA NAIP natural colour (the pyramid this one replaces)",
+     "licence": "Public domain (U.S. Government work, USDA FPAC-BC)"
+    },
+    {
+     "product": "New Jersey 2025 High Resolution Orthophotography",
+     "credit": "Source: NJ Office of Information Technology, Office of GIS",
+     "url": "https://njogis-imagery.s3.us-west-2.amazonaws.com/2025/cog/",
+     "licence": "public use, commercial use and redistribution without fee; derivative products named as such",
+     "changes": "resampled to 0.5 m, shadows lifted, print curve taken out, fused with the lidar"
     }
-   ],
-   "season": "leaf-on summer (July to September); the simulator's date may be any season",
-   "note": "no colour match (the region has no Connecticut part); the states' flights differ"
+   ]
   },
   "skyline": {
-   "footprints": {
-    "product": "FEMA / ORNL USA Structures (USA_Structures_View feature service)",
-    "service": "https://services2.arcgis.com/FiaPA4ga0iQKduv3/ArcGIS/rest/services/USA_Structures_View/FeatureServer/0/query",
-    "licence": "U.S. Government Works (data.gov)",
-    "count": 550599,
-    "image_dates": [
-     "2005-01-01",
-     "2025-10-22"
-    ],
-    "height_field": "NGA HEIGHT, 'Unverified'; used only where the lidar has no points"
-   },
    "lidar": {
-    "product": "USGS 3DEP lidar point cloud, EPT on AWS Open Data",
-    "licence": "Public domain (U.S. Government work)",
-    "near": {
-     "dataset": "NY_NewYorkCity",
-     "ept": "https://s3-us-west-2.amazonaws.com/usgs-lidar-public/NY_NewYorkCity/ept.json",
-     "depth": 7,
-     "nodes": 788,
-     "points_read": 82143029,
-     "laz_bytes": 561149280,
-     "gps_time_range": [
-      59739713.87945664,
-      82156556.9439826
-     ],
-     "flown": [
-      "2013-08-05",
-      "2014-04-21"
-     ],
-     "points_total_in_dataset": 4755025996,
-     "window": {
-      "south": 40.695,
-      "north": 40.77,
-      "west": -74.03,
-      "east": -73.925
-     },
-     "cell_m": 2.0
-    },
-    "far": {
-     "dataset": "NY_NewYorkCity",
-     "ept": "https://s3-us-west-2.amazonaws.com/usgs-lidar-public/NY_NewYorkCity/ept.json",
-     "depth": 5,
-     "nodes": 615,
-     "points_read": 55242659,
-     "laz_bytes": 475774388,
-     "gps_time_range": [
-      59739714.64176786,
-      82156556.9439826
-     ],
-     "flown": [
-      "2013-08-05",
-      "2014-04-21"
-     ],
-     "points_total_in_dataset": 4755025996,
-     "window": {
-      "south": 40.6,
-      "west": -74.1,
-      "north": 40.9219763768611,
-      "east": -73.75
-     },
-     "cell_m": 5.0
-    }
-   }
+    "product": "2017 NYC Topobathy Lidar (New York City Office of Technology and Innovation), distributed by NOAA Office for Coastal Management",
+    "bucket": "https://noaa-nos-coastal-lidar-pds.s3.amazonaws.com/",
+    "tiles": 1894,
+    "flown": [
+     "2017-05-03",
+     "2017-07-26"
+    ],
+    "licence": "Public domain"
+   },
+   "footprints": "as sources.skyline.footprints (USA Structures, NGA 2013 outlines): which cells belong to which building",
+   "towers": "bake/nyc_towers.json: every entry names its source"
   },
   "streets": {
    "product": "US Census Bureau TIGER/Line Shapefiles 2025, All Roads (county files), MTFCC S1400",
@@ -1425,6 +1362,20 @@
     }
    ],
    "use": "where street lights stand at night; their placement along each street is illustrative"
+  },
+  "city_ground": {
+   "products": [
+    "citysky",
+    "streetkind",
+    "water (the shore within 9 km of One World Trade Center)",
+    "objects (trees)",
+    "canopy"
+   ],
+   "product": "2017 New York City topobathymetric lidar (NOAA/NYC)",
+   "url": "https://noaa-nos-coastal-lidar-pds.s3.amazonaws.com/",
+   "licence": "Public domain",
+   "also": "New Jersey shore: New Jersey 2025 High Resolution Orthophotography, Source: NJ Office of Information Technology, Office of GIS; lines: TIGER/Line 2025; canopy in New Jersey: NLCD class",
+   "bake": "bake/nyc_ground.py"
   }
  },
  "notes": [
@@ -1434,9 +1385,9 @@
   "Shared with the Westchester region (one copy, in the parent directory): the DE440 ephemeris blocks and the star catalogue."
  ],
  "water": {
-  "file": "water-79cb3c4293eb.simvec.bin",
-  "sha256": "79cb3c4293eba4729e958eda156de0ab4bcd4c99b9cdba6a76f5bff35f770460",
-  "bytes": 128496,
+  "file": "water-c87ab8a52b24.simvec.bin",
+  "sha256": "c87ab8a52b24511947358bffe5297651e0e85f24a2bc663e4440425a1da21cca",
+  "bytes": 295780,
   "bounds": {
    "south": 40.6,
    "west": -74.1,
@@ -1444,8 +1395,8 @@
    "east": -73.75
   },
   "features": 77,
-  "rings": 395,
-  "points": 27037,
+  "rings": 430,
+  "points": 68729,
   "named": [
    "Baisley Pond",
    "Bowery Bay",
@@ -1493,7 +1444,21 @@
   "tolerance_m": 4.0,
   "heights": "ellipsoidal, from the hydro-flattened 3DEP tile (90th percentile of nodes 2 posts inside the shore)",
   "dropped_edge_islands": 5,
-  "polygons_below_min_area": 561
+  "polygons_below_min_area": 561,
+  "estuary": {
+   "a": [
+    0.44,
+    0.36,
+    0.56
+   ],
+   "bb": [
+    0.15,
+    0.128,
+    0.09
+   ],
+   "source": "CHOSEN: silt's flat backscatter (Babin et al. 2003 slopes) at 15 to 25 mg/l over phytoplankton and dissolved matter"
+  },
+  "shore": "within 9 km of One World Trade Center from the 2017 lidar and, in New Jersey, the 2025 photograph, 1.7 m tolerance (bake/nyc_ground.py shore)"
  },
  "roads": {
   "file": "roads-19e659c1b8d4.simvec.bin",
@@ -1625,40 +1590,48 @@
   }
  },
  "imagery": {
-  "file": "imagery-e08a5bd148d3.json",
-  "dir": "imagery-e08a5bd148d3",
-  "sha256": "e08a5bd148d3b117893184c477ee533ee548bd24239e824294e913cc123e17f3",
-  "bytes": 19336,
-  "tiles": 561,
-  "tile_bytes": 10094342,
+  "file": "imagery-82473f28b7cb.json",
+  "dir": "imagery-82473f28b7cb",
+  "sha256": "82473f28b7cb3306e0ab575f9ad2ccc7dd8794c8ef81f72db5dc20c99d440565",
+  "bytes": 78742,
+  "tiles": 2281,
+  "tile_bytes": 30487978,
   "levels": {
    "0": {
     "tiles": 1,
-    "bytes": 13776
+    "bytes": 13698
    },
    "1": {
     "tiles": 4,
-    "bytes": 60118
+    "bytes": 59484
    },
    "2": {
     "tiles": 16,
-    "bytes": 265418
+    "bytes": 253522
    },
    "3": {
     "tiles": 64,
-    "bytes": 1165114
+    "bytes": 1075778
    },
    "4": {
     "tiles": 256,
-    "bytes": 4968570
+    "bytes": 4460056
    },
    "5": {
-    "tiles": 128,
-    "bytes": 2256282
+    "tiles": 375,
+    "bytes": 5701030
    },
    "6": {
-    "tiles": 92,
-    "bytes": 1365064
+    "tiles": 492,
+    "bytes": 7024270
+   },
+   "7": {
+    "tiles": 563,
+    "bytes": 6820230
+   },
+   "8": {
+    "tiles": 510,
+    "bytes": 5079910
    }
   },
   "bounds": {
@@ -1707,45 +1680,50 @@
   }
  },
  "cityheight": {
-  "file": "cityheight-046fe087df5e.simhgt.bin",
-  "sha256": "046fe087df5e19ba1590ebb4b3caeb6f9d93b330a608f01af0b456d5e8489bb7",
-  "bytes": 2328065,
+  "file": "cityheight-61d9251ab45e.simhgt.bin",
+  "sha256": "61d9251ab45ea682231aa8c4a51a1ca25604221a9fbfc3f3558dba6c1c8d71ed",
+  "bytes": 1839538,
   "rows": 1681,
   "cols": 1681,
   "step_arcsec": 0.75,
   "encoding": "u16 x 0.25 m from -50 m, orthometric (NAVD88), row 0 south, differences along each row (mod 65536), zlib",
-  "contents": "max of bare ground, lidar class 1/17 surface (2 m and 5 m rasters) and every drawn part; for the scene's city shadows",
-  "max_m": 545.239990234375
+  "contents": "the highest of the bare ground and every part of the skyline's rings; for the scene's city shadows",
+  "max_m": 544.1983032226562
  },
  "skyline": {
+  "format": 2,
   "files": [
    {
-    "file": "skyline-1c7e2fbfb4be-0.simsky.bin",
-    "sha256": "1c7e2fbfb4bee1ed917781b6ef5def96becd68213b2496c8959c57f9505d9be0",
-    "bytes": 309140,
+    "file": "skyline-a417982fa097-0.simsky.bin",
+    "sha256": "a417982fa0970fcff6c875b761a8bfb34ed5a636e4b683f4e7307da148463e5e",
+    "bytes": 3751458,
     "ring": 0,
-    "parts": 4662
+    "parts": 58130,
+    "buildings": 12846
    },
    {
-    "file": "skyline-b36691009c09-1.simsky.bin",
-    "sha256": "b36691009c097ab4f57a385e5dc7a9fa15fb67f20613c3e192a111790797a2bb",
-    "bytes": 2125487,
+    "file": "skyline-78826c5ae274-1.simsky.bin",
+    "sha256": "78826c5ae274368e47158ac8805ac93d680b80c28da895d3d3ac99da81c24bd8",
+    "bytes": 11374689,
     "ring": 1,
-    "parts": 51983
+    "parts": 164547,
+    "buildings": 91207
    },
    {
-    "file": "skyline-d675bb087784-2.simsky.bin",
-    "sha256": "d675bb087784f96431b6a142f8b02ecdb77649ba87bd85c2f64e8af9332afb1d",
-    "bytes": 4983044,
+    "file": "skyline-e0fb1144d979-2.simsky.bin",
+    "sha256": "e0fb1144d9795ad7cfe6f7341690538ade6c18f432ac09a0eef14c4342fe7546",
+    "bytes": 14464689,
     "ring": 2,
-    "parts": 177372
+    "parts": 235264,
+    "buildings": 214360
    },
    {
-    "file": "skyline-4ca4d6dfd086-3.simsky.bin",
-    "sha256": "4ca4d6dfd086cf7065e31f675e67711dc1fa11a4f2fb355fe91abbfc4acc78df",
-    "bytes": 8814556,
+    "file": "skyline-731a4d1297cc-3.simsky.bin",
+    "sha256": "731a4d1297cc3b9e450406e139f232f66e5cf2857e76b5dc2fd1bf3a30a1e179",
+    "bytes": 10136476,
     "ring": 3,
-    "parts": 326485
+    "parts": 318435,
+    "buildings": 10165
    }
   ],
   "focus": {
@@ -1758,31 +1736,27 @@
    15000
   ],
   "stats": {
-   "footprints": 549945,
-   "lidar": 337335,
-   "nga": 87346,
-   "derived": 125203,
-   "tiers": 5867,
-   "spires": 69,
-   "bridge_parts": 4683,
-   "dropped": 61,
-   "bridge_towers": 102,
-   "despiked_cells": {
-    "above_560m": 841,
-    "spikes_5m": 14441
-   }
+   "twice": 7767,
+   "buildings": 636846,
+   "bodies": 719354,
+   "slanted": 29834,
+   "points": 5463461,
+   "plant": 39749,
+   "masts": 237,
+   "lofts": 2714,
+   "new": 27626,
+   "lidar_buildings": 256807,
+   "matched": 204,
+   "decks": 14274,
+   "towers": 135,
+   "parts": 776376,
+   "old_parts": 379694
   },
   "bounds": {
    "south": 40.6,
    "west": -74.1,
    "north": 40.95,
    "east": -73.75
-  },
-  "near_window": {
-   "south": 40.695,
-   "north": 40.77,
-   "west": -74.03,
-   "east": -73.925
   }
  },
  "streets": {
@@ -1802,5 +1776,58 @@
   "mtfcc": {
    "S1400": "Local Neighborhood Road, Rural Road, City Street"
   }
+ },
+ "citysky": {
+  "file": "citysky-6499969b56db.simgrid.bin",
+  "sha256": "6499969b56db591c2aec679476e35dce44982beb442fee0c8afa5702db1a253c",
+  "bytes": 1188844,
+  "rows": 2101,
+  "cols": 2101,
+  "step_arcsec": 0.6,
+  "encoding": "u8: share of the sky the pavement sees x 255 (32 steps), row 0 south, zlib",
+  "contents": "2017 lidar's hard surfaces, the region's cityheight where there is none"
+ },
+ "streetkind": {
+  "file": "streetkind-461722c5d5a5.simstk.bin",
+  "sha256": "461722c5d5a53c10b3f3e4a0a51126f6611c1293485e2c0caa20f9c206a50630",
+  "bytes": 57456,
+  "parts": 23793,
+  "points": 86899,
+  "of": [
+   "streets-54e29d734a33.simvec.bin",
+   "roads-19e659c1b8d4.simvec.bin"
+  ]
+ },
+ "objects": {
+  "file": "objects-38eb940f52f9.simobj.bin",
+  "sha256": "38eb940f52f963ca9fbe25835b25c1fd4e1b8e709d8367a9f6d44a81c05be05b",
+  "bytes": 600472,
+  "bounds": {
+   "south": 40.66581744896619,
+   "north": 40.76142585290144,
+   "west": -74.04713583167819,
+   "east": -73.94758164752787
+  },
+  "trees": 60000,
+  "evergreen": 0,
+  "tree_height_m": {
+   "median": 12.2,
+   "p95": 23.0
+  },
+  "buildings": 0
+ },
+ "canopy": {
+  "file": "canopy-188600e2f8ec.simgrid.bin",
+  "sha256": "188600e2f8ec3f70958725b8c1228348cd5a34ef36d6dcf16972b2dedf1a6a85",
+  "bytes": 1490368,
+  "rows": 1941,
+  "cols": 1475,
+  "cell_m": 20.0,
+  "mean_cover": 0.28
+ },
+ "bridges": {
+  "file": "bridges-0c82fb95aac3.json",
+  "sha256": "0c82fb95aac30a1c66ce4484d956b826e75e782e85a514c77d3bbcd0fb3a83fd",
+  "bytes": 13169
  }
 }

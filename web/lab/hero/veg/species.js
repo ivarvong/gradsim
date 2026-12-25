@@ -206,8 +206,9 @@ fn leafPigments(sp: Species, day: f32, treeOff: f32, sunny: f32, lr: f32, gene: 
   // left at leaf fall; they were kept whole until death). Anthocyanin is made only once chlorophyll is below ~70 % and
   // mostly in the sun (Lee 2003 Table 4: 1-2 on a 5-point scale in shade against 5 in sun).
   let keep = (1.0 - 0.93 * sen) * (1.0 - dead);
-  let chl = sp.pig.x * vigor * spring * sqrt(spring) * keep;
-  let car = sp.pig.y * mix(0.55, 1.0, spring) * pow(max(keep, 0.05), 0.27) * (1.0 - 0.9 * dead);
+  // A leaf just out is thin and yellow-green, not orange: its two pigments come in together, from about a fifth of the summer's (CHOSEN).
+  let chl = sp.pig.x * vigor * mix(0.22, 1.0, spring * sqrt(spring)) * keep;
+  let car = sp.pig.y * mix(0.2, 1.0, spring) * pow(max(keep, 0.05), 0.27) * (1.0 - 0.9 * dead);
   let anth = sp.pig.z * (gene * smoothstep(0.3, 0.9, sen) * mix(0.15, 1.0, sunny) * (1.0 - 0.6 * dead) + (1.0 - spring) * 0.35 * step(0.01, spring));
   o.load = vec4f(chl, car, anth, dead * sp.pig.w);
   // Leaf fall: a leaf's own day in the fall window; marcescent species hold a share of their dead leaves.

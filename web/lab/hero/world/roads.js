@@ -207,9 +207,10 @@ const inputOf = (ctx, shared) => {
       water: W && !F ? { x0: W.x0, z0: W.z0, dx: W.dx, dz: W.dz, size: W.size, mask: W.mask } : null } };
 };
 /** Begin the work in a worker (world/index.js: once the water is in, whose depths say where a road needs a bridge). */
-export const prepare = (ctx, shared) => prepareAsset("roads", inputOf(ctx, shared));
+export const prepare = (ctx, shared) => (ctx.world?.city ? null : prepareAsset("roads", inputOf(ctx, shared)));
 
 export default async function roadsPart(ctx, shared, prepared = null) {
+  if (ctx.world?.city) return null;      // a city's own photograph shows its streets, and city-streets.js lights them
   const { gpu, Q } = ctx, { device } = gpu;
   const style = roadStyle(ctx), C = style.classes, want = wantOf(Q);
   const made = await prepared ?? await makeRoads(inputOf(ctx, shared)), { segs, solids: M, beams: Bm, obstacleLamps, lamps: lampArr } = made;
@@ -231,7 +232,7 @@ export default async function roadsPart(ctx, shared, prepared = null) {
   const g0 = device.createBindGroup({ layout: bgl0, entries: [{ binding: 0, resource: { buffer: ctx.frameBuffer } }] });
   const g0s = ctx.shadowFrames.map((b) => device.createBindGroup({ layout: bgl0, entries: [{ binding: 0, resource: { buffer: b } }] }));
   const gU = device.createBindGroup({ layout: bglU, entries: [{ binding: 0, resource: { buffer: ubuf } }] });
-  const vbuf = (data) => { const b = device.createBuffer({ size: Math.max(16, Math.ceil(data.byteLength / 4) * 4), usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST }); device.queue.writeBuffer(b, 0, data); return b; };
+  const vbuf = (label, data) => { const b = device.createBuffer({ label, size: Math.max(16, Math.ceil(data.byteLength / 4) * 4), usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST }); device.queue.writeBuffer(b, 0, data); return b; };
   const ibuf = (data) => { const b = device.createBuffer({ size: Math.max(16, Math.ceil(data.byteLength / 4) * 4), usage: GPUBufferUsage.INDEX | GPUBufferUsage.COPY_DST }); device.queue.writeBuffer(b, 0, data); return b; };
   const inst = (n) => ({ arrayStride: n * 16, stepMode: "instance", attributes: Array.from({ length: n }, (_, k) => ({ shaderLocation: k, offset: k * 16, format: "float32x4" })) });
   const depthStencil = { format: "depth32float", depthWriteEnabled: true, depthCompare: "greater" };
@@ -247,21 +248,21 @@ export default async function roadsPart(ctx, shared, prepared = null) {
     // The box's far faces only (its axes are a left-handed set, so its outward faces wind clockwise).
     primitive: { topology: "triangle-list", cullMode: Q.get("roadcull") ?? "back", frontFace: "ccw" },
   });
-  const segBuf = vbuf(segs.data), boxIndex = ibuf(BOX_INDEX);
+  const segBuf = vbuf("road decals", segs.data), boxIndex = ibuf(BOX_INDEX);
 
   const solidMod = await shader(gpu, "road solids", SOLID_WGSL);
   const solidBuffers = [{ arrayStride: 40, attributes: [{ shaderLocation: 0, offset: 0, format: "float32x3" }, { shaderLocation: 1, offset: 12, format: "float32x3" }, { shaderLocation: 2, offset: 24, format: "float32x2" }, { shaderLocation: 3, offset: 32, format: "unorm8x4" }, { shaderLocation: 4, offset: 36, format: "unorm8x4" }] }];
   const solidLayout = device.createPipelineLayout({ bindGroupLayouts: [bgl0, bglU] });
   const solidPipe = await renderPipeline(device, { label: "road solids", layout: solidLayout, vertex: { module: solidMod, entryPoint: "vs", buffers: solidBuffers }, fragment: { module: solidMod, entryPoint: "fs", targets: gbTargets }, primitive: { topology: "triangle-list", cullMode: "none" }, depthStencil });
   const solidShadow = await renderPipeline(device, { label: "road solids shadow", layout: solidLayout, vertex: { module: solidMod, entryPoint: "vs", buffers: solidBuffers }, primitive: { topology: "triangle-list", cullMode: "none", ...unclipped }, depthStencil: shadowDepth });
-  const mv = vbuf(new Uint8Array(M.vertex)), mi = ibuf(M.index);
+  const mv = vbuf("road solids", new Uint8Array(M.vertex)), mi = ibuf(M.index);
   M.vertex = M.index = null;
 
   const beamMod = await shader(gpu, "road beams", BEAM_WGSL);
   const beamLayout = device.createPipelineLayout({ bindGroupLayouts: [bgl0] });
   const beamPipe = await renderPipeline(device, { label: "road beams", layout: beamLayout, vertex: { module: beamMod, entryPoint: "vs", buffers: [inst(3)] }, fragment: { module: beamMod, entryPoint: "fs", targets: gbTargets }, primitive: { topology: "triangle-strip", cullMode: "none" }, depthStencil });
   const beamShadow = await renderPipeline(device, { label: "road beams shadow", layout: beamLayout, vertex: { module: beamMod, entryPoint: "vsShadow", buffers: [inst(3)] }, primitive: { topology: "triangle-strip", cullMode: "none", ...unclipped }, depthStencil: shadowDepth });
-  const bb = vbuf(Bm.data);
+  const bb = vbuf("road beams", Bm.data);
   segs.data = Bm.data = null;
 
   // ---- lamps ----

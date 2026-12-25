@@ -1,5 +1,5 @@
 // Stands in for web/lab/hero/renderer.js when the flight page is run under node (test/support/page.mjs): a renderer that
-// draws nothing, and the scenery modules' names. Only flight-page.js is given this; every other module gets the real one.
+// draws nothing, and the scenery modules' names. Only flight-page.js and observer-page.js are given this; every other module gets the real one.
 import { localFrame } from "../../web/world.js";
 import { cameraIn, matricesOf, placed, sceneToW } from "../../web/lab/hero/view.js";
 

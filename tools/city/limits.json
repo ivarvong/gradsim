@@ -1,0 +1,42 @@
+{
+ "day": {
+  "black streets": 0.4190932059824805,
+  "blue streets": -3.6327046875,
+  "blue roofs": -6.25595546875,
+  "bare streets": 0.1,
+  "bare roofs": 0.1,
+  "no fine detail": 0.691873423541989,
+  "no air": 2.6848016357421876,
+  "washed out": 17.320037414550782,
+  "flat": 41.75443176269531,
+  "wrong buildings": 0.15563596785068512
+ },
+ "dusk": {
+  "black streets": 0.4190932059824805,
+  "blue streets": -3.6327046875,
+  "blue roofs": -6.25595546875,
+  "bare streets": 0.1,
+  "bare roofs": 0.1,
+  "no fine detail": 0.691873423541989,
+  "no air": 2.6848016357421876,
+  "dark towers": 0.08717072860717157,
+  "washed out": 17.320037414550782,
+  "flat": 21.42020690917969,
+  "wrong buildings": 0.15563596785068512
+ },
+ "night": {
+  "bare streets": 0.1,
+  "bare roofs": 0.1,
+  "no fine detail": 0.6519566479748623,
+  "dark towers": 0.08717072860717157,
+  "blazing streets": 0.3008901254462078,
+  "one colour of lamp": -1.3912651599645613,
+  "horizon ablaze": 2.579944910341501,
+  "dead blocks": 0.36889561077661714,
+  "washed out": 17.41479461669922,
+  "flat": 40.03634672546386,
+  "windows everywhere": 0.27285716827602324,
+  "dark avenues": 1.257236830729246
+ },
+ "wrong buildings, windows lit": 0.052586305886507034
+}

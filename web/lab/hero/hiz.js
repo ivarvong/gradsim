@@ -11,6 +11,7 @@
 //
 // Level 0 is half the render size (ceil); a texel of level k covers 2^(k+1) render pixels. Odd sizes take the extra
 // row or column into the last texel, so every level is conservative (no surface's footprint is lost).
+import { EARTH_R } from "./data/frame.js";
 import { tex } from "./gpu.js";
 
 /** Bind in a module's compute pass: hizT (texture_2d<f32>, every mip; r32float is unfilterable: textureLoad only) and
@@ -29,7 +30,7 @@ fn hizVisible(c: vec3f, r: f32) -> bool {
   var rel = c - hizU.eye.xyz;
   let d2 = dot(rel.xz, rel.xz);
   if (d2 > 4.0e8) { return true; }                      // past 20 km the curve is no longer the parabola: don't guess
-  rel.y -= d2 / (2.0 * 6371000.0);
+  rel.y -= d2 / (2.0 * ${EARTH_R.toFixed(1)});
   let cp = hizU.vp * vec4f(rel, 1.0);
   let near = hizU.eye.w;
   if (cp.w - r < near * 2.0) { return true; }            // touches the near plane or behind: no rectangle

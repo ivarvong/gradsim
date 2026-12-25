@@ -284,9 +284,10 @@ region's manifest lists and derives the rest from its terrain, photograph and la
 Outside a region the ground is the continental base (`web/world/conus/`). Products shared by regions (the DE440 blocks, the
 star catalogue) are kept once, in `web/world/`, and referenced as `../`.
 
-Watching the sky from a place, with New York's city and the Moon over it, was drawn by the WebGL2 renderer and went with
-it: a `?mode=observe` link says so and keeps its place, time and view (`web/webgpu.js`). `web/scene.js` still reads and
-writes those links. The Sun's, Moon's and stars' places are the vendored DE440 ephemeris's (`docs/almanac.md`).
+Watching the sky from a place: `?place=nyc` is New York from the 88th floor of One World Trade Center, with the lidar's city, lit
+windows and the Moon's own face over it; the airports can be watched from too. It is the flight's renderer with nothing flying
+(`web/observer-page.js`, `web/lab/hero/README.md` "The sky page"). A place with no region of its own (`place=conus`) says that it is not
+drawn (`web/webgpu.js`). The Sun's, Moon's and stars' places are the vendored DE440 ephemeris's (`docs/almanac.md`).
 
 ## Aircraft, cockpits and benchmark mode (slice 10, "assets")
 
