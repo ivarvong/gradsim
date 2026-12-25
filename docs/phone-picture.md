@@ -61,7 +61,7 @@ five steps) fail; the twelve drawings of `selftest.py` come out as they should.
   are 3 to 4 arc minutes on a phone.
 - **Bare trees** (`veg/impostor.js`): a twig is thinner than a texel of the tree's picture, and cut at half of one it fell into pieces that
   hung in the air. Wood is now drawn by its share of the pixel, a different draw each frame, which the temporal filter averages into a
-  crown one can see through. Leaves keep the half. Same memory; the cost in time is not measured. A faint grain is left in the crowns, most at the lowest step.
+  crown one can see through. Leaves keep the half. Same memory; the cost in time is not measured. A faint grain is left in the crowns at the lowest step.
 - **The SR-71 under a thumb** (`web/pilot.js` YOKES.sr71 `lift`): rolling at take-off power the pull is the key's (README, "Rotating with a thumb").
 - **Edges at rest** (`post.js`): at half size a pixel's own sample comes every fourth to eighth frame. The history now counts the samples it
   holds and weighs a new one against them, where a fixed share left the last two or three, a row of teeth.
