@@ -40,8 +40,9 @@ fn itm(c: vec3f) -> vec3f { return c / max(1.0 - luma(c), 1e-4); }
 fn toYCoCg(c: vec3f) -> vec3f { return vec3f(0.25 * c.r + 0.5 * c.g + 0.25 * c.b, 0.5 * c.r - 0.5 * c.b, -0.25 * c.r + 0.5 * c.g - 0.25 * c.b); }
 fn fromYCoCg(c: vec3f) -> vec3f { return vec3f(c.x + c.y - c.z, c.x + c.z, c.x - c.y - c.z); }
 
+const PANEL = 8.0;
 /** Catmull-Rom history fetch in 5 bilinear taps (Jimenez / Karis). */
-fn histCR(uv: vec2f) -> vec3f {
+fn histCR(uv: vec2f) -> vec4f {   // a: the most any of them holds there (whose history it is, below)
   let size = F.outRes.xy;
   let p = uv * size; let c = floor(p - 0.5) + 0.5; let f = p - c;
   let w0 = f * (-0.5 + f * (1.0 - 0.5 * f));
@@ -51,12 +52,16 @@ fn histCR(uv: vec2f) -> vec3f {
   let w12 = w1 + w2;
   let t0 = (c - 1.0) / size; let t3 = (c + 2.0) / size; let t12 = (c + w2 / w12) / size;
   var r = vec4f(0.0);
-  r += vec4f(textureSampleLevel(histT, lin, vec2f(t12.x, t0.y), 0.0).rgb, 1.0) * (w12.x * w0.y);
-  r += vec4f(textureSampleLevel(histT, lin, vec2f(t0.x, t12.y), 0.0).rgb, 1.0) * (w0.x * w12.y);
-  r += vec4f(textureSampleLevel(histT, lin, vec2f(t12.x, t12.y), 0.0).rgb, 1.0) * (w12.x * w12.y);
-  r += vec4f(textureSampleLevel(histT, lin, vec2f(t3.x, t12.y), 0.0).rgb, 1.0) * (w3.x * w12.y);
-  r += vec4f(textureSampleLevel(histT, lin, vec2f(t12.x, t3.y), 0.0).rgb, 1.0) * (w12.x * w3.y);
-  return max(r.rgb / r.a, vec3f(0.0));
+  let up = textureSampleLevel(histT, lin, vec2f(t12.x, t0.y), 0.0); let left = textureSampleLevel(histT, lin, vec2f(t0.x, t12.y), 0.0);
+  let mid = textureSampleLevel(histT, lin, vec2f(t12.x, t12.y), 0.0);
+  let right = textureSampleLevel(histT, lin, vec2f(t3.x, t12.y), 0.0); let down = textureSampleLevel(histT, lin, vec2f(t12.x, t3.y), 0.0);
+  r += vec4f(up.rgb, 1.0) * (w12.x * w0.y);
+  r += vec4f(left.rgb, 1.0) * (w0.x * w12.y);
+  r += vec4f(mid.rgb, 1.0) * (w12.x * w12.y);
+  r += vec4f(right.rgb, 1.0) * (w3.x * w12.y);
+  r += vec4f(down.rgb, 1.0) * (w12.x * w3.y);
+  let most = max(max(max(up.a, down.a), max(left.a, right.a)), mid.a);
+  return vec4f(max(r.rgb / r.a, vec3f(0.0)), select(mid.a, most, most > 1.0));
 }
 
 @fragment fn fs(i: FsOut) -> @location(0) vec4f {
@@ -73,7 +78,7 @@ fn histCR(uv: vec2f) -> vec3f {
   // Neighbourhood statistics and the closest depth's motion vector.
   var m1 = vec3f(0.0); var m2 = vec3f(0.0);
   var best = 0.0; var bestPx = c0;
-  var cur = vec3f(0.0); var wsum = 0.0;
+  var cur = vec3f(0.0); var wsum = 0.0; var soft = vec3f(0.0); var ssum = 0.0;
   for (var y = -1; y <= 1; y++) { for (var x = -1; x <= 1; x++) {
     let q = clamp(c0 + vec2i(x, y), vec2i(0), rsize - 1);
     let s = tm(textureLoad(hdrT, q, 0).rgb);
@@ -85,6 +90,7 @@ fn histCR(uv: vec2f) -> vec3f {
     let dv = (vec2f(q) + 0.5) - rp;
     let w = exp(-kernel * dot(dv, dv));
     cur += s * w; wsum += w;
+    let ws = exp(-0.8 * dot(dv, dv)); soft += s * ws; ssum += ws;
   } }
   cur /= max(wsum, 1e-4);
   let mean = m1 / 9.0; let sd = sqrt(max(m2 / 9.0 - mean * mean, vec3f(0.0)));
@@ -99,7 +105,16 @@ fn histCR(uv: vec2f) -> vec3f {
   let huv = i.uv - mv;
   var blend = F.proj.w;
   if (any(huv < vec2f(0.0)) || any(huv > vec2f(1.0)) || F.misc.y < 1.0) { blend = 1.0; }
-  var hist = toYCoCg(tm(histCR(huv)));
+  let old = histCR(huv);
+  // How many frames the world's history here holds, in the history's alpha (n / 64; the panel's own, and its rim's, is PANEL and up). What a turn brings in at
+  // the screen's edge, or from behind the compass, starts at none: each frame then weighs as much as any before it, and the first few are
+  // read softly, instead of one frame's own squares standing for the next twenty (they showed as a checkerboard along that edge).
+  var seen = select(0.0, old.a * 64.0, old.a <= 1.0 && blend < 1.0);
+  let rim = F.misc.z < 0.1 && best > F.misc.z / 1.6;
+  if (rim) { seen = 64.0; }   // the panel and its rim keep their own count (below)
+  blend = select(max(blend, 1.0 / (seen + 1.0)), 1.0, blend >= 1.0);
+  cur = mix(soft / max(ssum, 1e-4), cur, sat(seen / 6.0));
+  var hist = toYCoCg(tm(old.rgb));
   // Variance clip toward the neighbourhood mean.
   let g = 1.25 + 1.0 * sat(1.0 - length(mv * F.outRes.xy) * 0.5);
   let lo = mean - sd * g; let hi = mean + sd * g;
@@ -121,13 +136,13 @@ fn histCR(uv: vec2f) -> vec3f {
     blend *= mix(1.0, near, still * (1.0 - smoothstep(0.6, 1.0, F.proj.z)));
     if (low > 0.0) {
       let fresh = clamp(wsum * kernel / PI, 0.02, 4.0);
-      let before = min(textureSampleLevel(histT, lin, huv, 0.0).a, min(64.0, 8.0 / (F.proj.z * F.proj.z)));
+      let before = min(max(textureSampleLevel(histT, lin, huv, 0.0).a - PANEL, 1.0), min(64.0, 8.0 / (F.proj.z * F.proj.z)));
       blend = mix(blend, fresh / (before + fresh), low);
       held = mix(1.0, before + fresh, low);
     }
   }
   let outc = mix(h, cur, blend);
-  return vec4f(max(itm(outc), vec3f(0.0)), held);
+  return vec4f(max(itm(outc), vec3f(0.0)), select(min(seen + 1.0, 60.0) / 64.0, PANEL + held, panel || rim));
 }`;
 
 // ---- the camera's own uniform (post.js writes it every frame from S.camera) ----
