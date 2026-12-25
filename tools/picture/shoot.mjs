@@ -54,6 +54,13 @@ for (const name of views) {
     host.writePng(`${out}/${id}.png`, picture, [$("inst").real, $("c").real, buttons]);
     writeFileSync(`${out}/${id}.json`, JSON.stringify({ view: name, moving: !!VIEWS[name].moving, step, label: was.label, renderer: sim.renderer(), device: sim.device(), dpr, errors, ...await facts(sim, W, H) }));
     log(id, was.label, "frames", n + 1, unsettled().join() || "settled");
+    // The same moment without its trees: what the crowns hide is the difference (judge.py crowns).
+    if (VIEWS[name].moving) {
+      sim.layer("scenery", false);
+      for (let k = 0; k < 32; k++) { sim.scene(true); page.frames(1, 16.7); await scene.gpuContext.d.device.queue.onSubmittedWorkDone(); await wait(1); }
+      host.writePng(`${out}/${id}-treeless.png`, await host.readTexture(scene.gpuContext.d.device, scene.gpuContext.getCurrentTexture()), []);
+      sim.layer("scenery", true); log(id, "treeless");
+    }
   }
 }
 {

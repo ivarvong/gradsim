@@ -32,6 +32,8 @@ now, where each limit comes from, and what only a real phone can say.
 |---|---|---|---|
 | dots | patches of the window whose strongest period under 5 pixels stands out from its neighbours | 3 patches; chance under 1 in 100,000 a patch (Fisher 1929), contrast over 3 %, repeating in two directions (the second with at least 0.35 of the first's power) | a sharp eye sees 1 % (Campbell and Robson 1968); runway stripes and rows of trunks are real and repeat one way: they are counted apart, as stripes (0.3 at most). Half-faded trees whose dots run together reach 0.45 |
 | pieces | in the view drawn while the airplane flies: small dark bits with clear water or sky all round | 6 | bare trees flown past, twigs cut at half a texel: 11 on a phone, 18 or more on a laptop. Drawn by their share of the pixel: 0 and at most 4 |
+| crowns | in the same view, drawn with and without its trees: the share of the water's blue light that the bare trees on the bank hide, over a crown's height | 48 to 90 % | a row one or two trees deep hides 49 % in a photograph from the air (Central Park's reservoir, January 2014). Measured branch areas, 0.5 to 1.8 of the ground under the crown (Deak Sjöman 2015), make 48 to 90 % of our stand. The live trees hid 27 %, those cut by share alone 43 %: a veil. Now 69 % on a phone (72 at the lowest step) and 61 % on a laptop |
+| comb | in the same view, within 40 points of the compass and of the screen's edges: windows where lines or squares one drawn pixel wide stand 3 times above everything else as fine | 3 windows | what a turn brings into view started from one blocky frame: 25 windows. None in twelve pictures at rest. Elsewhere such stripes can be real (a runway's threshold bars) |
 | edges | how far a dial's rim wanders from a smooth curve, the middle one of the six | 0.15 pixel rms | unsmoothed steps leave 0.29, four samples a pixel 0.07; the eye lines edges up to 5 arc seconds (Westheimer 1979), about 0.15 of a phone's pixel at 32 cm |
 | small words | the height of the instruments' names at reading distance (on a laptop, at 60 cm, and on a phone on its side, the flight instruments' figures: the names have the close look) | 5 arc minutes | 20/20 vision (ISO 8596); 32.2 cm from Bababekova 2011; 460 pixels an inch |
 | faint words | the names' contrast against the dial's own figures; a name the yoke lies over (less than 0.1 like the artwork) is not asked | half | the resolution limit of ISO 12233 |
@@ -41,7 +43,7 @@ now, where each limit comes from, and what only a real phone can say.
 | missing, empty, errors | dials that can't be found, a window with nothing in it, errors while drawing | none | a black picture has no dots and no stair-steps: without these it passed |
 
 Proof that they tell good from bad: all four of the iPhone's screenshots and all 20 pictures drawn from the live build (four views at
-five steps) fail; the twelve drawings of `selftest.py` come out as they should.
+five steps) fail; the seventeen drawings of `selftest.py` come out as they should.
 
 ## What was changed
 
@@ -60,8 +62,16 @@ five steps) fail; the twelve drawings of `selftest.py` come out as they should.
 - **Names on the dials** (`cockpit/art.js`): 0.12 of the dial's radius, larger than the real ones (0.07 to 0.10). At the real size they
   are 3 to 4 arc minutes on a phone.
 - **Bare trees** (`veg/impostor.js`): a twig is thinner than a texel of the tree's picture, and cut at half of one it fell into pieces that
-  hung in the air. Wood is now drawn by its share of the pixel, a different draw each frame, which the temporal filter averages into a
-  crown one can see through. Leaves keep the half. Same memory; the cost in time is not measured. A faint grain is left in the crowns at the lowest step.
+  hung in the air. Wood is now drawn by its share of the pixel, a different draw each frame, which the temporal filter averages. Leaves keep the half.
+- **How much wood a bare tree has** (`veg/atlas.js` BARE, TWIG): our stems came to 0.05 to 0.3 of the ground under the crown, real ones to 0.5
+  to 1.8, and the twigs painted under the leaves went with the leaves. Each spray now has its bare twigs in the free channel of the normals'
+  atlas, 15 % of the card, which brings the trees to 0.36 to 1.55. They are grey brown, lit as the round things they are, under the open sky a
+  leafless crown lets in. Same memory. Counted at 440 x 796 in the treeline view, the trees'
+  pictures take 539 thousand texture reads a frame, from 449 (all we counted there, clouds included: 6.2 million, up 1 %), and twice the
+  pixels of tree are lit. Up close each leafless bit of a spray costs one read more. The time on a phone is not measured.
+- **What a turn brings into view** (`post.js`): the history of the world outside counts its frames, and what the compass or the screen's edge
+  hid a moment ago starts at none and is read softly at first. A new frame used to weigh a twentieth from the start, over one blocky frame
+  mixed with the compass's own rim: a checkerboard at the edge, and lines beside the compass.
 - **The SR-71 under a thumb** (`web/pilot.js` YOKES.sr71 `lift`): rolling at take-off power the pull is the key's (README, "Rotating with a thumb").
 - **Edges at rest** (`post.js`): at half size a pixel's own sample comes every fourth to eighth frame. The history now counts the samples it
   holds and weighs a new one against them, where a fixed share left the last two or three, a row of teeth.

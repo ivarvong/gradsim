@@ -77,7 +77,11 @@ async def shoot(p, port, size, views, steps):
             if moving:                                   # the flight goes on for two thirds of a second, and is stopped for the picture
                 await page.evaluate("sim.pause(false)"); await asyncio.wait_for(page.evaluate(DRAWN, 40), 60); await page.evaluate("sim.pause(true)")
             await page.screenshot(path=os.path.join(folder, f"{view}-{step}.png"))
-            json.dump({"view": view, "moving": moving, "step": step, "label": label, "dpr": SIZES[size]["device_scale_factor"], "errors": list(errors), **await page.evaluate(FACTS)}, open(os.path.join(folder, f"{view}-{step}.json"), "w"))
+            facts = await page.evaluate(FACTS)
+            if moving:                                   # and the same moment without its trees: what the crowns hide is the difference
+                await page.evaluate('sim.layer("scenery", false)'); await asyncio.wait_for(page.evaluate(DRAWN, 32), 60)
+                await page.screenshot(path=os.path.join(folder, f"{view}-{step}-treeless.png")); await page.evaluate('sim.layer("scenery", true)')
+            json.dump({"view": view, "moving": moving, "step": step, "label": label, "dpr": SIZES[size]["device_scale_factor"], "errors": list(errors), **facts}, open(os.path.join(folder, f"{view}-{step}.json"), "w"))
     g = await page.evaluate(GEOMETRY); json.dump(g["geometry"], open(os.path.join(folder, "geometry.json"), "w"))
     for k, b in g["art"].items(): open(os.path.join(folder, k + ".png"), "wb").write(base64.b64decode(b))
     memory = await page.evaluate(MEMORY); await browser.close()
