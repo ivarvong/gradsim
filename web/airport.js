@@ -78,9 +78,10 @@ export function signedDistance(rings, grid, band) {
       for (let col = c0; col <= c1; col++) {
         const x = x0 + col * texel;
         const t = Math.min(1, Math.max(0, ((x - xa) * ex + (z - za) * ez) / L2));
-        const dist = Math.hypot(x - xa - t * ex, z - za - t * ez);
-        const k = row * w + col;
-        if (dist < d[k]) d[k] = dist;
+        const dx = x - xa - t * ex, dz = z - za - t * ez, k = row * w + col, far = d[k];
+        if (dx * dx + dz * dz > far * far * (1 + 1e-6)) continue;   // most are: spare them the root
+        const dist = Math.hypot(dx, dz);
+        if (dist < far) d[k] = dist;
       }
     }
   }
@@ -336,18 +337,21 @@ export function runwayPaint(markings, length, width, spec = PAINT_FIELD, maxTexe
       const q = P[(k + 1) % P.length], ex = q[0] - p[0], ec = q[1] - p[1], L = Math.hypot(ex, ec) || 1e-9;
       return { p, ex, ec, L, nx: -ec / L * sign, nc: ex / L * sign };
     });
-    const inPoly = (s, c) => edges.every((e) => (s - e.p[0]) * e.nx + (c - e.p[1]) * e.nc >= 0);
+    const inPoly = (s, c) => { for (const e of edges) if (!((s - e.p[0]) * e.nx + (c - e.p[1]) * e.nc >= 0)) return false; return true; };
+    const reach = 0.51 * Math.hypot(ds, dc);   // an edge farther than this from the texel's centre cuts none of its samples
     for (let row = b0; row <= b1; row++) for (let col = a0; col <= a1; col++) {
       const s = s0 + col * ds, c = c0 + row * dc, k = row * w + col;
       // Distance to the polygon's boundary, signed.
-      let dd = Infinity;
+      let q = Infinity, ns = 0, nc = 0;
       for (const e of edges) {
         const t = Math.min(1, Math.max(0, ((s - e.p[0]) * e.ex + (c - e.p[1]) * e.ec) / (e.L * e.L)));
-        dd = Math.min(dd, Math.hypot(s - e.p[0] - t * e.ex, c - e.p[1] - t * e.ec));
+        const x = s - e.p[0] - t * e.ex, y = c - e.p[1] - t * e.ec, n = x * x + y * y;
+        if (n < q) { q = n; ns = x; nc = y; }
       }
-      const signed = inPoly(s, c) ? -dd : dd;
+      const dd = Math.hypot(ns, nc), inside = inPoly(s, c), signed = inside ? -dd : dd;
       if (signed < dist[k]) dist[k] = signed;
       // Coverage of the texel's footprint (box), 4 x 4 samples.
+      if (dd > reach) { if (inside) cover[k] = Math.min(1, cover[k] + 1); continue; }
       let hit = 0;
       for (let u = 0; u < 4; u++) for (let v = 0; v < 4; v++) if (inPoly(s + (u - 1.5) / 4 * ds, c + (v - 1.5) / 4 * dc)) hit++;
       cover[k] = Math.min(1, cover[k] + hit / 16);

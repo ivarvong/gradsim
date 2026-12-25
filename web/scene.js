@@ -37,7 +37,7 @@ const DECIMAL = /^-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?$/;
 
 /** Tool flags the page already understands. They ride along; they do not choose a kind by themselves
  *  except that a query of only these (no scene key) is the flight page, as those URLs always were. */
-export const TOOL_KEYS = ["quality", "tier", "fps", "report", "bench", "count", "gpuTrace", "telemetry", "governor", "pace", "present", "benchTiers", "benchFrames", "visual", "ab", "gear", "chute", "annhold", "globe", "clouds", "tiles", "ldr", "mission", "pilot", "r", "q", "worlddata", "veg", "world", "noworld", "wdbg", "mats", "photo06", "plk", "plamp", "srcoat", "srrough", "ltm", "ltmt", "ltmk", "ground"];
+export const TOOL_KEYS = ["quality", "tier", "fps", "report", "bench", "count", "gpuTrace", "telemetry", "governor", "pace", "late", "present", "benchTiers", "benchFrames", "visual", "ab", "gear", "chute", "annhold", "globe", "clouds", "tiles", "ldr", "mission", "pilot", "r", "q", "worlddata", "veg", "world", "noworld", "wdbg", "mats", "photo06", "plk", "plamp", "srcoat", "srrough", "ltm", "ltmt", "ltmk", "ground"];
 /** Flags for measuring in this tab only (gfx/recorder.js, tools/baseline.py): accepted, never part of the scene, so a
  *  shared or rewritten link does not carry them. Like the tool flags, a query of only these is the flight page. */
 export const MEASURE_KEYS = ["rec", "hz", "split", "budget", "burn", "otlp", "plant"];

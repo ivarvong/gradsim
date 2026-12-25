@@ -1,3 +1,4 @@
+import { askForFlight, bytes, flightWorld, forget, json } from "./files.js";
 import { loadCore, quantise, Recorder, Replay, parseLog, c172Wire } from "./sim-host.js";
 import { loadWorld, runwayEnd, localFrame, relate, finalApproach, approachPlacement, runwayTerms, bearingAndDistance } from "./world.js";
 import { createSky } from "./sky.js";
@@ -159,7 +160,7 @@ function showCard(card, seconds) {
 function feelFrame(s) {
   // The head and the chase camera move by the frame's own span (the whole refreshes it is shown for, from the loop),
   // not by the wall clock at the time this runs, which wanders a millisecond or two a frame and made them beat.
-  const now = performance.now(), dt = paused ? 0 : Math.min(0.1, Math.max(0, paintSpan ?? (now - feel.wall) / 1000));
+  const now = performance.now(), dt = paused || arriving ? 0 : Math.min(0.1, Math.max(0, paintSpan ?? (now - feel.wall) / 1000));
   feel.wall = now;
   const onGround = s.contacts > 0, hz = core.schema.tick_hz;
   // A new flight (a reset, a restored state, a replay begun): nothing carries over, and no event is made of the start.
@@ -905,6 +906,9 @@ function openMenu(open) {
   } else if (bindTimer) { clearInterval(bindTimer); bindTimer = 0; }
 }
 let paused = false;
+// The picture is up and the rest of the world is still coming in behind it (renderer.js finish): the flight waits for all of it, so a
+// start flies the same however long that took.
+let arriving = false, saidArriving = false;
 // Dual controls are opt-in. The model gets a turn on the same virtual keyboard.
 // The person at the controls can interrupt on any frame and must explicitly hand back.
 let dual = false, modelSeat = false, turn = null, deckHud = null, deckPanel = null;
@@ -1523,7 +1527,7 @@ function flown(analog, dt) {
  */
 function beginLive(ticks, dt, from, to) {
   if (modelSeat && !turn) return null;
-  if (paused || core.get("status") !== 0) {
+  if (paused || arriving || core.get("status") !== 0) {
     // Nothing is flown. The controls still follow the hands (the levers can be set under a pause), a frame at a time.
     const ta = performance.now();
     settleKeys(keyline);
@@ -2009,7 +2013,7 @@ function frame(now) {
   }
   // The flight is stepped until it has reached the frame's time (never short of it), and drawn `alpha` of the way from
   // the tick before to the newest: 1 when the frame falls on a tick.
-  acc = paused ? 0 : (whole ? 0 : acc) + dt;
+  acc = paused || arriving ? 0 : (whole ? 0 : acc) + dt;
   const hz = core.schema.tick_hz, ticks = Math.max(0, Math.ceil(acc * hz - 1e-6));
   acc -= ticks / hz;
   alpha = Math.min(1, Math.max(0, 1 + acc * hz));
@@ -2089,8 +2093,9 @@ function endFrame(now, t0) {
     profile.record({ ...work, ...(sceneOn ? renderer.timing() : {}) }, { tiles: c.tiles - countsBefore.tiles, cells: c.cells - countsBefore.cells });
     countsBefore = c;
   }
+  if (arriving && !paused && !briefShown && !saidArriving) { saidArriving = true; showMsg("The rest of the world is still arriving.\nYour flight starts when it's in."); }
   // A flight opened paused from a link keeps drawing until the world it shows has streamed in.
-  if (!paused || gyro.on || head.held || recentring() || (now < settleUntil && !renderer.settled())) ensureFrame(false);
+  if (!paused || arriving || gyro.on || head.held || recentring() || (now < settleUntil && !renderer.settled())) ensureFrame(false);
 }
 
 /** Benchmark mode (bench.js): runs every scenario at every tier, then shows the report; Close resumes flying. */
@@ -2112,6 +2117,10 @@ async function startBench() {
   showReport(doc, { again: startBench, close: () => { benchActive = false; setPaused(false); last = performance.now(); ensureFrame(); } });
 }
 
+const drawModules = () => Promise.all([import("./lab/hero/renderer.js"), import("./lab/hero/world/index.js"), params.get("veg") !== "0" ? import("./lab/hero/veg/index.js") : null]);
+/** Let a frame be drawn, then go on. A hidden tab draws none: go on anyway. */
+const nextFrame = () => new Promise((done) => { const t = setTimeout(done, 100); requestAnimationFrame(() => setTimeout(() => { clearTimeout(t); done(); }, 0)); });
+
 export async function bootFlight(scene, catalog = null) {
   runtime = flightRuntime(scene.vehicle, scene.installation);
   $("training").classList.toggle("jet", runtime.vehicle === "sr71");
@@ -2126,22 +2135,23 @@ export async function bootFlight(scene, catalog = null) {
   // Observer mode is started by index.html, which loads this module only for a flight. The splash (gradsimBoot) is already painted.
   window.gradsimBoot?.mark("modules");
   try {
-    const bytes = async (url) => (await fetch(url)).arrayBuffer();
+    // A region that can be flown, by `?place=<id>&mode=flight` (web/world/regions.json: its manifest and start runway);
+    // without a place, Westchester exactly as before.
+    const { base: worldBase, start: from } = flightWorld(scene.place, scene.place ? await json("world/regions.json") : null);
+    if (from) { START.airport = from.airport; START.runway = from.runway; }
+    askForFlight(worldBase).catch(() => {});   // index.html has asked already; a file that fails is told by the loader that needs it
+    // The renderer's hundred modules and the autopilot are asked for now, beside the core and the terrain, not after them.
+    const drawing = drawModules(), pilotBytes = bytes("ext/autopilot.wasm");
+    const prepared = drawing.then(([hero]) => hero.prepareAircraft?.(VISUAL));   // the first picture waits longest for its meshes
+    for (const p of [drawing, pilotBytes, prepared]) p.catch(() => {});   // each is awaited, and its failure told, below
     window.gradsimBoot?.working("wasm");
     window.gradsimBoot?.working("terrain");
     window.gradsimBoot?.working("ephemeris");
     let wasm;
-    // A region that can be flown, by `?place=<id>&mode=flight` (web/world/regions.json: its manifest and start runway);
-    // without a place, Westchester exactly as before.
-    let worldBase = "world/";
-    if (scene.place) {
-      const regions = await (await fetch("world/regions.json")).json(), r = regions.regions.find((x) => x.id === scene.place);
-      if (r && r.modes.includes("flight") && r.start) { const k = r.manifest.lastIndexOf("/"); worldBase = k < 0 ? "world/" : "world/" + r.manifest.slice(0, k + 1); START.airport = r.start.airport; START.runway = r.start.runway; }
-    }
     const note = (kind, phase) => { if (phase === "done" && (kind === "terrain" || kind === "ephemeris")) window.gradsimBoot?.mark(kind); };
     [wasm, world] = await Promise.all([
       bytes("sim.wasm").then((b) => { window.gradsimBoot?.mark("wasm"); return b; }),
-      loadWorld(worldBase, bytes, async (url) => (await fetch(url)).json(), note),
+      loadWorld(worldBase, bytes, json, note),
     ]);
     // A link to an instant names the build that saved it: fly that build from the archive when this page can drive it.
     const archived = async (path) => { const res = await fetch(path); return res.ok ? res.arrayBuffer() : null; };
@@ -2150,7 +2160,7 @@ export async function bootFlight(scene, catalog = null) {
     runtime.validate(core.schema);
     sound.stations(core.schema.stations ?? []);
     // The autopilot is optional: without it the page still flies, and the AP button is hidden.
-    try { autopilot = createAutopilot(await bytes("ext/autopilot.wasm")); } catch (err) { console.warn("no autopilot: " + err); $("ap").hidden = true; }
+    try { autopilot = createAutopilot(await pilotBytes); } catch (err) { console.warn("no autopilot: " + err); $("ap").hidden = true; }
     core.setTerrainTile(world.tileBytes);
     runways = runwayList(world.manifest);
     refreshPads();
@@ -2199,7 +2209,7 @@ export async function bootFlight(scene, catalog = null) {
       // The continental base's coarse physics tile (world/conus/manifest.json physics, bake/conus.py): ground under the
       // SR-71 anywhere in the conterminous US, consulted where the region's tile does not reach (core: tile, else coarse
       // tile, else level). Without it (a copy without the base) the chain is tile, else level, as before.
-      try { core.setCoarseTile(await loadCoarsePhysics("world/conus/", bytes, async (url) => (await fetch(url)).json())); }
+      try { core.setCoarseTile(await loadCoarsePhysics("world/conus/", bytes, json)); }
       catch (err) { console.warn("no continental physics tile: " + err); }
       sr71 = await createSr71Page(core, { bytes, end, ground, places: PLACES });
       // The SR-71's switches for touch (the keys G, H, K do the same): a row above the buttons, left.
@@ -2233,19 +2243,15 @@ export async function bootFlight(scene, catalog = null) {
     // The renderer (lab/hero/renderer.js). It takes the scene canvas only once everything else of it has started.
     startRecorder();
     window.gradsimBoot?.working("buildings");
-    const vegetationModule = params.get("veg") !== "0";
-    const [hero, surface, veg] = await Promise.all([
-      import("./lab/hero/renderer.js"), import("./lab/hero/world/index.js"),
-      vegetationModule ? import("./lab/hero/veg/index.js") : null,
-    ]);
+    const [hero, surface, veg] = await drawing, vegetationModule = !!veg;
     const sceneryModules = [{ name: "surface", prepare: surface.prepareWorld, create: surface.worldModule }];
     if (veg) sceneryModules.push({ name: "vegetation", prepare: veg.prepareVegetation, create: veg.createVegetation });
     // The page's own count of GPU work (sim.count(), budget_check.py), on before the device exists.
     if (params.has("count") || params.has("bench")) gpuCounts = (await import("./lab/hero/gate-hooks.js")).installGpuCounters();
     renderer = await hero.createHeroRenderer(sceneCanvas, {
-      base: new URL(worldBase, location.href).href, root: new URL("world/", location.href).href, strict: true, aircraft: VISUAL,
+      base: new URL(worldBase, location.href).href, root: new URL("world/", location.href).href, strict: true, aircraft: VISUAL, prepared,
       page: { world, anchor, controlGlass: device === "desktop" ? () => !capturing && hands === "keys" : null },
-      sceneryModules, vegetationModule, recorder: meter,
+      sceneryModules, vegetationModule, recorder: meter, late: params.get("late") !== "0",   // ?late=0: no picture until all of it is ready
       clouds: { weather: "scattered", quality: { tier: "high" } },
       status: phase => {
         if (phase === "scenery") window.gradsimBoot?.mark("buildings");
@@ -2367,6 +2373,15 @@ export async function bootFlight(scene, catalog = null) {
     if (stateNote) showMsg(stateNote.text);
     else if (noLayer.length) showMsg(`This place has no layer “${noLayer.join("”, “")}”. The rest of the link was opened.`);
     else setTimeout(() => { if (mode === "live" && core.get("status") === 0) showMsg(""); }, 7000);
+    // The first picture: the airport, the land, the sky and the aircraft. Everything else comes in behind it, a part at a
+    // time, while the briefing is read; checks and measurements (window.sim, sim:ready) begin once it is all there.
+    if (renderer.finish) {
+      arriving = true; last = performance.now(); ensureFrame();
+      await nextFrame();
+      await renderer.finish(nextFrame);
+      arriving = false; settleUntil = performance.now() + 60000; forget();
+      if (saidArriving) showMsg("");
+    }
     // For automated checks: the same objects the page flies with.
     window.sim = {
       /** The Tape autopilot: toggle it, and read what it is doing. */

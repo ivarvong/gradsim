@@ -2,6 +2,7 @@
 // surface and condition, marking and lighting codes) and the airport-mapping product of bake/airport.py (pavement
 // polygons with their names, taxiway centrelines, holding positions, named building footprints, wind indicators, the
 // beacon). Nothing here knows which airport it is.
+import { json as earlyJson } from "../../../files.js";
 import { toW, toGeo } from "../data/frame.js";
 import { airportFromRunways } from "../data/region.js";
 import { parseRunway } from "../../../aids.js";
@@ -9,9 +10,8 @@ import { parseRunway } from "../../../aids.js";
 const FT = 0.3048;
 
 export async function loadAirportData(ctx) {
-  const get = async (u) => { const r = await fetch(u); if (!r.ok) throw new Error(`${u}: ${r.status}`); return r.json(); };
-  const manifest = await get(ctx.base + "world.json");
-  const product = manifest.airport_surfaces ? await get(ctx.base + manifest.airport_surfaces.file) : null;
+  const manifest = await earlyJson(ctx.base + "world.json");
+  const product = manifest.airport_surfaces ? await earlyJson(ctx.base + manifest.airport_surfaces.file) : null;
   const nasr = manifest.airports.find((a) => a.id === product?.airport) ?? manifest.airports[0];
   if (!nasr) return null;
   const o = product?.origin, q = product?.unit_deg;

@@ -24,6 +24,10 @@
 //               nothing is wrapped. GPU bytes by feature are counted either way (r.ledger, gfx/gpu-ledger.js).
 //   status(s)   progress text.   strict: see above.   night: overrides for NIGHT (below).
 //   worldData   URL of the world module's out-of-git products (DATA.md; default world/data/ beside world/index.js).
+//   late        true: resolve once a true picture can be drawn (sky, land, the airport and the aircraft), and leave the rest
+//               for r.finish(rest): the clouds, the aircraft's baked occlusion, water, ground materials, buildings, roads
+//               and trees. Until it resolves unsettled() names "objects". The finished picture is the same.
+//   prepared    prepareAircraft(aircraft)'s promise, when the page has started it already.
 //   aircraft    the airframe built at start: "c172" (default) or "sr71".
 //   page        { world, anchor, controlGlass? } for the flight page's side (draw and the rest of B below): `world` is web/world.js
 //               loadWorld's answer (its tile is the core's ground), `anchor` { lat, lon, elevation } the scene frame's
@@ -183,6 +187,9 @@ export function exposureFor(scene, ev = 0, N = NIGHT) {
   return 0.16 * (1 + (N.keyLo - 1) * t) / L * 2 ** ev;
 }
 
+/** The airframe's meshes, made in workers: needs neither the world nor the graphics chip, so a page may start it first (opts.prepared). */
+export const prepareAircraft = (type) => (type === "sr71" ? prepareSR71() : prepareC172());
+
 export async function createHeroRenderer(canvas, opts = {}) {
   const status = opts.status ?? (() => {});
   const SKIP = opts.skip ?? new Set(), HIDDEN = new Set();   // HIDDEN: the layers the page has turned off (pageSide LAYERS), for the modules' parts
@@ -200,7 +207,7 @@ export async function createHeroRenderer(canvas, opts = {}) {
   // Only the airframe the page flies is built (opts.aircraft, "c172" by default): the other's meshes and baked
   // occlusion are never made for a flight that does not draw it.
   const firstType = opts.aircraft ?? "c172";
-  const aircraftData = (firstType === "sr71" ? prepareSR71() : prepareC172()).then(model => ({ model }), error => ({ error }));
+  const aircraftData = (opts.prepared ?? prepareAircraft(firstType)).then(model => ({ model }), error => ({ error }));
   const { device } = gpu;
   const t0 = performance.now();
   const mipper = await makeMipper(gpu);
@@ -227,15 +234,18 @@ export async function createHeroRenderer(canvas, opts = {}) {
   const Q = new URLSearchParams(globalThis.location?.search ?? "");
   if (opts.page && !Q.has("q")) Q.set("q", "high");
   // These modules depend on the world, but never on a particular aircraft.
+  const late = !!opts.late;
+  // Started late they wait for the aircraft's own worker, which the first picture needs: a phone has few fast cores.
   const jobs = (opts.sceneryModules ?? []).map(({ name, prepare, create }) => ({
-    name, create, data: Promise.resolve().then(() => prepare({ world, frame, Q }))
+    name, create, data: (late ? aircraftData : Promise.resolve()).then(() => prepare({ world, frame, Q }))
       .catch(e => { console.warn(name + " preparation failed:", e); return null; }),
   }));
   const groundAt = makeGroundAt(world);
   status("loading objects");
   // A building whose centre the water mask (NHD, shrunk where the 0.6 m photograph shows land) calls open water is not drawn.
   const WM = world.water, isWater = WM ? (x, z) => { const c = Math.round((x - WM.x0) / WM.dx), r = Math.round((z - WM.z0) / WM.dz); return c >= 0 && r >= 0 && c < WM.size && r < WM.size && WM.mask[r * WM.size + c] >= 160; } : null;
-  const objects = await loadHeroObjects(base, { groundAt: (lat, lon) => { const [x, , z] = frame.toW(lat, lon); return groundAt(x, z); }, isWater });
+  const objectOpts = { groundAt: (lat, lon) => { const [x, , z] = frame.toW(lat, lon); return groundAt(x, z); }, isWater, manifest: world.manifest };
+  const objects = await loadHeroObjects(base, { ...objectOpts, only: late ? ["airport"] : undefined });
   mark("objects");
 
   // ---- targets that do not depend on the output's size ----
@@ -253,7 +263,12 @@ export async function createHeroRenderer(canvas, opts = {}) {
   const SKYVIS_BOUNCE = (typeof location !== "undefined" ? new URLSearchParams(location.search).get("svb") : null) === "1";
   const terrain = await createTerrain(own("terrain"), frameBuffer, shadowFrames, world, objects, mipper, GB, status, { vegetation: !!opts.vegetationModule, prof, travel: firstType === "sr71" });
   const skyVis = await createSkyVis(own("terrain"), terrain, { bounce: SKYVIS_BOUNCE, prof });
-  const scenery = await createScenery(own("scenery"), frameBuffer, shadowFrames, objects, GB, world.imagery.albedoScale, { trees: !opts.vegetationModule });
+  const buildScenery = () => createScenery(own("scenery"), frameBuffer, shadowFrames, objects, GB, world.imagery.albedoScale, { trees: !opts.vegetationModule });
+  // Late: nothing stands there until finish() has read the buildings.
+  const none = { trees: 0, treeTris: 0, rects: 0, shadowTris: 0 };
+  let sceneryIn = null;
+  const passOn = (k) => (...a) => { if (sceneryIn) { sceneryIn.buildingsOff = scenery.buildingsOff; sceneryIn[k](...a); } };
+  const scenery = late ? { get stats() { return sceneryIn?.stats ?? none; }, buildingsOff: false, draw: passOn("draw"), drawShadow: passOn("drawShadow"), traceData: () => sceneryIn?.traceData() ?? null } : await buildScenery();
   mark("terrain");
   // The flight page is the 60 fps tier though its address does not say q=high (Q above). The Cessna still picks its tiers as
   // on the lab page: changing that changes what visitors see.
@@ -262,7 +277,7 @@ export async function createHeroRenderer(canvas, opts = {}) {
   async function startAircraft() {
     const { model, error } = await aircraftData;
     if (error) throw error;
-    const aircraft = recordAircraft(await createAircraft(own("aircraft"), frameBuffer, shadowFrames, model, GB, atmo, acOpts(firstType)));
+    const aircraft = recordAircraft(await createAircraft(own("aircraft"), frameBuffer, shadowFrames, model, GB, atmo, { ...acOpts(firstType), late }));
     mark("aircraft");
     status("aircraft");
     return { model, aircraft };
@@ -281,7 +296,7 @@ export async function createHeroRenderer(canvas, opts = {}) {
   const sceneryCtx = { own, hidden: HIDDEN, spans, prof, hiz, worldData: opts.worldData ?? null, gpu: own("surface"), frameBuffer, shadowFrames, shadowBuffer, shadowT, mipper, terrain, scenery, lights, SKIP, base, GB, atmo, world, objects, groundAt, frame, Q, canvas };
   async function startScenery(job) {
     try {
-      const m = recordModule(await job.create({ ...sceneryCtx, gpu: own(job.name) }, await job.data), job.name);
+      const m = recordModule(await job.create({ ...sceneryCtx, gpu: own(job.name), late }, late && job.name === "surface" ? null : await job.data), job.name);   // the surface's is for its rest()
       if (m && job.name === "vegetation") for (const k of ["drawShadow", "drawGBuffer"]) { const f = m[k]; m[k] = function (...a) { if (!HIDDEN.has("scenery")) return f.apply(this, a); }; }
       mark(job.name);
       return m;
@@ -293,11 +308,13 @@ export async function createHeroRenderer(canvas, opts = {}) {
   // drawing, regardless of which factory finishes its uploads first.
   const [initial, clouds, sceneryModules] = await Promise.all([
     startAircraft(),
-    createClouds(own("clouds"), frameBuffer, atmo, { weather: opts.clouds?.weather ?? "off", quality: opts.clouds?.quality ?? {} }),
-    Promise.all(jobs.map(startScenery)).then(mods => { status("scenery"); return mods; }),
+    createClouds(own("clouds"), frameBuffer, atmo, { weather: opts.clouds?.weather ?? "off", quality: opts.clouds?.quality ?? {}, late }),
+    // Late, only what the first picture stands on: the airport (world/index.js FIRST).
+    Promise.all(jobs.map((job) => (late && job.name !== "surface" ? null : startScenery(job)))).then(mods => { status("scenery"); return mods; }),
   ]);
   spans(clouds, "clouds", "update", "encodeShadow", "encodeMarch", "encode");
   const MODS = sceneryModules.filter(Boolean);
+  let arrivals = 0, tierSet = null;   // parts joined since the start; the page's last setTier
   let { model, aircraft } = initial;
   // The fleet: the vehicle's type (the page's vehicle.type) picks the aircraft drawn. opts.aircraft is built at start;
   // the other the first time a frame asks for it, in the background: until it is ready no aircraft is drawn. web/aircraft/sr71-state.js gives its engines' state (readSr71) and the flames' shock cells (plume).
@@ -367,7 +384,7 @@ export async function createHeroRenderer(canvas, opts = {}) {
   let imageryDone = opts.imagery === false;
   const imageryReady = opts.imagery === false ? Promise.resolve(0) : terrain.loadImagery().then((n) => { imageryDone = true; return n; });
   if (opts.strict) {
-    await device.queue.onSubmittedWorkDone();
+    await Promise.all(gpu0.checks); await device.queue.onSubmittedWorkDone();
     if (gpu.errors.length) throw new Error("hero renderer: " + gpu.errors[0]);
   }
   // Last: the canvas. Before this line a failure leaves it untouched.
@@ -497,12 +514,17 @@ export async function createHeroRenderer(canvas, opts = {}) {
   const lean = !!opts.page && !Q.has("pt");
   function releaseMeshes(m) { if (!lean) return; radiusOf(m); for (const t of [m, ...(m.lods ?? [])]) for (const p of t.parts) p.positions = p.normals = p.uvs = p.ids = p.indices = p.packed = null; }
   releaseMeshes(model);
-  if (lean && firstType !== "sr71") { const f = world.farfield; for (const t of [f.tiers.inner, f.tiers.outer]) { t.heights = t.slopes = null; t.colour.data = null; } f.detail.data = null; }
-  // The objects' arrays, once the trees, the buildings and the airport are on the GPU. A reader that comes later is told so.
-  if (lean) for (const o of [objects.trees, objects.buildings, ...Object.values(objects.buildings ?? {}), ...Object.values(objects.airport ?? {}), objects.airport?.pavement?.mesh]) {
-    if (!o || typeof o !== "object" || ArrayBuffer.isView(o)) continue;
-    for (const [k, v] of Object.entries(o)) if (ArrayBuffer.isView(v) && v.byteLength > 1e5) Object.defineProperty(o, k, { configurable: true, get() { throw new Error(`objects: "${k}" was released once it was on the GPU (ask with ?pt=1)`); } });
+  // The far field and the objects, once everything that reads them has started (with `late`, at the end of finish()).
+  function releaseWorld() {
+    if (!lean) return;
+    if (firstType !== "sr71") { const f = world.farfield; for (const t of [f.tiers.inner, f.tiers.outer]) { t.heights = t.slopes = null; t.colour.data = null; } f.detail.data = null; }
+    // The objects' arrays, once the trees, the buildings and the airport are on the GPU. A reader that comes later is told so.
+    for (const o of [objects.trees, objects.buildings, ...Object.values(objects.buildings ?? {}), ...Object.values(objects.airport ?? {}), objects.airport?.pavement?.mesh]) {
+      if (!o || typeof o !== "object" || ArrayBuffer.isView(o)) continue;
+      for (const [k, v] of Object.entries(o)) if (ArrayBuffer.isView(v) && v.byteLength > 1e5) Object.defineProperty(o, k, { configurable: true, get() { throw new Error(`objects: "${k}" was released once it was on the GPU (ask with ?pt=1)`); } });
+    }
   }
+  if (!late) releaseWorld();
   function aircraftLayerMatrix(fs, eye, sun) {
     const right = v3.norm(v3.cross(Math.abs(sun[1]) > 0.99 ? [1, 0, 0] : [0, 1, 0], sun)), up = v3.cross(sun, right);
     const off = v3.sub(fs.posW, eye);
@@ -559,7 +581,7 @@ export async function createHeroRenderer(canvas, opts = {}) {
     const splits = v.mode === "cockpit" ? [14, 220, 1800, 9000] : [70, 520, 2300, 9000];
     const tanD = Math.hypot(tanY * (1 + Math.abs(cy)), tanX * (1 + Math.abs(cx)));
     const want = splits.map((f, k) => cascadeMatrix(cam, k === 0 ? cam.near : splits[k - 1] * 0.85, f, tanD, sun, k, SHADOW, k === 0 ? 1.02 : 1.06));
-    const shKey = [sun.map((x) => x.toFixed(6)).join(), v.mode, [...SKIP].sort().join(), imageryDone, Q_SHADOW_ALL].join(";");
+    const shKey = [sun.map((x) => x.toFixed(6)).join(), v.mode, [...SKIP].sort().join(), imageryDone, Q_SHADOW_ALL, arrivals].join(";");
     shadowRefresh = planCascades(want, cam.eye, sun, shKey);
     if (SPLIT) shadowRefresh = [true, true, true, true];
     cascades = cached;
@@ -766,7 +788,54 @@ export async function createHeroRenderer(canvas, opts = {}) {
     return true;
   }
 
+  // ---- what comes in behind the first picture (opts.late) ----
+  let finishing = null, finished = !late;
+  /** Bring one part in between two frames: `add(targets)` readies it for the targets in use and, last, registers it. */
+  async function join(add) {
+    while (rebuilding) await new Promise((r) => setTimeout(r, 4));
+    rebuilding = true;   // no resize in the middle: the part must be bound to the targets the next frame draws
+    try {
+      await add({ g: T.g, hdr: T.lighting.hdr, hdrView: T.lighting.hdrView, w: T.rw, h: T.rh });
+      T.opaqueView = MODS.find((m) => m.lightingTarget)?.lightingTarget ?? T.lighting.hdrView;
+      pt?.setTargets(T.g, T.opaqueView);
+      arrivals++;
+    } finally { rebuilding = false; }
+  }
+  /**
+   * The rest of the picture, in the order the eye misses it, one part at a time with `rest()` (a promise) between them so
+   * that frames go on being drawn. Resolves when all of it is in; a part that fails is left out, as at a whole start.
+   * The aircraft's occlusion is the graphics chip's work alone and goes on beside the clouds, but is done, and its maps are
+   * let go of, before the two largest parts take their memory: a phone has little to spare (fit.js).
+   */
+  function finish(rest = () => new Promise((r) => setTimeout(r, 0))) {
+    return finishing ??= (async () => {
+      if (finished) return;
+      const stage = async (name, f) => { try { await rest(); await f(); } catch (e) { console.warn("hero renderer: " + name + " did not arrive:", e); } mark("late-" + name); };
+      const occlusion = stage("occlusion", () => aircraft.finish?.());
+      await stage("clouds", () => clouds.finish?.(rest));
+      const more = loadHeroObjects(base, { ...objectOpts, only: ["trees", "buildings", "roads"] });
+      more.catch(() => {});   // told below
+      await stage("objects", async () => {
+        const o = await more; objects.trees = o.trees; objects.buildings = o.buildings; objects.roads = o.roads;
+        terrain.setTreeBox(objects.trees.bounds);
+        sceneryIn = await buildScenery(); arrivals++;
+      });
+      await occlusion;
+      for (const job of jobs) {
+        if (job.name === "surface") { const m = MODS.find((x) => x.rest); if (m) await stage(job.name, async () => m.rest(await job.data, join, rest)); continue; }
+        await stage(job.name, async () => {
+          const data = await job.data, m = await startScenery({ ...job, data });
+          if (m) await join(async (t) => { await m.setTargets?.(t); if (tierSet) m.setTier?.(tierSet); MODS.push(m); });
+        });
+      }
+      releaseWorld();
+      finished = true; meterEpoch++; sinceCut = 0;
+      mark("finished");
+    })();
+  }
+
   const core = {
+    finish, finished: () => finished,
     S, gpu, world, objects, get model() { return model; }, scenery, terrain, clouds, stars, skyVis, hiz, prof, groundAt, imageryReady, PASSES, night: N, modules: MODS, moduleNames: () => MODS.map((m, i) => m.name ?? "m" + i),
     /** The reference mode: { state: off | building | on | failed, ...pt.js stats() }. */
     ptStats: () => ({ state: ptState, ...(pt?.stats() ?? {}) }),
@@ -784,7 +853,7 @@ export async function createHeroRenderer(canvas, opts = {}) {
     post: () => T.post,
     cut() { prev = null; sinceCut = 0; clouds.resetHistory(); },
     /** The modules' quality steps ("ultra" | "high" | "medium" | "low"); the render scale is the page's (setTier below). */
-    setTier(name) { clouds.setTier(name); for (const m of MODS) m.setTier?.(name); },
+    setTier(name) { tierSet = name; clouds.setTier(name); for (const m of MODS) m.setTier?.(name); },
     /** The fleet (above): useAircraft(type) -> ready; the type drawn; web/aircraft/sr71.js once loaded. */
     useAircraft, aircraftType: () => acType, aircraftDrawn: (mode) => fleet[acType]?.aircraft.drawn?.(mode) ?? null, sr71: () => sr71Fns,
     async loadAircraft(type) { if (useAircraft(type)) return true; await acLoading; return useAircraft(type); },
@@ -908,9 +977,8 @@ function pageSide(core, canvas, opts, inner) {
     catch (err) { failed = true; console.error("hero renderer: draw failed, the scene is no longer drawn:", err); }
   }
 
-  const vegetation = core.modules.find(m => m.setDate && m.setWind);
-  const surface = core.modules.find(m => m.shared?.env);
-  let lastWind, lastDay;
+  // Found again when a module arrives (opts.late), which is then told the date and the wind.
+  let vegetation, surface, known = -1, lastWind, lastDay;
   let renderScale = 1;
   const api = {
     ...core, frame, hero: true, gpuTimer,
@@ -933,6 +1001,10 @@ function pageSide(core, canvas, opts, inner) {
       const under = toHero(camera.eye);
       core.stars.update({ date, lat: under.lat, lon: under.lon, sun: sky.sun, moon: sky.moon }, dirOf);
       S.sunTime = date; S.time = seconds; S.landingLight = S.sunEl < 0;
+      if (known !== core.modules.length) {
+        known = core.modules.length; lastDay = lastWind = undefined;
+        vegetation = core.modules.find((m) => m.setDate && m.setWind); surface = core.modules.find((m) => m.shared?.env);
+      }
       const day = Math.floor(date.getTime() / 86400000);
       if (day !== lastDay) { vegetation?.setDate(date); lastDay = day; }
       const wind = vehicle?.wind;
@@ -954,7 +1026,7 @@ function pageSide(core, canvas, opts, inner) {
     },
     jumped() { core.cut(); prop.seconds = null; srGear = srGearT = null; srChute = 0; },
     snap() { inner.snap(); },
-    unsettled: () => [["imagery", inner.imageryDone()], ["far shadow", terrain.farShadowDone()], ["targets", !inner.rebuilding()], ["exposure", inner.steady() && inner.sinceCut() >= 12]].filter(([, ok]) => !ok).map(([id]) => id),
+    unsettled: () => [["objects", core.finished()], ["imagery", inner.imageryDone()], ["far shadow", terrain.farShadowDone()], ["targets", !inner.rebuilding()], ["exposure", inner.steady() && inner.sinceCut() >= 12]].filter(([, ok]) => !ok).map(([id]) => id),
     settled: () => api.unsettled().length === 0,
     // Let the resize fence drain instead of filling the queue with redraws
     // at the previous resolution while a paused view settles.
@@ -981,7 +1053,7 @@ function pageSide(core, canvas, opts, inner) {
     setReport() {}, debug: () => null,
     /** Rain on the ground, 0 dry to 1 soaked; without an argument, what it is. Water stands in the low places from half of that. */
     wet(w) {
-      const env = surface?.shared.env;
+      const env = core.modules.find((m) => m.shared?.env)?.shared.env;
       if (env && w !== undefined) { env.set({ wet: w, puddles: Math.max(0, 2 * w - 1) }); core.cut(); }
       return env?.wet ?? 0;
     },

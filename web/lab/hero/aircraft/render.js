@@ -687,7 +687,7 @@ function spotMatrix(pos, dir, fov) {
   for (let c = 0; c < 4; c++) for (let rr = 0; rr < 4; rr++) for (let k = 0; k < 4; k++) m[c * 4 + rr] += proj[k * 4 + rr] * view[c * 4 + k];
   return m;
 }
-export async function createAircraft(gpu, frameBuffer, shadowFrameBuffers, model, gbufFormats, atmo, { high = null } = {}) {
+export async function createAircraft(gpu, frameBuffer, shadowFrameBuffers, model, gbufFormats, atmo, { high = null, late = false } = {}) {
   const { device } = gpu;
   const mod = await shader(gpu, "aircraft2" + (model.shading ? " " + model.shading.name : ""), model.shading ? acWgsl(model.shading) : AC_WGSL), fmod = await shader(gpu, "glass2", GLASS_WGSL);
   const VF = GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT, FR = GPUShaderStage.FRAGMENT;
@@ -889,13 +889,16 @@ struct S { vp: mat4x4f, toBody: mat4x4f }
   // No file bake for this geometry: bake the occlusion on the GPU now, into the vertex buffers (gpu-ao.js).
   // ?acao=0 skips it (to compare); ?acaodirs= and ?acaosize= set its quality.
   const AQ = typeof location !== "undefined" ? new URLSearchParams(location.search) : new Map();
-  if (!hasBake && AQ.get("acao") !== "0") {
+  // `late`: not now but when finish() is called, so that the aircraft can be drawn before it: the cabin's open light until then.
+  async function bakeNow() {
+    if (hasBake || AQ.get("acao") === "0") return;
     try {
       // Each tier on its own (a tier must not occlude another).
       let r = null;
       for (let t = 0; t < tiers.length; t++) {
         const q = await bakeOcclusion(device, parts.filter((p) => p.tier === t && !p.loose).map((p) => ({ ...p, opaque: !p.transparent })), { stride: VERT / 4, word: 7, normal: "oct16", directions: Number(AQ.get("acaodirs") ?? FIT.occlusion.directions), size: Number(AQ.get("acaosize") ?? (t ? Math.min(2048, FIT.occlusion.size) : FIT.occlusion.size)) });
         r ??= q;
+        if (t === 0 && !parts.some((p) => p.tier === COCKPIT)) hasBake = true;   // the tier in view has its own light from here
       }
       // The cockpit's own set, on its own (a tenth of the airframe's size: the same map resolves its instruments).
       const cabin = parts.filter((p) => p.tier === COCKPIT);
@@ -904,6 +907,7 @@ struct S { vp: mat4x4f, toBody: mat4x4f }
       console.log(`[aircraft] occlusion baked on the GPU: ${r.directions} directions, ${r.size}^2 (${r.texelMm.toFixed(1)} mm texels), ${r.ms.toFixed(0)} ms`);
     } catch (e) { console.warn("[aircraft] GPU occlusion bake failed; drawing without it", e); }
   }
+  if (!late) await bakeNow();
   const isGlass = (p) => !!p.transparent;
   const order = parts.map((p, k) => k).sort((a, b) => ((parts[a].group === "interior") - (parts[b].group === "interior")) || parts[b].count - parts[a].count);
   // ---- LOD: the tier by the aircraft's projected radius (px), with hysteresis; a change cross-fades over FADE seconds
@@ -938,6 +942,8 @@ struct S { vp: mat4x4f, toBody: mat4x4f }
   };
   return {
     parts: parts.filter((p) => p.tier === 0),
+    /** The occlusion a `late` start left for after the first picture. */
+    finish: bakeNow,
     /** The LOD state: { tier, from, fade, tiers }. */
     lod: () => ({ tier: tierCur, from: tierFrom, fade: fadeT, tiers: tiers.length }),
     /** The cockpit's art atlas (a canvas), or null. */

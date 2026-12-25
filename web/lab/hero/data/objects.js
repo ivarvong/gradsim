@@ -33,6 +33,7 @@
 // physics surface, web/world.js parseTile). The flight page stands trees and buildings on its drawn 1" mesh (the same
 // nodes, split into triangles) and NOT on the fine 1 m DEM it draws the ground with near the airport; a renderer
 // that draws the fine DEM should pass its own `opts.groundAt` so objects meet the ground it draws.
+import { bytes as early, json as earlyJson } from "../../../files.js";
 import { toW, toGeo } from "./frame.js";
 import { airportFromRunways, NO_TREES } from "./region.js";
 import { parseTile } from "../../../world.js";
@@ -496,8 +497,8 @@ export function buildRoads(roads, groundAt, step = 30) {
  * Returns { frame, ground, trees, buildings, airport: { id, pavements, markings, lights, footprints, windIndicators }, roads }.
  */
 export async function loadHeroObjects(base, opts = {}) {
-  const fetchBytes = opts.fetchBytes ?? (async (u) => { const r = await fetch(u); if (!r.ok) throw new Error(`${u}: ${r.status}`); return r.arrayBuffer(); });
-  const fetchJson = opts.fetchJson ?? (async (u) => { const r = await fetch(u); if (!r.ok) throw new Error(`${u}: ${r.status}`); return r.json(); });
+  const fetchBytes = opts.fetchBytes ?? early;
+  const fetchJson = opts.fetchJson ?? earlyJson;
   const want = (name) => !opts.only || opts.only.includes(name);
   const manifest = opts.manifest ?? await fetchJson(base + "world.json");
   const load = async (entry) => {

@@ -230,7 +230,7 @@ export const WGSL = { "bake.compute": BAKE_CS, "vis.compute": VIS_CS };
 
 /** Grow and bake the atlas. noise: createCloudNoise's volumes. Returns { atlas (GPUTexture 3D, VOX x VOX x VOX * n),
  *  view, count, specimens: [{ kind, H, spheres }] }. */
-export async function createSpecimens(gpu, noise, { reach = 0.28, seed = 1, kinds = SPECIMENS } = {}) {
+export async function createSpecimens(gpu, noise, { reach = 0.28, seed = 1, kinds = SPECIMENS, late = false } = {}) {
   const { device } = gpu, n = kinds.length, U = GPUTextureUsage;
   const mk = (label, format) => device.createTexture({ label, format, dimension: "3d", size: [VOX * TILE_X, VOX, VOX * Math.ceil(n / TILE_X)], usage: U.TEXTURE_BINDING | U.STORAGE_BINDING | U.COPY_SRC });
   const atlas = mk("cloud specimens", ATLAS_FMT);
@@ -241,10 +241,9 @@ export async function createSpecimens(gpu, noise, { reach = 0.28, seed = 1, kind
   const pBake = await pipe("cloud specimen bake", BAKE_CS), pVis = await pipe("cloud specimen visibility", VIS_CS);
   const linR = device.createSampler({ minFilter: "linear", magFilter: "linear", mipmapFilter: "linear", addressModeU: "repeat", addressModeV: "repeat", addressModeW: "repeat" });
   const linC = device.createSampler({ minFilter: "linear", magFilter: "linear" });
-  const specimens = kinds.map((kind, i) => growSkeleton(kind, seed * 100 + i));
-  const enc = device.createCommandEncoder();
-  const g = VOX / 4;
-  specimens.forEach((sp, i) => {
+  const specimens = [], g = VOX / 4;
+  const bakeOne = (enc, i) => {
+    const sp = specimens[i] = growSkeleton(kinds[i], seed * 100 + i);
     const u = new Float32Array(4 + MAX_SPHERES * 4);
     u.set([sp.spheres.length, sp.box, i, sp.levels[0]]);
     sp.spheres.forEach((s, k) => u.set(s, 4 + k * 4));
@@ -260,8 +259,17 @@ export async function createSpecimens(gpu, noise, { reach = 0.28, seed = 1, kind
     vp.setPipeline(pVis);
     vp.setBindGroup(0, device.createBindGroup({ layout: pVis.getBindGroupLayout(0), entries: [{ binding: 0, resource: raw.createView() }, { binding: 1, resource: linC }, { binding: 2, resource: atlas.createView() }, { binding: 3, resource: { buffer: vb } }] }));
     vp.dispatchWorkgroups(g, g, g); vp.end();
-  });
-  device.queue.submit([enc.finish()]);
-  device.queue.onSubmittedWorkDone().then(() => { raw.destroy(); globalThis.__cloudSpecimens = { slots: n, vox: VOX, format: ATLAS_FMT, mb: n * VOX ** 3 * (ATLAS_FMT === "rgba8unorm" ? 4 : 8) / 2 ** 20, bakeMs: performance.now() - t0 }; console.log(`cloud specimens: ${n} x ${VOX}^3 ${ATLAS_FMT} baked in ${(performance.now() - t0).toFixed(0)} ms`); });
-  return { atlas, view: atlas.createView(), count: n, specimens };
+  };
+  const sent = () => device.queue.onSubmittedWorkDone().then(() => { raw.destroy(); globalThis.__cloudSpecimens = { slots: n, vox: VOX, format: ATLAS_FMT, mb: n * VOX ** 3 * (ATLAS_FMT === "rgba8unorm" ? 4 : 8) / 2 ** 20, bakeMs: performance.now() - t0 }; console.log(`cloud specimens: ${n} x ${VOX}^3 ${ATLAS_FMT} baked in ${(performance.now() - t0).toFixed(0)} ms`); });
+  // Everything in one submission; `late`, nothing until finish(rest): then two at a time (CHOSEN), so that frames are drawn between them.
+  async function finish(rest) {
+    for (let i = 0; i < n; i += 2) {
+      await rest();
+      const enc = device.createCommandEncoder(); bakeOne(enc, i); if (i + 1 < n) bakeOne(enc, i + 1);
+      device.queue.submit([enc.finish()]); await device.queue.onSubmittedWorkDone();
+    }
+    sent();
+  }
+  if (!late) { const enc = device.createCommandEncoder(); kinds.forEach((_, i) => bakeOne(enc, i)); device.queue.submit([enc.finish()]); sent(); }
+  return { atlas, view: atlas.createView(), count: n, specimens, finish };
 }

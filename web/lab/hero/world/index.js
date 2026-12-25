@@ -29,6 +29,9 @@ const PARTS = [
   // "life" (boats, traffic) is not written yet: no entry, so no request for a file that is not there.
 ];
 
+/** What the first picture stands on (ctx.late): the runway and what lights it. The rest comes with the module's rest(). */
+export const FIRST = new Set(["lamps", "airport"]);
+
 function enabledParts(ctx) {
   const Q = ctx.Q, only = Q.get("world"), no = new Set((Q.get("noworld") ?? "").split(","));
   if (only === "0") return [];
@@ -52,23 +55,27 @@ export async function worldModule(ctx, prepared = null) {
   const where = ctx.worldData ?? (Q.get("worlddata") === "1" ? "./data/" : null);
   const data = where ? new URL(where, import.meta.url).href : null;
   const shared = { env: createEnv(ctx), fields: {}, lamps: null, parts: {}, data };
-  const parts = [];
-  for (const [name, load] of enabled) {
+  const parts = [], order = enabled.map(([name]) => name);
+  async function start1([name, load], ready = null) {
     const start = performance.now();
     const errorsBefore = ctx.gpu.errors.length;
     try {
       const mod = await load();
       // Water has a budget of its own (gfx/frame-budget.data.js); every other part is on the surface's line.
       const part = await mod.default(name === "water" && ctx.own ? { ...ctx, gpu: ctx.own("water") } : ctx, shared, name === "water" ? prepared : undefined);
-      if (!part) continue;
+      if (!part) return;
       if (name === "water") ctx.spans?.(part, "water", "update", "encodeBeforeGeometry", "drawGBuffer", "encodeAfterLighting", "encodeAfterClouds", "drawForward");
       if (ctx.gpu.errors.length > errorsBefore) console.warn(`world/${name}: started with GPU errors`, ctx.gpu.errors.slice(errorsBefore, errorsBefore + 3));
-      part.name = name; shared.parts[name] = part; parts.push(part);
+      part.name = name;
+      // In the order of PARTS whichever came first: they draw over one another.
+      const enter = () => { shared.parts[name] = part; const k = parts.findIndex((p) => order.indexOf(p.name) > order.indexOf(name)); parts.splice(k < 0 ? parts.length : k, 0, part); };
+      if (ready) await ready(async (t) => { shared.targets = t; await part.setTargets?.(t); enter(); }); else enter();
     } catch (e) {
       // A part that is missing or broken must not take the others down (they are developed side by side).
       if (!/Failed to fetch dynamically imported module|404|error loading dynamically imported/i.test(String(e))) console.warn(`world/${name} failed to start:`, e);
     } finally { performance.measure("sim:world-" + name, { start }); }
   }
+  for (const p of enabled) if (!ctx.late || FIRST.has(p[0])) await start1(p);
   const dead = new Set();
   // The page's layer (renderer.js pageSide LAYERS) that turns each part's drawing off; the ground is the terrain's own.
   const LAYER = { water: "water", roads: "roads", airport: "runways", buildings: "scenery", lamps: "lights" }, off = (p) => ctx.hidden?.has(LAYER[p.name]);
@@ -80,6 +87,8 @@ export async function worldModule(ctx, prepared = null) {
   };
   return {
     shared, parts,
+    /** ctx.late: start the other parts, each brought in by renderer.js join(), with a pause before each. */
+    rest: ctx.late ? async (data, join, pause) => { prepared = data; for (const p of enabled) if (!FIRST.has(p[0])) { await pause(); await start1(p, join); } } : undefined,
     get lightingTarget() { return shared.parts.water?.lightingTarget; },
     update(st) { shared.env.update(st); for (const p of parts) if (p.update && !dead.has(p)) try { p.update(st); } catch (e) { dead.add(p); console.error(`world/${p.name}.update threw; the part is off:`, e); } },
     encodeBeforeGeometry: each("encodeBeforeGeometry"),

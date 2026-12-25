@@ -4,6 +4,7 @@
 // the region's own NAIP photograph). CPU arrays here; globe.js makes the GPU side.
 // Conventions as data/world.js: row 0 = SOUTH; a tier's pixel (i, j) has its centre at latitude south + (i + 0.5) dLat,
 // longitude west + (j + 0.5) dLon. Every file is hash-checked against the manifest.
+import { bytes as early } from "../../../files.js";
 import { decodeHeight } from "../../../world/conus.js";
 
 const A = 6378137.0, F = 1 / 298.257223563, E2 = F * (2 - F), RAD = Math.PI / 180;
@@ -41,7 +42,7 @@ export function slopes(h, size, box) {
  * south), slopes, colour: { width, height, data (RGBA bytes, row 0 south) } }, detail: { size, data, mpp } }.
  */
 export async function loadFarField(base, opts = {}) {
-  const fetchBytes = opts.fetchBytes ?? (async (u) => { const r = await fetch(u); if (!r.ok) throw new Error(`${u}: HTTP ${r.status}`); return r.arrayBuffer(); });
+  const fetchBytes = opts.fetchBytes ?? early;
   const decodeRGBA = opts.decode;   // data/world.js decodeRGBA (exact, never premultiplied: the colour has alpha 0 on land)
   let man;
   try { man = JSON.parse(new TextDecoder().decode(await fetchBytes(base + "farfield.json"))); } catch (e) { console.warn("far field: no farfield.json, the old far ground is used:", e.message); return null; }

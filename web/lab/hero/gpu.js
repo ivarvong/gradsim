@@ -24,7 +24,7 @@ export async function initGPU(canvas = null) {
   device.lost.then((i) => { errors.push("device lost: " + i.message); if (i.reason !== "destroyed") globalThis.dispatchEvent?.(new CustomEvent("sim:gpulost", { detail: i.message })); });
   const format = navigator.gpu.getPreferredCanvasFormat();
   const info = adapter.info ?? {};
-  const gpu = { adapter, device, context: null, format, errors, features: new Set(requiredFeatures), info: { vendor: info.vendor, architecture: info.architecture, device: info.device, description: info.description },
+  const gpu = { adapter, device, context: null, format, errors, checks: [], features: new Set(requiredFeatures), info: { vendor: info.vendor, architecture: info.architecture, device: info.device, description: info.description },
     attach(cv, composite = false) {
       const context = cv.getContext("webgpu");
       if (!context) throw new Error("the canvas has no WebGPU context (it already has another)");
@@ -38,16 +38,21 @@ export async function initGPU(canvas = null) {
   return gpu;
 }
 
-/** Compile a WGSL module and report every diagnostic with its line (the shared Chrome is scarce: fail loudly, once). */
+/**
+ * Compile a WGSL module and report every diagnostic with its line (the shared Chrome is scarce: fail loudly, once).
+ * The report comes when it comes, in gpu.checks (a strict start waits for them all): waiting for each of a hundred
+ * modules in turn held the page's own work, which could have gone on, while the browser compiled.
+ */
 export async function shader(gpu, label, code) {
   const module = gpu.device.createShaderModule({ label, code });
-  const info = await module.getCompilationInfo();
-  for (const m of info.messages) {
-    if (m.type !== "error") continue;
-    const line = code.split("\n")[m.lineNum - 1] ?? "";
-    const text = `WGSL ${label}:${m.lineNum}:${m.linePos} ${m.message}\n   ${line.trim()}`;
-    gpu.errors.push(text); console.error(text);
-  }
+  gpu.checks?.push(module.getCompilationInfo().then((info) => {
+    for (const m of info.messages) {
+      if (m.type !== "error") continue;
+      const line = code.split("\n")[m.lineNum - 1] ?? "";
+      const text = `WGSL ${label}:${m.lineNum}:${m.linePos} ${m.message}\n   ${line.trim()}`;
+      gpu.errors.push(text); console.error(text);
+    }
+  }, () => {}));
   return module;
 }
 

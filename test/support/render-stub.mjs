@@ -4,9 +4,9 @@ import { localFrame } from "../../web/world.js";
 import { cameraIn, matricesOf, placed, sceneToW } from "../../web/lab/hero/view.js";
 
 /** What the page asked the renderer to draw: the number of frames, the last frame's vehicle, the options it was made with, the
- *  sky it was given, and `view`: where the renderer's own arithmetic (view.js) puts the camera and the aircraft: { eye, viewProj (relative
+ *  sky it was given, `finish` (set it before boot() to have a world that arrives behind the first picture: renderer.js finish), and `view`: where the renderer's own arithmetic (view.js) puts the camera and the aircraft: { eye, viewProj (relative
  *  to the eye), posW, bodyToW }. */
-export const seen = { draws: 0, vehicle: null, runwayLightsByDay: false, options: null, sky: null, wet: 0, view: null };
+export const seen = { draws: 0, vehicle: null, runwayLightsByDay: false, options: null, sky: null, wet: 0, view: null, finish: null };
 export const prepareWorld = null, worldModule = null, prepareVegetation = null, createVegetation = null;
 
 export async function createHeroRenderer(canvas, options) {
@@ -14,6 +14,7 @@ export async function createHeroRenderer(canvas, options) {
   const { lat, lon, elevation } = options.page.anchor, layers = [{ id: "runways", label: "Airport", on: true, source: "stub" }];
   const frame = localFrame(lat, lon, elevation), toW = sceneToW(frame);
   return {
+    ...(seen.finish ? { finish: seen.finish } : {}),
     hero: true, frame, loadAircraft: async () => true, ledger: { read: () => ({}), total: () => 0 },
     draw(camera, width, height, focal, cy, ...rest) {
       const vehicle = rest.at(-1), type = vehicle?.type ?? "c172", at = vehicle?.body && placed(vehicle.body, type, toW);

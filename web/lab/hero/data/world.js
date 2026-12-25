@@ -4,6 +4,7 @@
 // (x0, z0) is the W position of the CENTRE of sample (0, 0); sample (i, j) is at x = x0 + j dx, z = z0 + i dz (dz < 0).
 // WORLD.md beside this file has sources, true resolutions and caveats. No GPU objects; no hash checks (the flight
 // page's loaders do those).
+import { bytes as early, json as earlyJson } from "../../../files.js";
 import { LAT0, LON0, M_NORTH, M_EAST, toGeo, makeFrame, setOrigin } from "./frame.js";
 import { parseTile } from "../../../world.js";
 import { parseVectors, parseGrid, waterMask, NLCD } from "../../../surroundings.js";
@@ -178,10 +179,9 @@ function waterOf(water, tile, cover, size, nlcdUnion) {
 async function loadWaterRefine(url) {
   try {
     const ptr = new URL(url ?? "../world/baked/water-naip.json", import.meta.url);
-    const r = await fetch(ptr); if (!r.ok) return null;
-    const m = await r.json(), b = await fetch(new URL(m.file, ptr)); if (!b.ok) return null;
+    let m, b; try { m = await earlyJson(ptr); b = await early(new URL(m.file, ptr)); } catch { return null; }
     const { decodePng } = await import("../world/ground-data.js");
-    const png = await decodePng(await b.arrayBuffer());
+    const png = await decodePng(b);
     return { size: m.size, land: png.data ?? png.pixels ?? png, file: m.file, png };
   } catch (e) { console.warn("water refinement not loaded:", e); return null; }
 }
@@ -250,7 +250,7 @@ function imageryOf(base, entry, index, fetchBytes, match) {
  * fetchBytes(url) -> ArrayBuffer and decodeRGBA(bytes) -> { width, height, data } (tests replace these).
  */
 export async function loadHeroWorld(base, opts = {}) {
-  const fetchBytes = opts.fetchBytes ?? (async (u) => { const r = await fetch(u); if (!r.ok) throw new Error(`${u}: HTTP ${r.status}`); return r.arrayBuffer(); });
+  const fetchBytes = opts.fetchBytes ?? early;
   const decode = opts.decodeRGBA ?? decodeRGBA;
   const manifest = JSON.parse(text(await fetchBytes(base + "world.json")));
   const file = (kind) => (manifest[kind] ? fetchBytes(base + manifest[kind].file) : null), site = manifest.airports[0];

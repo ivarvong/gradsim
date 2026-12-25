@@ -16,6 +16,7 @@
 // and in the low spots of a slow height field. Paint: glass beads are written to the g-buffer's `param` on
 // MAT.default (lamps.js adds the retroreflected lobe for every lamp); for the frame's one light the lobe is folded
 // into the albedo towards the antisolar direction (FAKED: capped at albedo 1).
+import { bytes as early, json as earlyJson } from "../../../files.js";
 import { shader, tex, mipCount } from "../gpu.js";
 import { FRAME_WGSL } from "../shaders/common.js";
 import { GBUF_WGSL, CLIP_S0 } from "../terrain.js";
@@ -591,10 +592,10 @@ export const WGSL = { pavement: PAVE_WGSL };
  */
 async function loadApronPhoto(G, base = new URL("./baked/", import.meta.url)) {
   try {
-    const r = await fetch(new URL("apron-naip.json", base)); if (!r.ok) return null;
-    const meta = await r.json(), g = meta.grid;
+    let meta; try { meta = await earlyJson(new URL("apron-naip.json", base)); } catch { return null; }
+    const g = meta.grid;
     if (g.x0 !== G.x0 || g.z0 !== G.z0 || g.w !== G.w || g.h !== G.h || g.texel !== G.texel) { console.warn("world/airport: apron-naip grid differs from the pavement map's; not used"); return null; }
-    const bmp = await createImageBitmap(await (await fetch(new URL(meta.file, base))).blob(), { premultiplyAlpha: "none", colorSpaceConversion: "none" });
+    const bmp = await createImageBitmap(new Blob([await early(new URL(meta.file, base))]), { premultiplyAlpha: "none", colorSpaceConversion: "none" });
     const cv = new OffscreenCanvas(G.w, G.h), c2 = cv.getContext("2d", { willReadFrequently: true });
     c2.drawImage(bmp, 0, 0); bmp.close?.();
     return { meta, rgba: new Uint8Array(c2.getImageData(0, 0, G.w, G.h, { colorSpace: "srgb" }).data.buffer) };

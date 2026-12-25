@@ -883,6 +883,21 @@ function derivatives(h, cols, rows, dx, dz) {
   return o;
 }
 
+/** The canopy shell's 3x3 minimum, then maximum, then mean, in place (createTerrain says why). The first two go a row and then a column at a time. */
+export function openShell(shell, nc, nr) {
+  const tmp = new Float32Array(nc * nr);
+  for (const f of [Math.min, Math.max]) {
+    for (let i = 0; i < nr; i++) for (let j = 0, k = i * nc; j < nc; j++, k++) tmp[k] = f(shell[j ? k - 1 : k], shell[k], shell[j < nc - 1 ? k + 1 : k]);
+    for (let i = 0, k = 0; i < nr; i++) { const up = i ? nc : 0, dn = i < nr - 1 ? nc : 0; for (let j = 0; j < nc; j++, k++) shell[k] = f(tmp[k - up], tmp[k], tmp[k + dn]); }
+  }
+  for (let i = 0, k = 0; i < nr; i++) for (let j = 0; j < nc; j++, k++) {
+    const a1 = Math.min(nr - 1, i + 1), b0 = j ? j - 1 : 0, b1 = Math.min(nc - 1, j + 1); let v = 0, n = 0;
+    for (let a = i ? i - 1 : 0; a <= a1; a++) for (let b = b0; b <= b1; b++) { v += shell[a * nc + b]; n++; }
+    tmp[k] = v / n;
+  }
+  shell.set(tmp);
+}
+
 /** CPU copy of the height function (bare ground, no canopy shell) for placing things and for the camera: (x, z) in W. */
 export function makeGroundAt(world) {
   const { terrain: R, fine: Fi } = world;
@@ -926,11 +941,7 @@ export async function createTerrain(gpu, frameBuffer, shadowFrameBuffers, world,
   // three cells (45 m) across: the lone yard trees and the roofs the lidar canopy kept, which stood as tents; then a
   // 3x3 mean turns the 15 m steps at a wood's edge into a crown-like flank instead of a cliff with the photograph
   // smeared down it (rounds w08 town, house, shore).
-  { const nc = C.cols, nr = C.rows, tmp = new Float32Array(nc * nr), pass = (src, dst, f) => {
-      for (let i = 0; i < nr; i++) for (let j = 0; j < nc; j++) { let v = f === 2 ? 0 : src[i * nc + j], n = 0;
-        for (let a = Math.max(0, i - 1); a <= Math.min(nr - 1, i + 1); a++) for (let b = Math.max(0, j - 1); b <= Math.min(nc - 1, j + 1); b++) { const x = src[a * nc + b]; if (f === 0) v = Math.min(v, x); else if (f === 1) v = Math.max(v, x); else { v += x; n++; } }
-        dst[i * nc + j] = f === 2 ? v / n : v; } };
-    pass(shell, tmp, 0); pass(tmp, shell, 1); pass(shell, tmp, 2); shell.set(tmp); }
+  openShell(shell, C.cols, C.rows);
   for (let k = 0; k < C.cols * C.rows; k++) {
     can[k * 4] = Math.round(shell[k] / 63 * 255); can[k * 4 + 1] = Math.round(C.cover[k] * 255); can[k * 4 + 2] = C.groundShare[k] * 85; can[k * 4 + 3] = 255;
   }
@@ -953,8 +964,8 @@ export async function createTerrain(gpu, frameBuffer, shadowFrameBuffers, world,
   set(0, [R.x0, R.z0, 1 / R.dx, 1 / R.dz]); set(1, [Fi.x0, Fi.z0, 1 / Fi.dx, 1 / Fi.dz]);   // 2 and 4: parking (attach)
   set(3, [C.x0, C.z0, 1 / C.dx, 1 / C.dz]); set(2, [0, 0, 0, 0]); set(4, [0, 0, 0, 0]);
   set(5, [R.cols, R.rows, Fi.cols, Fi.rows]); set(6, [0, C.cols, C.rows, I.albedoScale]);
-  const tb = objects.trees.bounds;
-  set(7, [tb[0], tb[2], tb[3], tb[5]]);
+  const setTreeBox = (tb) => set(7, tb ? [tb[0], tb[2], tb[3], tb[5]] : [0, 0, 0, 0]);   // none until the trees are in (renderer.js opts.late)
+  setTreeBox(objects.trees?.bounds);
   const bx = [R.x0, R.x0 + (R.cols - 1) * R.dx], bz = [R.z0, R.z0 + (R.rows - 1) * R.dz];
   const bounds = [Math.min(...bx), Math.min(...bz), Math.max(...bx), Math.max(...bz)];
   set(8, bounds);
@@ -1091,6 +1102,8 @@ export async function createTerrain(gpu, frameBuffer, shadowFrameBuffers, world,
   const settled = () => (!S.photo || S.photo.settled()) && (!S.mats || S.mats.settled());
 
   return {
+    /** The box of the instanced trees ([x0, y0, z0, x1, y1, z1] in W, or null): no canopy shell inside it. */
+    setTreeBox,
     bounds, groundAt, far, farShadowT, uniformBuffer: tbuf, heightLayout: bgl1, get heightGroup() { return g1; },
     /** The height textures' bind group entries 0..5 (HEIGHT_WGSL's bindings), for a pass of another file (skyvis.js). */
     get heightEntries() { return hEntries.filter((e) => e.binding <= 5); },

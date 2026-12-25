@@ -76,7 +76,7 @@ export const stored = new Map(), pads = [];
 export const standardPad = ({ axes = [0, 0, 0, 0], down = [], id = "Standard Pad (STANDARD GAMEPAD)" } = {}) =>
   ({ id, index: 0, connected: true, mapping: "standard", axes, buttons: Array.from({ length: 17 }, (_, i) => ({ pressed: down.includes(i), value: down.includes(i) ? 1 : 0 })) });
 
-let raf = null, now = 1000;
+let raf = [], now = 1000;
 const realTimeout = setTimeout;
 const quiet = (real) => (...a) => { const t = real(...a); t.unref?.(); return t; };
 export function install(width, height, coarse) {
@@ -102,7 +102,7 @@ export function install(width, height, coarse) {
       return { ok: true, arrayBuffer: async () => b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength), json: async () => JSON.parse(b.toString("utf8")) };
     } catch { return { ok: false, arrayBuffer: async () => { throw new Error("not found: " + url); }, json: async () => { throw new Error("not found: " + url); } }; }
   });
-  set("requestAnimationFrame", (f) => { raf = f; return 1; });
+  set("requestAnimationFrame", (f) => { raf.push(f); return raf.length; });
   // The page's clock is the frames' clock, so a flight here is the same flight on every run.
   set("performance", { now: () => now, mark() {}, measure() {}, getEntriesByName: () => [] });
   // The page's own timers (a message that clears, the menu's lists) must not keep a finished test's process alive.
@@ -134,7 +134,7 @@ export async function boot(address = "?mode=flight", { width = 1280, height = 80
 
 /** Run up to `n` frames of `ms` each (1/60 s unless given); returns how many ran (a paused page stops asking for frames). */
 export function frames(n = 1, ms = 1000 / 60) {
-  for (let i = 0; i < n; i++) { const f = raf; raf = null; if (!f) return i; now += ms; f(now); }
+  for (let i = 0; i < n; i++) { const due = raf; raf = []; if (!due.length) return i; now += ms; for (const f of due) f(now); }
   return n;
 }
 /** Move the page's clock on by `ms` with no frame and no waiting (to place a key event between two frames). */

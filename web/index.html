@@ -500,6 +500,7 @@
 import { catalogFromWorld, parseScene } from "./scene.js";
 import { showNotice } from "./usage.js";
 import { webgpuMissing, showUnsupported } from "./webgpu.js";
+import { askForFlight, askJson, flightWorld } from "./files.js";
 
 const showMsg = (t) => { const m = document.getElementById("msg"); m.textContent = t; m.style.display = t ? "block" : "none"; };
 
@@ -511,8 +512,7 @@ const missing = await webgpuMissing();
 if (missing) turnAway(missing);
 else try {
   const [regions, world] = await Promise.all([
-    fetch("world/regions.json").then((r) => r.json()),
-    fetch("world/world.json").then((r) => r.json()),
+    askJson("world/regions.json"), askJson("world/world.json"),
   ]);
   const catalog = catalogFromWorld(regions, world.ephemeris);
   const parsed = parseScene(location.search, catalog, location.hash);
@@ -534,6 +534,9 @@ else try {
   } else if (scene.kind === "observe") turnAway("sky");
   else {
     document.documentElement.dataset.theme = "dark";
+    // The flight's files and the renderer's modules, together with the page's own: none of them needs another to be asked for.
+    askForFlight(flightWorld(scene.place, regions).base).catch(() => {});
+    import("./lab/hero/renderer.js").catch(() => {});   // flight-page.js awaits it and tells of a failure
     const { bootFlight } = await import("./flight-page.js");
     await bootFlight(scene, catalog);
   }

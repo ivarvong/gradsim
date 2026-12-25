@@ -1185,7 +1185,7 @@ export const CLOUD_TIERS = {
 };
 export const PASS_NAMES = ["cloud-shadow", "cloud-volume", "cloud-march", "cloud-resolve", "cloud-composite"];
 
-export async function createClouds(gpu, frameBuffer, atmo, { depthView, hdrView = null, width, height, weather = "scattered", quality = {} }) {
+export async function createClouds(gpu, frameBuffer, atmo, { depthView, hdrView = null, width, height, weather = "scattered", quality = {}, late = false }) {
   const { device } = gpu;
   const F16 = "rgba16float";
   let hw = 0, hh = 0, qw = 0, qh = 0;
@@ -1193,7 +1193,9 @@ export async function createClouds(gpu, frameBuffer, atmo, { depthView, hdrView 
   const mk = (label, w, h, layers = 1, target = U.RENDER_ATTACHMENT) => device.createTexture({ label, format: F16, size: [w, h, layers], usage: target | U.TEXTURE_BINDING | U.COPY_SRC });
   const noise = await createCloudNoise(gpu);
   const wx = await createWeatherMap(gpu);
-  const spec = await createSpecimens(gpu, noise);
+  // `late`: nothing is drawn until finish() has made the specimens.
+  const spec = await createSpecimens(gpu, noise, { late });
+  let ready = !late;
   const shadowT = mk("cloud shadow", SHADOW_N, SHADOW_N, 4, U.STORAGE_BINDING);
   const stripBuf = device.createBuffer({ size: 32, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
   const shadowView = shadowT.createView({ dimension: "2d-array" });
@@ -1442,11 +1444,11 @@ export async function createClouds(gpu, frameBuffer, atmo, { depthView, hdrView 
   /** The lookup's uniform: the finished maps `m` in the pair of layers `shLayer` where the wind has them now, or none yet. */
   function writeShadowU(m) {
     if (m) { m.rects.forEach((r, k) => CSf.set([r[0] + lastAdv[0], r[1] + lastAdv[1], r[2], r[3]], 4 * k)); CSf.set([m.sun[0], m.sun[1], m.sun[2], 0], 8); }
-    CSf.set([m && Qd.on ? 1 : 0, shLayer, m ? m.ext[0] : 0, m ? m.ext[1] - m.ext[0] : 1], 12);
+    CSf.set([m && Qd.on && ready ? 1 : 0, shLayer, m ? m.ext[0] : 0, m ? m.ext[1] - m.ext[0] : 1], 12);
     device.queue.writeBuffer(csBuf, 0, CSf);
   }
   function encodeShadow(enc, prof) {
-    if (!Qd.on) { if (shFront) { shFront = null; writeShadowU(null); } return; }
+    if (!Qd.on || !ready) { if (shFront) { shFront = null; writeShadowU(null); } return; }
     // Everything at once when there is no finished map (the first frame, a cut, new weather); a strip otherwise.
     const all = !shFront, rows = SHADOW_N / SHADOW_SLICES, back = 2 - shLayer;
     // The inputs of the 128 coarse samples, but for where the maps lie. (The animation clock drives only the fine
@@ -1465,7 +1467,7 @@ export async function createClouds(gpu, frameBuffer, atmo, { depthView, hdrView 
   }
 
   function encodeMarch(enc, prof) {
-    if (!Qd.on || !gResolve || !hdrView) return;
+    if (!Qd.on || !ready || !gResolve || !hdrView) return;
     encodeVolume(enc, prof);
     // Match the WGSL specialization exactly. A ray can reach first
     // contact only once, so the queue never needs more than qw*qh slots.
@@ -1481,7 +1483,7 @@ export async function createClouds(gpu, frameBuffer, atmo, { depthView, hdrView 
   }
 
   function encode(enc, prof) {
-    if (!Qd.on || !gResolve || !hdrView) return;
+    if (!Qd.on || !ready || !gResolve || !hdrView) return;
     flip = 1 - flip;
     let pass = enc.beginRenderPass({ colorAttachments: [histViews[flip].color, histViews[flip].aux].map((view) => ({ view, loadOp: "clear", storeOp: "store", clearValue: [0, 0, 0, 1] })), timestampWrites: prof?.writes("cloud-resolve") });
     pass.setPipeline(pResolve); pass.setBindGroup(0, gResolve[flip]); pass.draw(3); pass.end();
@@ -1491,6 +1493,8 @@ export async function createClouds(gpu, frameBuffer, atmo, { depthView, hdrView 
   }
 
   return {
+    /** `late`: make the specimens now, a few between frames, and draw from then on. */
+    async finish(rest) { if (ready) return; await spec.finish(rest); ready = true; histValid = false; cut = true; },
     state, quality: Qd, setWeather, setConvection, update, encodeShadow, encodeMarch, encode, resize,
     /** The quality tier (CLOUD_TIERS), live: the march's targets follow. */
     setTier(name) {

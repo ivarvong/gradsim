@@ -119,12 +119,38 @@ export const noseLean = (x, y) => {
 };
 const girthCache = new Map();
 /** Let go of the sections worked out so far (70 MB after a full build). They are only for speed: any is worked out again when asked for. */
-export const forgetSections = () => girthCache.clear();
+export const forgetSections = () => { girthCache.clear(); lastKey = NaN; last = null; };
+// A full build asks for some 50,000 sections, 193 points round each: the angles and their sines are the same every time,
+// so they are worked out once. The arithmetic is quad's and geom/kernel.js arcParam's, term for term, to the last bit
+// (test/startup.test.mjs).
+const ARC = 192, PHI = Float64Array.from({ length: ARC + 1 }, (_, k) => Math.PI * k / ARC);
+const SIN = PHI.map((p) => Math.abs(Math.sin(p))), COS = PHI.map((p) => Math.abs(Math.cos(p))), LS = SIN.map(Math.log), LC = COS.map(Math.log);
+export function sectionArc(sec) {
+  const L = new Float64Array(ARC + 1), { yb, half, eu, el } = sec, bu = sec.top - yb, bl = yb - sec.bot;
+  const hs = Math.log(half), hu = Math.log(bu), hl = Math.log(bl);
+  let y0 = 0, z0 = 0;
+  for (let k = 0; k <= ARC; k++) {
+    const up = k <= ARC / 2, e = up ? eu : el, s = SIN[k], c = COS[k];
+    const rho = Math.exp(-Math.log(Math.exp(e * (LS[k] - hs)) + Math.exp(e * (LC[k] - (up ? hu : hl)))) / e);
+    const y = yb + (up ? 1 : -1) * rho * c, z = rho * s;
+    if (k) L[k] = L[k - 1] + Math.hypot(y - y0, z - z0);
+    y0 = y; z0 = z;
+  }
+  const length = L[ARC];
+  return {
+    length,
+    at: (f) => { const q = clamp(f) * length; let a = 0, b = ARC; while (b - a > 1) { const m = (a + b) >> 1; if (L[m] <= q) a = m; else b = m; } const d = L[b] - L[a]; return PHI[a] + (PHI[b] - PHI[a]) * (d > 0 ? (q - L[a]) / d : 0); },
+    frac: (tau) => { const x = clamp(tau / Math.PI) * ARC, a = Math.min(ARC - 1, Math.floor(x)); return (L[a] + (L[a + 1] - L[a]) * (x - a)) / (length || 1); },
+  };
+}
+let lastKey = NaN, last = null;   // a surface is sampled a station at a time: the same section is asked for many times running
 function girthOf(x) {
   const key = Math.round(x * 1e6);
+  if (key === lastKey) return last;
   let g = girthCache.get(key);
   // Evaluate the canonical micrometre station, independent of mesh generation order.
-  if (!g) { const sec = sectionAt(FS(key / 1e6)); g = { sec, arc: arcParam((phi) => quad(sec, phi), 0, Math.PI, 192) }; if (girthCache.size > 40000) girthCache.clear(); girthCache.set(key, g); }
+  if (!g) { const sec = sectionAt(FS(key / 1e6)); g = { sec, arc: sectionArc(sec) }; if (girthCache.size > 40000) girthCache.clear(); girthCache.set(key, g); }
+  lastKey = key; last = g;
   return g;
 }
 /**

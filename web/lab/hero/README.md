@@ -396,6 +396,24 @@ owns `renderer.js`, `lighting.js`, `post.js`, `dof.js`, `photo.js`, `atmosphere.
 and this file. Moving the existing files into the owner's directory is the owner's first commit; keep the exported
 names so `renderer.js` needs only an import-path change.
 
+## The start: a first picture, then the rest (`opts.late`, `r.finish()`)
+
+A flight page is shown as soon as it can be a true picture: the sky, the land to the horizon, the airport and the aircraft,
+from the renderer itself and never a stand-in image. What comes in behind it, a part at a time with frames drawn between:
+
+1. the aircraft's baked occlusion (beside 2) and the clouds' shapes: made on the graphics chip on every visit;
+2. the objects (trees, buildings, roads as data), then the surface's other parts (`world/index.js`: water, ground materials,
+   buildings, roads; `FIRST` names the two that are not late), then the vegetation. The occlusion is done before these two.
+
+`join()` brings a module in: it is bound to the targets in use, no resize can happen meanwhile, and the cached shadows are
+drawn again. The flight waits at its first tick until all of it is in (`arriving` in `flight-page.js`), so a start flies the
+same whatever the connection; `window.sim` and `sim:ready` come then too, so that no check measures a loading page. The
+finished frame has the same passes, pipelines and memory as with `?late=0`, which draws nothing until everything is ready.
+
+The files are asked for together (`web/files.js`) and not each when its reader gets there. What the first picture may cost
+is a budget, `web/gfx/load-budget.data.js`, held by `test/load-budget.test.mjs`. A new part goes behind the picture unless a
+visitor would see that it is missing in the first second.
+
 ## Frame budget (lead owns it; `tools/budget.py`, `hero.budget(n)` in `main.js`)
 
 Measure the moving C172 from the repository root with

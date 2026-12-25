@@ -19,6 +19,7 @@
 // (bake/vegmap.py --register), else the name below, which the bake prints. The JSON manifest names the WebP.
 // The WebP is lossless RGB with no alpha, so the canvas's premultiplied storage cannot change a byte; the decode asks
 // for no colour conversion.
+import { bytes as early } from "../../../files.js";
 import { FIT, thin } from "../fit.js";
 import { LAT0, LON0, M_NORTH, M_EAST } from "../data/frame.js";
 
@@ -37,7 +38,7 @@ export const ndviOf = (v) => v / 255 * 1.2 - 0.2;
  * manifest }.
  */
 export async function loadVegMap(base, opts = {}) {
-  const fetchBytes = opts.fetchBytes ?? (async (u) => { const r = await fetch(u); if (!r.ok) throw new Error(`${u}: HTTP ${r.status}`); return r.arrayBuffer(); });
+  const fetchBytes = opts.fetchBytes ?? early;
   const json = async (u) => JSON.parse(new TextDecoder().decode(await fetchBytes(u)));
   let name = opts.manifest;
   if (!name) {

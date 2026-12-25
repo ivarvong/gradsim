@@ -346,7 +346,8 @@ characters, empty until ready). Then, per type:
 
 - `load` (once per tab, at `sim:world`, else at 60 s or when hidden): blob14 cache state of `sim.wasm` (`cold` fetched,
   `reval` 304, `warm` from cache), blob15 navigation type, blob16 quality tier; double1 TTFB, d2 DOMContentLoaded end,
-  d3 load event end, d4 first frame, d5 ready to fly, d6 world loaded (0 = not yet), d7 document transfer size, d8 bytes
+  d3 load event end, d4 first frame (from the first picture before the world is all in,
+  since the start was split: web/lab/hero/README.md; before that it came after d5), d5 ready to fly, d6 world loaded (0 = not yet), d7 document transfer size, d8 bytes
   transferred (document and all resources so far), d9 requests, d10 resources from cache, d11 revalidated, d12
   document encoded body size. Times are ms after navigation start.
 - `perf` (every 30 s and when hidden): blob14 tier, blob15 view (cockpit, chase, ...), blob16 renderer (`webgpu`; `webgl` in

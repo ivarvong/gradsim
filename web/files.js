@@ -1,0 +1,62 @@
+// The flight's files, asked for before the code that reads them is there. Left to themselves the loaders wait for one
+// another (the manifest, then the terrain, then the renderer's modules, then the far field, then the airport), and on a
+// connection with 60 ms to the server the wire stood idle for longer than it carried anything. `askForFlight` names
+// what the first picture needs and starts it all at once; what comes in behind that picture follows when the first
+// files are down, so that it takes nothing from them. A loader then asks bytes(url) and is given the download already
+// under way, or a new one where nobody asked early (another page, a test, a file that failed).
+//
+// What counts as first is checked against a budget: web/gfx/load-budget.data.js, test/load-budget.test.mjs.
+const asked = new Map();
+const key = (url) => new URL(url, globalThis.location?.href ?? "http://localhost/").href;
+const read = async (url, o) => { const r = await fetch(url, o); if (!r.ok) throw new Error(`${url}: HTTP ${r.status}`); return r.arrayBuffer(); };
+
+/** Start downloading `url` now, once. */
+function ask(url, priority) {
+  const k = key(url);
+  if (!asked.has(k)) { const p = read(url, priority ? { priority } : undefined); p.catch(() => asked.delete(k)); asked.set(k, p); }
+  return asked.get(k);
+}
+// The large files have one reader each: handed over, they are not kept (a phone's page has 350 MB in all, lab/hero/fit.js).
+const ONCE = /\.(webp|png|wasm)$|simobj|simbld|canopy-/;
+/** The file's bytes: the download under way, or one started here. */
+export function bytes(url) {
+  const k = key(url), p = asked.get(k);
+  if (p && ONCE.test(k)) asked.delete(k);
+  return p ? p.catch(() => read(url)) : read(url);
+}
+export const json = async (url) => JSON.parse(new TextDecoder().decode(await bytes(url)));
+/** A JSON file asked for now and kept for whoever wants it next (index.html: the manifest that names the rest). */
+export const askJson = async (url, priority) => JSON.parse(new TextDecoder().decode(await ask(url, priority)));
+/** Let go of what was asked early (once the world is in: nothing reads it again). */
+export const forget = () => asked.clear();
+const flights = new Map();
+
+/** What the first picture is drawn from, by its name in the world's manifest. */
+export const FIRST = ["terrain", "ephemeris", "fine_terrain", "landcover", "canopy", "water", "roads", "imagery", "airport_surfaces"];
+/** What finish() (lab/hero/renderer.js) brings in behind it. */
+export const THEN = ["objects", "buildings", "streets"];
+const BAKED = "lab/hero/world/baked/";   // of Westchester's own photograph: only a surveyed airport reads them
+
+/** The directory of the world a flight is in: { base, start } (regions.json; Westchester without a place). */
+export function flightWorld(place, regions) {
+  const r = place ? regions?.regions.find((x) => x.id === place) : null;
+  if (!r || !r.modes.includes("flight") || !r.start) return { base: "world/", start: null };
+  const k = r.manifest.lastIndexOf("/");
+  return { base: k < 0 ? "world/" : "world/" + r.manifest.slice(0, k + 1), start: r.start };
+}
+
+/** Ask for a flight's files (`base`: flightWorld's), once. A file that fails is left to the loader that needs it. */
+export function askForFlight(base) { if (!flights.has(base)) flights.set(base, askAll(base)); return flights.get(base); }
+async function askAll(base) {
+  const first = [ask("sim.wasm"), ask("ext/autopilot.wasm")], baked = [];
+  const far = askJson(base + "farfield.json").then((f) => Promise.all([f.tiers.inner.heights, f.tiers.outer.heights, f.tiers.inner.colour, f.tiers.outer.colour, f.detail.file].map((n) => ask(`${base}${f.dir}/${n}`))));
+  const world = await askJson(base + "world.json");
+  for (const k of FIRST) if (world[k]) first.push(ask(base + world[k].file));
+  if (world.airport_surfaces) for (const n of ["water-naip", "apron-naip"]) baked.push(askJson(BAKED + n + ".json").then((m) => ask(BAKED + m.file)));
+  await Promise.allSettled([...first, far, ...baked]);
+  for (const k of THEN) if (world[k]) ask(base + world[k].file, "low");
+  // The trees' two photograph maps, by their manifest (the name is lab/hero/veg/vegmap.js's own where the world's has none).
+  const { VEGMAP_MANIFEST } = await import("./lab/hero/veg/vegmap.js");
+  const veg = await askJson(base + (world.vegmap?.file ?? VEGMAP_MANIFEST), "low");
+  for (const m of [veg.runtime, veg.runtime_ndvi]) if (m) ask(base + m.file, "low");
+}
