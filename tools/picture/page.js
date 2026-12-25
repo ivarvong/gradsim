@@ -47,8 +47,9 @@ export function describe(makeCanvas, { W, H, bottom = 0, zoom = 1 }) {
     face.words = art[cell].words;
   }
   // The glareshield's highest line on the screen, and the compass on its post: what is above and beside them is the world.
-  const lip = [-19, -14, -9.5, -5, 0, 5].map((b) => project(body(GLARE.lipFS, b, GLARE.lipWL))[1]), q = [[-1, 1], [1, -1]].map(([x, y]) => project(body(COMPASS.fs, COMPASS.bl + x * (COMPASS.half[0] + 1), COMPASS.wl + y * (COMPASS.half[1] + 1.2))));
-  return { W, H, F, cy, glare: Math.min(...lip) - 4, compass: [...q[0], ...q[1]], eye: EYE_STATION, faces, cells: Object.fromEntries(Object.entries(art).map(([k, a]) => [k, { w: a.w, h: a.h, canvas: a.canvas }])) };
+  const lip = [-19, -14, -9.5, -5, 0, 5].map((b) => project(body(GLARE.lipFS, b, GLARE.lipWL))[1]),
+    q = Array.from({ length: 8 }, (_, k) => project(body(...[COMPASS.fs, COMPASS.bl, COMPASS.wl].map((v, j) => v + (k >> j & 1 ? 1 : -1) * (COMPASS.half[j] + 0.1)))));
+  return { W, H, F, cy, glare: Math.min(...lip) - 4, compass: [0, 1].map((j) => Math.min(...q.map((p) => p[j]))).concat([0, 1].map((j) => Math.max(...q.map((p) => p[j])))), eye: EYE_STATION, faces, cells: Object.fromEntries(Object.entries(art).map(([k, a]) => [k, { w: a.w, h: a.h, canvas: a.canvas }])) };
 }
 
 /** A cell drawn, and every text in it: its quad in the cell's pixels, its words and its capitals' height. */

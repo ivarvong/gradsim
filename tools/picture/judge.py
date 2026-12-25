@@ -1,6 +1,6 @@
 """Judge a picture of the Cessna's cockpit by the picture alone. check.py takes the pictures; this says what is wrong with them.
 
-Four measurements, each of a fault seen on a real phone on 24 December 2026 (docs/phone-picture.md has the pictures and the sources):
+What it measures, each a fault seen on a real phone or in our own pictures since 24 December 2026 (docs/phone-picture.md has the pictures and the sources):
 
   dots      A repeating pattern of single pixels over trees, hills or water (a dithered fade that nothing averages). Fisher's test
             for a hidden period (Proc. R. Soc. A 125, 1929): in a patch without one, the powers of its frequencies are spread
@@ -10,12 +10,15 @@ Four measurements, each of a fault seen on a real phone on 24 December 2026 (doc
   sparkle   Broken bright pixels along a rim: light along a turned ring changes slowly, so what changes from pixel to pixel is an error.
   words     Each printed word against the artwork, averaged over the same pixels: how much of the letters' contrast survives, and
             whether it is large enough to be read at all.
+  pieces    Bits of branch that hang in the air, in the view drawn while the airplane moves.
+  comb      Lines or squares as fine as the drawn pixels, where a turn brings new ground into view (round the compass, at the edges).
+  crowns    How much of the water behind them bare trees hide, against the same picture without its trees: a veil, a hedge, or trees.
   covered   How much of each flight instrument a control lies over.
 
 numpy and Pillow only. Every limit is in LIMITS with its reason."""
 import json, math, os, sys
 import numpy as np
-from PIL import Image
+from PIL import Image, ImageFilter
 
 LIMITS = {
     # One false alarm in 1,000 pictures of 100 patches, and strong enough to see: the pattern's swing against its patch.
@@ -27,6 +30,19 @@ LIMITS = {
     # 0.35 in our good pictures at seven sizes down to a sixth. CHOSEN between them; at 0.5 the fourth picture passed.
     "dots_two_ways": 0.35,
     "specks_step": 0.05,
+    # Bare trees whose twigs fell between the pixels leave pieces of branch in the air: dark by this much of the screen's range against
+    # what is smooth round them, joined to nothing, and with the water or the sky clear round them, less than this share as dark
+    # (in a whole crown the fine twigs between are half dark). The treeline flown past, 25 December 2026: 11 on a phone and 18 or
+    # more on a laptop, and 0 and at most 4 once the twigs were drawn by their share of the pixel. CHOSEN between, on those few pictures.
+    # Bare trees before water hide part of its blue light: 0.49 of it in a photograph from the air of a row one or two deep (Central Park's
+    # reservoir, 24 January 2014). In this view, with wood at 0.9 times the ground under the crowns, 0.69. Real broadleaved trees were measured
+    # at 0.50 to 1.8 (Deak Sjoman 2015, web/lab/hero/veg/atlas.js), which by Beer's law is 0.48 to 0.90 here: less is a veil, more is a hedge.
+    # The live site's trees hid 0.27, the first round's 0.43.
+    "crowns_least": 0.48, "crowns_most": 0.90,
+    # Lines or squares as fine as the drawn pixels, where a turn brings something new into view. The treeline flown past, 25 December
+    # 2026: 23 windows beside the compass and at the screen's edge while the fault was in, none in twelve pictures drawn at rest.
+    "comb_contrast": 0.03, "comb_alone": 3.0, "comb": 3,
+    "pieces_step": 0.13, "pieces_round": 0.12, "pieces": 6,
     # A window with a world in it: the haziest view here varies by several times this, a blank one by nothing.
     "world_spread": 0.02,
     # Vernier acuity is 5 arc seconds (Westheimer 1979); a phone's pixel at 32 cm is 35 arc seconds, a laptop's at 60 cm about 40.
@@ -96,6 +112,27 @@ def dots(a, region, avoid=(), size=40, step=10):
             if prob < LIMITS["dots_p"] and contrast > LIMITS["dots_contrast"]: out.append({"x": x, "y": y, "contrast": round(float(contrast), 3), "period": round(float(1 / f), 2), "p": float(prob), "two_ways": round(second_way(P, band.ravel(), k, fx.ravel(), fy.ravel()), 2)})
     return sorted(out, key=lambda d: -d["contrast"]), patches
 
+def comb(a, region, avoid=(), size=24, step=6):
+    """Fine lines or a checkerboard, one drawn pixel to the next: windows of `region` where one frequency (periods of 2 to 4.2 pixels) stands
+    alone, above the others as fine as it and above its own direction's coarser ones: [(x, y, times above them, contrast, period)]."""
+    g = grey(a); x0, y0, x1, y1 = [int(v) for v in region]; h = np.hanning(size + 2)[1:-1]; win = np.outer(h, h)
+    fy, fx = [v.ravel() for v in np.meshgrid(np.fft.fftfreq(size), np.fft.fftfreq(size), indexing="ij")]; r = np.hypot(fx, fy)
+    at = [(x, y) for y in range(y0, y1 - size + 1, step) for x in sorted({*range(x0, x1 - size + 1, step), x1 - size}) if not any(x < b[2] and b[0] < x + size and y < b[3] and b[1] < y + size for b in avoid)]
+    if not at: return []
+    p = np.array([g[y:y + size, x:x + size] for x, y in at]); m = p.mean((1, 2))
+    A = np.abs(np.fft.fft2((p - m[:, None, None]) * win)).reshape(len(p), -1) * 2 / win.sum() / np.maximum(m, 0.1)[:, None]
+    best = np.zeros(len(p)); share = np.zeros(len(p)); period = np.zeros(len(p))
+    for k in np.flatnonzero((r >= 0.24) & (r <= 0.5) & ((fy > 0) | ((fy == 0) & (fx > 0)))):
+        along = (fx * fx[k] + fy * fy[k]) / r[k]; across = np.abs(fy * fx[k] - fx * fy[k]) / r[k]
+        # (A checkerboard is two frequencies, mirrored: neither counts against the other.)
+        others = np.abs(r - r[k]) < 0.05
+        for s, t in ((1, 1), (1, -1), (-1, 1), (-1, -1)): others &= np.hypot(fx - s * fx[k], fy - t * fy[k]) > 2.1 / size
+        coarser = (across < 1.1 / size) & (along > 0.45 * r[k]) & (along < r[k] - 1.9 / size); level = np.sqrt((A[:, others] ** 2).mean(1))
+        if coarser.any(): level = np.maximum(level, np.sqrt((A[:, coarser] ** 2).mean(1)))
+        score = np.where(A[:, k] > LIMITS["comb_contrast"], A[:, k] / np.maximum(level, 1e-9), 0); more = score > best
+        best[more] = score[more]; share[more] = A[more, k]; period[more] = 1 / r[k]
+    return sorted(((*at[i], round(float(best[i]), 1), round(float(share[i]), 3), round(float(period[i]), 1)) for i in np.flatnonzero(best > LIMITS["comb_alone"])), key=lambda c: -c[2])
+
 def specks(a, region, avoid=()):
     """Single pixels that stand out from everything round them, lighter or darker: [(x, y, step)]."""
     g = grey(a); h, w = g.shape; x0, y0, x1, y1 = [int(v) for v in region]
@@ -107,6 +144,46 @@ def specks(a, region, avoid=()):
         for dx in range(-3, 4): hit[3:-3, 3:-3] &= (step[3:-3, 3:-3] >= step[3 + dy:step.shape[0] - 3 + dy, 3 + dx:step.shape[1] - 3 + dx])
     hit[:3] = hit[-3:] = False; hit[:, :3] = hit[:, -3:] = False
     return [(int(X), int(Y), round(float(s), 3)) for X, Y, s in zip(x[hit], y[hit], step[hit])]
+
+def pieces(a, region, avoid=()):
+    """Small dark pieces with nothing round them but clear water or sky: [(x, y, pixels)]."""
+    x0, y0, x1, y1 = [int(v) for v in region]; g = grey(a)[y0:y1, x0:x1]; h, w = g.shape
+    back = np.asarray(Image.fromarray((g * 255).astype(np.uint8)).filter(ImageFilter.MedianFilter(31)), float) / 255
+    dark = back - g > LIMITS["pieces_step"]; ys, xs = np.nonzero(dark); at = {(y, x): i for i, (y, x) in enumerate(zip(ys.tolist(), xs.tolist()))}; seen = set(); out = []
+    grown = lambda m: m | np.roll(m, 1, 0) | np.roll(m, -1, 0) | np.roll(m, 1, 1) | np.roll(m, -1, 1)
+    for start in at:
+        if start in seen: continue
+        seen.add(start); group = [start]
+        for y, x in group:
+            for q in ((y + j, x + i) for j in (-1, 0, 1) for i in (-1, 0, 1)):
+                if q in at and q not in seen: seen.add(q); group.append(q)
+        Y, X = np.array(group).T; t, b, l, r = Y.min(), Y.max(), X.min(), X.max()
+        if not 4 <= len(group) <= 400 or l < 4 or t < 4 or r >= w - 4 or b >= h - 4: continue
+        if any(x0 + l < c[2] and c[0] < x0 + r and y0 + t < c[3] and c[1] < y0 + b for c in avoid): continue
+        m = np.zeros((b - t + 9, r - l + 9), bool); m[Y - t + 4, X - l + 4] = True; near = grown(m)
+        if g[t - 4:b + 5, l - 4:r + 5][grown(grown(near)) & ~near].std() >= 0.035: continue
+        box = np.s_[max(0, t - 9):t + 15, max(0, l - 9):l + 15]; red, _, blue = np.median(a[y0:y1, x0:x1][box].reshape(-1, 3), 0)
+        if blue < red: continue                      # against the ground a dark bit may be a shadow, or a wheel chock
+        d = (back - g)[box]; on = d > LIMITS["pieces_step"]
+        if np.clip(d[~on], 0, 1).mean() < LIMITS["pieces_round"] * d[on].mean(): out.append((int(x0 + l), int(y0 + t), len(group)))
+    return out
+
+def crowns(a, b, region, geo, dpr, avoid=()):
+    """What the bare trees on a near bank make of the water behind them: `a` the picture, `b` the same moment without its trees. Over the height
+    of a crown above the bank: {"hidden": the share of the water's blue light that is gone, the middle of the columns, "columns": how many}."""
+    x0, y0, x1, y1 = [int(v) for v in region]; tall = geo["F"] * dpr * 0.028          # a 15 m tree about 500 m off, trunk and all, in pixels
+    A, B = linear(a[y0:y1, x0:x1]), linear(b[y0:y1, x0:x1]); n = max(2, int(tall / 12)); out = []
+    for x in range(0, x1 - x0 - n, n):
+        if any(x0 + x < c[2] and c[0] < x0 + x + n and c[1] < y1 and y1 - 3 * tall < c[3] for c in avoid): continue
+        p, q = A[:, x:x + n].mean(1), B[:, x:x + n].mean(1); wet = q[:, 2] > q[:, 0]; run = 0; bank = None
+        for y in range(len(wet) - 1, -1, -1):
+            run = run + 1 if wet[y] else 0
+            if run >= tall: bank = y + run; break
+        if bank is None or bank > len(wet) - 3 or q[bank:bank + int(tall / 8)].mean(0) @ (1, 0, -1.3) < 0: continue     # its bank is out of sight, or no earth
+        s = slice(int(bank - 0.85 * tall), int(bank - 0.1 * tall)); water, tree = q[s].mean(0), p[s].mean(0)
+        if q[s][:, 2].std() > 0.15 * water[2] or tree[1] / tree[0] > 1.08 * water[1] / water[0]: continue                # not one water; a conifer
+        out.append(1 - tree[2] / water[2])
+    return {"hidden": round(float(np.median(out)), 2) if out else None, "columns": len(out)}
 
 # ---- Rims ---------------------------------------------------------------------------------------------------------
 def covered_mask(pts, boxes, pad=2):

@@ -21,10 +21,12 @@ RIMS = ("asi", "attitude", "alt", "tc", "dg", "vsi"); NAMED = ("asi", "alt", "tc
 def one(job):
     path, crop, meta, folder = job
     geo = json.load(open(os.path.join(folder, "geometry.json")))
-    return judge(J.load(path, crop), meta, geo, J.load_art(folder, geo), os.path.basename(path))
+    bare = path[:-4] + "-treeless.png"
+    return judge(J.load(path, crop), meta, geo, J.load_art(folder, geo), os.path.basename(path), J.load(bare) if os.path.exists(bare) else None)
 
-def judge(a, meta, geo, art, name):
-    """The faults of one picture: `a` its pixels (0 to 1), `meta` what shoot.mjs wrote of it, `geo` and `art` from page.js."""
+def judge(a, meta, geo, art, name, treeless=None):
+    """The faults of one picture: `a` its pixels (0 to 1), `meta` what shoot.mjs wrote of it, `geo` and `art` from page.js, `treeless` the same moment
+    without its trees, where there is one."""
     dpr = meta["dpr"]; W, H = geo["W"] * dpr, geo["H"] * dpr; over = meta["overlays"]; sill = meta["sill"]
     boxes = [[b["x"] * dpr, b["y"] * dpr, (b["x"] + b["w"]) * dpr, (b["y"] + b["h"]) * dpr] for b in over.values()]
     # The world's part of the window: from under the buttons to the glareshield, without what stands in it (the compass on its post).
@@ -58,8 +60,21 @@ def judge(a, meta, geo, art, name):
     # The radios' dials are not flight instruments, and a sliver of one under a control still reads.
     hid = {k: c for k, c in cov.items() if c["share"] > (L["covered"] if c["primary"] else L["covered_other"])}
     if hid: bad.append(("covered", "controls lie over " + ", ".join(f"{k} {int(c['share'] * 100)} %" for k, c in hid.items())))
+    loose = J.pieces(a, region, avoid) if meta.get("moving") else []
+    if len(loose) > L["pieces"]: bad.append(("pieces", f"{len(loose)} pieces of branch hang in the air (limit {L['pieces']}), the first at {loose[0][0]}, {loose[0][1]}"))
+    # What a turn brings into view comes from behind the compass or over the screen's edge: 40 of the page's pixels round both. (Elsewhere
+    # fine stripes can be real: the bars at a runway's end.)
+    if meta.get("moving"):
+        near = [(x0, y0, min(x1, x0 + 40 * dpr), y1), (max(x0, x1 - 40 * dpr), y0, x1, y1)]
+        if compass: near.append((max(x0, compass[0] - 40 * dpr), max(y0, compass[1] - 40 * dpr), min(x1, compass[2] + 40 * dpr), min(y1, compass[3])))
+        comb = max((J.comb(a, z, avoid) for z in near), key=len)
+        if len(comb) >= L["comb"]: bad.append(("comb", f"lines or squares one drawn pixel wide where the turn brings new ground into view, in {len(comb)} places, the first at {comb[0][0]}, {comb[0][1]}"))
+    wood = J.crowns(a, treeless, region, geo, dpr, avoid) if treeless is not None else None
+    if wood and wood["columns"] < 20: bad.append(("crowns", f"no bare trees before water where the view should show them ({wood['columns']} columns)"))
+    elif wood and not L["crowns_least"] <= wood["hidden"] <= L["crowns_most"]:
+        bad.append(("crowns", f"the bare trees hide {int(wood['hidden'] * 100)} % of the water behind them (real ones {int(L['crowns_least'] * 100)} to {int(L['crowns_most'] * 100)} %): " + ("a veil" if wood["hidden"] < L["crowns_least"] else "a hedge")))
     if meta.get("crowded"): bad.append(("crowded", "two controls in one place: " + ", ".join(meta["crowded"])))
-    return {"picture": name, "label": meta.get("label"), "bad": bad, "dots": len(dots), "stripes": len(regular) - len(dots), "patches": patches, "specks": len(specks), "edges": e, "edge": mid_e, "sparkle": s,
+    return {"picture": name, "label": meta.get("label"), "bad": bad, "dots": len(dots), "stripes": len(regular) - len(dots), "patches": patches, "crowns": wood, "specks": len(specks), "edges": e, "edge": mid_e, "sparkle": s,
             "names": {w["face"] + " " + w["text"]: [w["contrast"], w["match"], w["arcmin"]] for w in named}, "covered": {k: c["share"] for k, c in cov.items() if c["share"] > 0}}
 
 def main():

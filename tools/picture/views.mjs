@@ -8,6 +8,8 @@ export const VIEWS = {
   runway: { start: "runway" },
   roll: { start: "runway", full: 11 },
   climb: { view: { lat: 41.0745, lon: -73.7075, heading: 258, agl: 327 * FT, speed: 84 * KT }, bank: "ArrowRight", held: 0.75 },
+  // The same turn, drawn while the airplane flies: a row of bare trees against the water, which holds still for no filter.
+  treeline: { view: { lat: 41.0745, lon: -73.7075, heading: 258, agl: 327 * FT, speed: 84 * KT }, bank: "ArrowRight", held: 0.75, moving: true },
   woods: { view: { lat: 41.0585, lon: -73.7165, heading: 26, agl: 226 * FT, speed: 105 * KT } },
 };
 /** Put the flight there and pause it, looking straight ahead from the seat. */

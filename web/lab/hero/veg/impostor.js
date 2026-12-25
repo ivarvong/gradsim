@@ -1,7 +1,7 @@
 // Impostors: every form rendered here, on the GPU, from V x V directions over the upper hemisphere (hemi-octahedral
 // layout: Ryan Brucks' octahedral impostors, 2018), into two premultiplied RGBA8 atlases that hold MATERIAL, not
 // colour, so an impostor is relit, seasoned and shadowed exactly as the mesh it replaces:
-//   A: shade (x 0.5), the spray's random number, blade share (leaf against wood), coverage
+//   A: shade (x 0.5; wood: 0.5 a stem, 1 a twig), the spray's random number, blade share (leaf against wood), coverage
 //   N: form-space normal (octahedral, 2 channels), depth along the view (0..1 across the bounding sphere), sky visibility
 // At run time a camera-facing polygon per tree blends the three nearest directions, each re-projected onto its own
 // plane; the fragment's depth in the crown places it in the form's leaf-area grid for the sun's attenuation.
@@ -81,11 +81,18 @@ struct BFrag { @location(0) A: vec4f, @location(1) N: vec4f }
     o.N = vec4f(octEncode(n), i.misc.z, i.misc.y);
     return o;
   }
-  if (A.a < 0.5) { discard; }
   let Fm = FM[u32(B.p.y + 0.5)];
   let lr = leafRand(i.misc.x, A.g);
   let pg = leafPigments(SP[u32(Fm.b.x + 0.5)], B.p.x, B.p.z, i.misc.y, lr, 0.5, 1.0);
-  if (A.b > 0.5 && pg.present < 0.5) { discard; }
+  let bare = mayShed(SP[u32(Fm.b.x + 0.5)], B.p.x, 0.0);
+  if (!bare && A.a < 0.5) { discard; }
+  if (bare && (A.a < 0.5 || A.b < 0.5 || pg.present < 0.5)) {
+    // No leaf here: the bare twigs, by their share of the pixel (atlas.js), each card with its own numbers so that they add up.
+    if (Nt.a <= hash21(i.pos.xy + i.misc.x * 917.0)) { discard; }
+    o.A = vec4f(1.0, i.misc.x, 0.0, 1.0);
+    o.N = vec4f(octEncode(n), i.misc.z, i.misc.y);
+    return o;
+  }
   // As the mesh shades it: the leaf's normal leaning toward the crown's.
   let N = normalize(mix(n, normalize(i.crown), LEAN));
   o.A = vec4f(A.r, lr, step(0.5, A.b), 1.0);
@@ -239,10 +246,6 @@ fn build(vi: u32, ii: u32, toEye: vec3f, parallel: bool) -> IOut {
 @vertex fn vs(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> IOut { return build(vi, ii, vec3f(0.0), false); }
 @vertex fn vsShadow(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> IOut { return build(vi, ii, F.sunDir.xyz, true); }
 
-/** Whether any leaf of this tree can be missing on this day (leafPigments: present), whatever its own numbers. */
-fn mayShed(sp: Species, day: f32, late: f32) -> bool {
-  return sp.fall.w <= 0.5 && (day + late + 26.0 > sp.fall.y - 12.0 || day - abs(late) * 0.6 - 2.5 < sp.spring.y);
-}
 /** Where the view ray through this fragment meets baked view cell's picture, as atlas coordinates; x < 0 outside it. */
 fn tapUv(cell: u32, x0: vec3f, ray: vec3f, rb: f32) -> vec2f {
   let c = vec2f(f32(cell % u32(VIEWS)), f32(cell / u32(VIEWS)));
@@ -257,18 +260,18 @@ fn tapUv(cell: u32, x0: vec3f, ray: vec3f, rb: f32) -> vec2f {
 }
 struct Surf { A: vec4f, N: vec4f }
 struct Cover { A: vec4f, a: vec2f, b: vec2f, c: vec2f }   // the blended A (alpha < 0.5: nothing here) and where each view was read
-fn cover(i: IOut) -> Cover {
+fn cover(i: IOut, least: f32) -> Cover {
   let form = i.cells.w & 255u; let rb = FM[form].b.z; let layer = i32(form); let lod = i.frames.w;
   var ray = i.ray;
   if (i.eye.w > 0.5) { ray = normalize(i.x0 - i.eye.xyz); }
-  // The test is on the sum: once what is left to read cannot lift it to a half, the pixel is empty.
+  // The test is on the sum: once what is left to read cannot lift it to the least that counts, the pixel is empty.
   var o: Cover;
   o.a = tapUv(i.cells.x, i.x0, ray, rb);
   if (o.a.x >= 0.0) { o.A = textureSampleLevel(impA, impS, o.a, layer, lod) * i.frames.x; }
-  if (o.A.a + i.frames.y + i.frames.z < 0.5) { return o; }
+  if (o.A.a + i.frames.y + i.frames.z < least) { return o; }
   o.b = tapUv(i.cells.y, i.x0, ray, rb);
   if (o.b.x >= 0.0) { o.A += textureSampleLevel(impA, impS, o.b, layer, lod) * i.frames.y; }
-  if (o.A.a + i.frames.z < 0.5) { return o; }
+  if (o.A.a + i.frames.z < least) { return o; }
   o.c = tapUv(i.cells.z, i.x0, ray, rb);
   if (o.c.x >= 0.0) { o.A += textureSampleLevel(impA, impS, o.c, layer, lod) * i.frames.z; }
   return o;
@@ -291,31 +294,44 @@ fn pigments(i: IOut, Fm: Form, at: vec3f, sky: f32, lr: f32) -> Pig {
 // Two draws of the same corners. The first writes depth where the crowns are (fsDepth: the cut-out alone); the second
 // shades what is left at exactly that depth (fs, compare equal, no discard), so each pixel is shaded once whatever
 // stands behind it, and a tile-based GPU can drop hidden fragments before shading.
+// Where the cut falls for wood, this frame at this pixel. ign is made of rows. At a phone's half scale they fall between the screen's
+// pixels and it is the smoothest there is; on a laptop's full scale they show as dots and at a phone's lowest step as slanted stripes, so
+// there it is turned or mirrored from one frame to the next, which halves them. Plain random numbers left dark specks at every step.
+fn wood(p: vec2f, f: f32) -> f32 {
+  if (F.res.x > 0.45 * F.outRes.x && F.res.x < 0.9 * F.outRes.x) { return ign(p.yx + vec2f(37.0, 17.0), f); }
+  let k = u32(f) & 3u; let q = select(p.yx, p, k > 1u) + vec2f(37.0, 17.0);
+  return ign(vec2f(select(q.x, 8192.0 - q.x, (k & 1u) == 1u), q.y), floor(f * 0.25));
+}
 @fragment fn fsDepth(i: IOut) {
   let dn = ign(i.pos.xy, F.misc.y);
   if ((i.fade > 0.0 && dn <= i.fade) || dn <= i.tree.w) { discard; return; }
-  let t = cover(i);
-  if (t.A.a < 0.5) { discard; return; }
+  // Twigs are thinner than a texel, and cut at a half they fall into pieces that hang in the air. So wood is drawn by its share of
+  // the pixel, over the frames the temporal filter holds; leaves keep the half.
+  let share = 0.04 + 0.92 * wood(i.pos.xy, F.misc.y); let least = min(share, 0.5);
+  let t = cover(i, least);
+  if (t.A.a < select(share, 0.5, t.A.b > 0.5 * t.A.a)) { discard; return; }
   if ((i.cells.w & 256u) != 0u && t.A.b > 0.5 * t.A.a) {
     let N = normals(i, t) / t.A.a; let Fm = FM[i.cells.w & 255u];
-    if (pigments(i, Fm, placeIn(i, Fm, N.b), N.a, t.A.g / t.A.a).present < 0.5) { discard; return; }
+    if (pigments(i, Fm, placeIn(i, Fm, N.b), N.a, t.A.g / t.A.a).present < 0.5 && hash21(floor(t.a * CELL * VIEWS) + i.tree.w) > BARE) { discard; return; }
   }
 }
 @fragment fn fs(i: IOut) -> GOut {
-  let t = cover(i);
+  let t = cover(i, 0.0);
   let s = Surf(t.A, normals(i, t));
   let form = i.cells.w & 255u; let Fm = FM[form];
   let inv = 1.0 / s.A.a;
-  let shade = s.A.r * inv; let lr = s.A.g * inv; let blade = s.A.b * inv;
+  let shade = s.A.r * inv; let lr = s.A.g * inv; var blade = s.A.b * inv;
   let nrm = s.N.rg * inv; let depth = s.N.b * inv; let sky = s.N.a * inv;
   let sp = SP[u32(Fm.b.x + 0.5)];
   let pl0 = placeIn(i, Fm, depth);
   let pg = pigments(i, Fm, pl0, sky, lr);
+  if (pg.present < 0.5) { blade = 0.0; }
   var o: GOut;
   o.motion = vec4f(motionOf(i.cur, i.prev), 0.0, 0.0);
   let sc = vec3f(i.rot.z, i.rot.w, i.rot.z);
   let nl = octDecode(nrm);
-  let N = normalize(rotY(i.rot.xy, nl / sc));
+  let twig = select(sat(shade * 2.0 - 1.0), 0.0, blade > 0.4);
+  let N = normalize(mix(normalize(rotY(i.rot.xy, nl / sc)), twigFacing(-normalize(i.rel), F.sunDir.xyz), twig));
   let viewL = normalize(i.eye.xyz);
   let pl = pl0;
   let Ll = normalize(rotYInv(i.rot.xy, F.sunDir.xyz) / sc);
@@ -332,12 +348,13 @@ fn pigments(i: IOut, Fm: Form, at: vec3f, sky: f32, lr: f32) -> Pig {
   let nz = vn3(pl * sc / SPECK.y + vec3f(f32(i.slot % 997u) * 7.31, 0.0, 0.0));
   let sunVis = mix(T0, smoothstep(nz - 0.12, nz + 0.12, T0), SPECK.x) * mix(1.0, st.y, smoothstep(1800.0, 2600.0, length(i.rel)));
   let leafA = leafRefl(pg.load) * (shade * 1.9921875);
-  let barkA = sp.bark.rgb * (shade * 2.0);
+  let barkA = mix(sp.bark.rgb, TWIG, twig);
   o.albedo = vec4f(mix(barkA, leafA, blade), SPECK.z);
   o.normal = vec4f(N, select(0.0, ${MAT_LEAF}.0, blade > 0.4));
   // a: 1 - the sky behind the leaf reaching its back through the crown, along the view (as the mesh writes it).
+  let bare = select(bareness(sp, V.season.x, i.tree.z), 0.0, blade > 0.4);
   let back = crownSun(pl - viewL * 0.35, -viewL, Fm, form);
-  o.mat = vec4f(select(0.0, sunVis, blade > 0.4), mix(SKYV.x, 1.0, pow(sky, SKYV.y)) * st.x, blade * 0.85, select(0.0, 1.0 - back, blade > 0.4));
+  o.mat = vec4f(select(0.0, sunVis, blade > 0.4), mix(SKYV.x, 1.0, pow(openSky(sky, bare), SKYV.y)) * openSky(st.x, bare), blade * 0.85, select(0.0, 1.0 - back, blade > 0.4));
   return o;
 }
 // A shadow takes the nearest view alone: at most ten degrees off the sun's, where the blend is for the eye.
@@ -345,7 +362,9 @@ fn pigments(i: IOut, Fm: Form, at: vec3f, sky: f32, lr: f32) -> Pig {
   let form = i.cells.w & 255u;
   let at = tapUv(i.cells.x, i.x0, i.ray, FM[form].b.z);
   if (at.x < 0.0) { discard; }
-  if (textureSampleLevel(impA, impS, at, i32(form), i.frames.w).a < 0.5) { discard; }
+  let A = textureSampleLevel(impA, impS, at, i32(form), i.frames.w);
+  // Bare wood shades by its share, as the eye's draw has it; the numbers stay with the tree, so its shadow holds still.
+  if (A.a < select(0.04 + 0.92 * hash21(floor(at * CELL * VIEWS)), 0.5, A.b > 0.5 * A.a)) { discard; }
 }`;
 
 export async function createImpostors(ctx, { forms, cfg, shared, high, WGSL }) {
