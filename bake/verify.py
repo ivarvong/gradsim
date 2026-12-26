@@ -349,28 +349,36 @@ if os.path.exists(regions_path):
             # The city: the tallest drawn part at One World Trade Center (roof 417 m, mast tip 541 m above the street,
             # published by the Port Authority), and the Empire State Building (roof 381 m, tip 443 m).
             def drawn_top(lat, lon):
-                best = None
+                best = None                          # the ground under the lowest part there, and the top of the highest: a tier stands on the one below
                 for e in rw["skyline"]["files"]:
                     d = open(os.path.join(rdir, e["file"]), "rb").read(); hl = struct.unpack_from("<I", d, 8)[0]
                     hdr = json.loads(d[12:12 + hl]); at = 12 + hl; offs = []
+                    # SIMSKY2 (bake/city.py; web/skyline.js reads it the same way): 24 bytes a building, then parts that begin 4 bytes longer,
+                    # with a second outline for a loft (kind 4) and a height at every point where flag 16 is set.
+                    two = d[:8] == b"SIMSKY2\0"; head = 12 if two else 8; at += 24 * hdr["buildings"] if two else 0
                     for k in range(hdr["parts"]):
-                        offs.append(at); at += 8 + 4 * d[at + 1]
+                        n = d[at + 1]; more = ((4 if d[at] == 4 else 0) + (2 if d[at + 2] & 16 else 0)) * n if two else 0
+                        offs.append(at); at += head + 4 * n + more
+                        if d[offs[-1]] != 2 and d[offs[-1]] != 3: measured[bool(d[offs[-1] + 2] & 1)].add((e["file"], struct.unpack_from("<I", d, offs[-1] + 4)[0] if two else k))
+                    assert at == len(d), f"{e['file']}: {len(d) - at} bytes over"
                     for c in hdr["cells"]:
                         mlat = 111132.954 - 559.822 * math.cos(2 * math.radians(c["lat"])); mlon = 111412.84 * math.cos(math.radians(c["lat"]))
                         x, y = (lon - c["lon"]) * mlon, (lat - c["lat"]) * mlat
                         if not (-300 < x < 1300 and -300 < y < 1300): continue
                         for k in range(c["first"], c["first"] + c["parts"]):
                             o = offs[k]; n = d[o + 1]
-                            pts = [(v[0] * 0.05, v[1] * 0.05) for v in struct.iter_unpack("<hh", d[o + 8:o + 8 + 4 * n])]
+                            pts = [(v[0] * 0.05, v[1] * 0.05) for v in struct.iter_unpack("<hh", d[o + head:o + head + 4 * n])]
                             if inside(y, x, [(q[1], q[0]) for q in pts]):
-                                base, top = [v * 0.1 - 100 for v in struct.unpack_from("<HH", d, o + 4)]
-                                if best is None or top > best[1]: best = (base, top)
+                                base, top = [v * 0.1 - 100 for v in struct.unpack_from("<HH", d, o + head - 4)]
+                                best = (base, top) if best is None else (min(best[0], base), max(best[1], top))
                 return best
+            measured = {True: set(), False: set()}   # the buildings with a height from lidar, and those with any part without
             for name, lat, lon, lo, hi in (("One WTC", 40.71300, -74.01320, 380, 545), ("Empire State", 40.7484333, -73.9856556, 370, 450)):
                 b = drawn_top(lat, lon)
                 check("nyc:city", b is not None and lo <= b[1] - b[0] <= hi, f"{name}: drawn {b[1] - b[0]:.0f} m above its base (published roof to tip {lo}-{hi} m)" if b else f"{name}: nothing drawn")
             st = rw["skyline"]["stats"]
-            check("nyc:city", st["footprints"] > 500000 and st["lidar"] > 0.5 * st["footprints"], f"{st['footprints']} footprints, {st['lidar']} with lidar heights, {st['nga']} NGA, {st['derived']} derived; {st['tiers']} setback tiers, {st['spires']} spires, {st['bridge_parts']} bridge parts")
+            lidar = len(measured[True]); drawn = len(measured[True] | measured[False])
+            check("nyc:city", st["buildings"] > 500000 and lidar > 0.5 * drawn, f"{st['buildings']} buildings from outlines, {st['lidar_buildings']} of them from the 2017 lidar; {lidar} of {drawn} facade records with a height from lidar of any year; {st['masts']} masts, {st['lofts']} lofts, {st['decks']} bridge decks, {st['towers']} towers of today")
 # The continental base and the regions baked by bake/region.py (bake/verify_conus.py: its own facts and tolerances).
 if os.path.exists(os.path.join(out, "conus", "manifest.json")):
     import subprocess

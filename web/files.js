@@ -55,8 +55,10 @@ async function askAll(base) {
   if (world.airport_surfaces) for (const n of ["water-naip", "apron-naip"]) baked.push(askJson(BAKED + n + ".json").then((m) => ask(BAKED + m.file)));
   await Promise.allSettled([...first, far, ...baked]);
   for (const k of THEN) if (world[k]) ask(base + world[k].file, "low");
-  // The trees' two photograph maps, by their manifest (the name is lab/hero/veg/vegmap.js's own where the world's has none).
-  const { VEGMAP_MANIFEST } = await import("./lab/hero/veg/vegmap.js");
-  const veg = await askJson(base + (world.vegmap?.file ?? VEGMAP_MANIFEST), "low");
+  // The trees' two photograph maps, by their manifest (the name is lab/hero/veg/vegmap.js's own where Westchester's world has none). No other
+  // place has them: there the trees stand by the land cover, and a name asked for would be a 404.
+  const name = world.vegmap?.file ?? (base === "world/" ? (await import("./lab/hero/veg/vegmap.js")).VEGMAP_MANIFEST : null);
+  if (!name) return;
+  const veg = await askJson(base + name, "low");
   for (const m of [veg.runtime, veg.runtime_ndvi]) if (m) ask(base + m.file, "low");
 }

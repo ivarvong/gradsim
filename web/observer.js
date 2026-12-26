@@ -201,11 +201,13 @@ export const FOV = { min: 1.5, max: 100 };
  * A view from a URL's search parameters (all optional): place (region id), preset (preset id), lat, lon, h, ref
  * (ellipsoid | msl), bearing, el, fov, t (ISO UTC), rate, live (1). A preset fills what the URL does not say.
  */
-export function viewFromParams(params, presets) {
+export function viewFromParams(params, presets, homeOf = () => null) {
   const get = (k) => (params.get(k) === null || params.get(k) === "" ? null : params.get(k));
   const num = (k) => { const v = get(k); return v === null ? null : Number(v); };
   const preset = get("preset") ? presets.find((p) => p.id === get("preset")) ?? null : null;
-  const base = preset ?? {};
+  // A link that names a place and no spot in it opens on the place's own eye (regions.json `focus`), where it has a height.
+  const home = !preset && ["lat", "lon", "h"].every((k) => get(k) === null) ? homeOf(get("place")) : null;
+  const base = preset ?? (home?.height != null ? home : {});
   const t = get("t") ? Date.parse(get("t")) : base.start ? Date.parse(base.start) : null;
   return {
     preset: preset?.id ?? null,

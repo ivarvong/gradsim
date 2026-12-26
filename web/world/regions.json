@@ -38,7 +38,11 @@
    "tz": "America/New_York",
    "focus": {
     "lat": 40.713,
-    "lon": -74.0132
+    "lon": -74.0132,
+    "height": 320,
+    "heightRef": "ellipsoid",
+    "bearing": 30,
+    "elevation": -3
    },
    "note": "Observation only: no aircraft start is defined here (the terrain tile is in the physics format)."
   },

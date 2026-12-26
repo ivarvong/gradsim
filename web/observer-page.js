@@ -87,7 +87,7 @@ export async function runObserver({ params, scene, sceneCanvas, touch, showMsg }
   const bytes = async (url) => { const r = await fetch(url); if (!r.ok) throw new Error(url + ": " + r.status); return r.arrayBuffer(); };
   const regions = await fetchJson("world/regions.json");
   const presets = presetsOf(regions);
-  const want = viewFromParams(params, presets);
+  const want = viewFromParams(params, presets, (id) => regions.regions.find((r) => r.id === id)?.focus);
   const region = regionOf(regions, want.place);
   if (!supports(region, "observe")) throw new Error(`region ${region.id} has no observer mode`);
   const base = regionBase("world/", region);

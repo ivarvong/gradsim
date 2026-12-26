@@ -208,6 +208,12 @@ test("the observer's camera and the URL", () => {
   assert.ok(Math.abs(v.utcMs - Date.parse("2026-11-24T21:10:04Z")) <= 1000, new Date(v.utcMs).toISOString());
   assert.equal(regionOf(regions, null).id, "hpn", "Westchester stays the default");
   assert.equal(viewFromParams(new URLSearchParams("place=nyc&bearing=200&fov=500"), presets).fov, 100);
+  // The launcher's own link names the place alone: it opens on the 88th floor, not at a street's level. Any spot or height in a link is the link's.
+  const home = (id) => regions.regions.find((r) => r.id === id)?.focus, at = (q) => viewFromParams(new URLSearchParams(q), presets, home);
+  const nyc = at("place=nyc"); assert.deepEqual([nyc.lat, nyc.lon, nyc.height, nyc.heightRef, nyc.bearing, nyc.preset, nyc.live], [40.713, -74.0132, 320, "ellipsoid", 30, null, true]);
+  assert.equal(at("place=nyc&bearing=200").bearing, 200); assert.equal(at("place=nyc&bearing=200").height, 320);
+  assert.equal(at("place=nyc&lat=40.7&lon=-74").height, null); assert.equal(at("place=nyc&h=100").height, 100);
+  assert.equal(at("place=kjac").height, null, "a place without a height of its own opens as before");
 });
 
 test("the Moon's position for the second preset (23 December 2026) from the vendored ephemeris", () => {
