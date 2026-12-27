@@ -92,7 +92,7 @@ def main():
     if "--record" in sys.argv:
         doc = {"about": f"Limits on counted work per view and tier (budget_check.py; lab/hero/gate-hooks.js installGpuCounters): the worst of {FRAMES} frames recorded on " +
                time.strftime("%Y-%m-%d") + f" plus {round((HEADROOM - 1) * 100)} % headroom. Vertices count direct draws only (indirect draws' counts are on the GPU); gpuMemoryBytes is every live " +
-               "GPUBuffer and GPUTexture after a garbage collection; texturesPerDraw is the most textures bound (all groups, all stages) at one draw or dispatch. Raise a limit only with a reason in the commit.",
+               "GPUBuffer and GPUTexture after a garbage collection, those that only a view, a bind group or a bundle still holds included; texturesPerDraw is the most textures bound (all groups, all stages) at one draw or dispatch. Raise a limit only with a reason in the commit.",
                "measured": counts, "limits": {k: {m: int(v * HEADROOM + 0.999) for m, v in d.items()} for k, d in counts.items()}}
         json.dump(doc, open(BUDGETS, "w"), indent=1)
         print("recorded", BUDGETS)

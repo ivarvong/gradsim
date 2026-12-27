@@ -1,12 +1,12 @@
 {
- "about": "Limits on counted work per view and tier (budget_check.py; lab/hero/gate-hooks.js installGpuCounters), per view and tier: the worst of 120 frames recorded on 2026-12-20 plus 3 % headroom. Vertices count direct draws only (indirect draws' counts are on the GPU); gpuMemoryBytes is every live GPUBuffer and GPUTexture after a garbage collection; texturesPerDraw is the most textures bound (all groups, all stages) at one draw or dispatch. 2026-12-20 covers low, medium and high with the active aircraft. The old SR-71 entry counted zero aircraft. Both original and updated worlds bind 22 textures. The longer sample includes staggered shadow draws and grass uses one indirect draw. Direct vertex counts exclude compacted grass.",
+ "about": "Limits on counted work per view and tier (budget_check.py; lab/hero/gate-hooks.js installGpuCounters), per view and tier: the worst of 120 frames recorded on 2026-12-20 plus 3 % headroom. Vertices count direct draws only (indirect draws' counts are on the GPU); gpuMemoryBytes is every live GPUBuffer and GPUTexture after a garbage collection, those that only a view, a bind group or a bundle still holds included; texturesPerDraw is the most textures bound (all groups, all stages) at one draw or dispatch. 2026-12-20 covers low, medium and high with the active aircraft. The old SR-71 entry counted zero aircraft. Both original and updated worlds bind 22 textures. The longer sample includes staggered shadow draws and grass uses one indirect draw. Direct vertex counts exclude compacted grass. 2026-12-27: the counter had left out what only a view or a bind group held. Commit 6588ddf, live since 2026-12-24, reads 326,978 kB more on the corrected one in all six views and tiers (1288.0 MB, now 1615.0, for the Cessna at low; test/support/page.mjs on a device that draws nothing), and gpuMemoryBytes, measured and limit, moved by that amount and no more: the room left is what it was.",
  "measured": {
   "c172-final-cockpit/low": {
    "drawCalls": 956,
    "indirectDraws": 71,
    "dispatches": 33,
    "vertices": 26635239,
-   "gpuMemoryBytes": 1279489890,
+   "gpuMemoryBytes": 1606467890,
    "aircraftTriangles": 1412085,
    "aircraftDrawCalls": 174,
    "texturesPerDraw": 22
@@ -16,7 +16,7 @@
    "indirectDraws": 71,
    "dispatches": 33,
    "vertices": 26666331,
-   "gpuMemoryBytes": 1300507702,
+   "gpuMemoryBytes": 1627485702,
    "aircraftTriangles": 1412085,
    "aircraftDrawCalls": 174,
    "texturesPerDraw": 22
@@ -26,7 +26,7 @@
    "indirectDraws": 71,
    "dispatches": 33,
    "vertices": 26731959,
-   "gpuMemoryBytes": 1322882050,
+   "gpuMemoryBytes": 1649860050,
    "aircraftTriangles": 1412085,
    "aircraftDrawCalls": 174,
    "texturesPerDraw": 22
@@ -36,7 +36,7 @@
    "indirectDraws": 71,
    "dispatches": 33,
    "vertices": 28221123,
-   "gpuMemoryBytes": 1394554098,
+   "gpuMemoryBytes": 1721532098,
    "aircraftTriangles": 1243284,
    "aircraftDrawCalls": 36,
    "texturesPerDraw": 22
@@ -46,7 +46,7 @@
    "indirectDraws": 71,
    "dispatches": 33,
    "vertices": 28226991,
-   "gpuMemoryBytes": 1415571910,
+   "gpuMemoryBytes": 1742549910,
    "aircraftTriangles": 1243284,
    "aircraftDrawCalls": 36,
    "texturesPerDraw": 22
@@ -56,7 +56,7 @@
    "indirectDraws": 71,
    "dispatches": 33,
    "vertices": 28291203,
-   "gpuMemoryBytes": 1437946258,
+   "gpuMemoryBytes": 1764924258,
    "aircraftTriangles": 1243284,
    "aircraftDrawCalls": 36,
    "texturesPerDraw": 22
@@ -68,7 +68,7 @@
    "indirectDraws": 74,
    "dispatches": 34,
    "vertices": 27434297,
-   "gpuMemoryBytes": 1317874587,
+   "gpuMemoryBytes": 1644852587,
    "aircraftTriangles": 1454448,
    "aircraftDrawCalls": 180,
    "texturesPerDraw": 23
@@ -78,7 +78,7 @@
    "indirectDraws": 74,
    "dispatches": 34,
    "vertices": 27466321,
-   "gpuMemoryBytes": 1339522934,
+   "gpuMemoryBytes": 1666500934,
    "aircraftTriangles": 1454448,
    "aircraftDrawCalls": 180,
    "texturesPerDraw": 23
@@ -88,7 +88,7 @@
    "indirectDraws": 74,
    "dispatches": 34,
    "vertices": 27533918,
-   "gpuMemoryBytes": 1362568512,
+   "gpuMemoryBytes": 1689546512,
    "aircraftTriangles": 1454448,
    "aircraftDrawCalls": 180,
    "texturesPerDraw": 23
@@ -98,7 +98,7 @@
    "indirectDraws": 74,
    "dispatches": 34,
    "vertices": 29067757,
-   "gpuMemoryBytes": 1436390721,
+   "gpuMemoryBytes": 1763368721,
    "aircraftTriangles": 1280583,
    "aircraftDrawCalls": 38,
    "texturesPerDraw": 23
@@ -108,7 +108,7 @@
    "indirectDraws": 74,
    "dispatches": 34,
    "vertices": 29073801,
-   "gpuMemoryBytes": 1458039068,
+   "gpuMemoryBytes": 1785017068,
    "aircraftTriangles": 1280583,
    "aircraftDrawCalls": 38,
    "texturesPerDraw": 23
@@ -118,7 +118,7 @@
    "indirectDraws": 74,
    "dispatches": 34,
    "vertices": 29139940,
-   "gpuMemoryBytes": 1481084646,
+   "gpuMemoryBytes": 1808062646,
    "aircraftTriangles": 1280583,
    "aircraftDrawCalls": 38,
    "texturesPerDraw": 23

@@ -7,8 +7,11 @@
 //      (an indirect draw's counts are on the GPU: they are not known here), compute dispatches, render and compute
 //      passes, queue submissions, draw calls by pipeline label, and the most textures bound at any one draw or dispatch
 //      (all bind groups set, every stage: the WebGPU counterpart of "the most samplers any one linked program uses");
-//      memory (now): bytes of every GPUBuffer and GPUTexture created and not yet destroyed or collected, textures by
-//      format x size x layers x mip chain x samples (compressed formats by block). What the browser and driver add
+//      memory (now): bytes of every GPUBuffer and GPUTexture created, not yet destroyed, and still held by the page or by
+//      something of the page's that keeps it on the chip: a view keeps its texture, a bind group its views and buffers, a
+//      bundle its bind groups and buffers. Until 27 December 2026 an object was taken off when its own handle was
+//      collected, whatever still drew from it: the clouds' shapes (113 MB) were on the chip and not in the count.
+//      Textures by format x size x layers x mip chain x samples (compressed formats by block). What the browser and driver add
 //      (the canvas's swap chain, alignment, Dawn's internal copies) is not in it.
 //    Counting never breaks drawing: every hook is wrapped in try/catch and the original call is made first.
 //
@@ -41,10 +44,10 @@ export function installGpuCounters() {
   if (globalThis.__gpucount) return globalThis.__gpucount;
   const G = globalThis;
   if (!G.GPUDevice) return null;
-  const live = { textures: new Map(), buffers: new Map() };   // object -> bytes (strong refs only while alive: see registry)
   const byKind = { textures: 0, buffers: 0 };
   const counts = { textures: 0, buffers: 0 };
-  // An object dropped without destroy() is subtracted when it is collected.
+  // An object dropped without destroy() is subtracted when it is collected, and it can't be collected before what draws from it is.
+  const held = new WeakMap(), hold = (owner, things) => { held.set(owner, things); };
   const registry = typeof FinalizationRegistry === "function" ? new FinalizationRegistry((t) => { if (t.live) { t.live = false; byKind[t.kind] -= t.bytes; counts[t.kind]--; } }) : null;
   const tokens = new WeakMap();
   const track = (obj, kind, bytes) => { const t = { kind, bytes, live: true }; tokens.set(obj, t); byKind[kind] += bytes; counts[kind]++; registry?.register(obj, t, t); };
@@ -55,7 +58,6 @@ export function installGpuCounters() {
     /** Bytes now allocated, by kind, and how many objects. */
     memory() { return { textures: byKind.textures, buffers: byKind.buffers, renderbuffers: 0, textureCount: counts.textures, bufferCount: counts.buffers }; },
   };
-  void live;
   const wrap = (proto, name, after) => {
     const f = proto?.[name];
     if (!f) return;
@@ -65,13 +67,14 @@ export function installGpuCounters() {
   wrap(G.GPUBuffer?.prototype, "destroy", function () { untrack(this); });
   wrap(G.GPUDevice.prototype, "createTexture", function ([desc], tex) { track(tex, "textures", textureBytes(desc)); });
   wrap(G.GPUTexture?.prototype, "destroy", function () { untrack(this); });
+  wrap(G.GPUTexture?.prototype, "createView", function (_a, view) { hold(view, this); });
   // Bind groups: how many textures each holds.
   const groupTextures = new WeakMap();
   const isTexture = (r) => (G.GPUTextureView && r instanceof G.GPUTextureView) || (G.GPUTexture && r instanceof G.GPUTexture) || (G.GPUExternalTexture && r instanceof G.GPUExternalTexture);
-  wrap(G.GPUDevice.prototype, "createBindGroup", function ([desc], group) { groupTextures.set(group, (desc.entries ?? []).filter((e) => isTexture(e.resource)).length); });
+  wrap(G.GPUDevice.prototype, "createBindGroup", function ([desc], group) { hold(group, [...desc.entries ?? []].map((e) => e.resource?.buffer ?? e.resource)); groupTextures.set(group, (desc.entries ?? []).filter((e) => isTexture(e.resource)).length); });
   // Pass encoders: the pipeline and bind groups in force at each draw. Render bundles carry their draws to executeBundles.
   const state = new WeakMap();
-  const st = (enc) => { let s = state.get(enc); if (!s) { s = { label: "", groups: [], draws: [] }; state.set(enc, s); } return s; };
+  const st = (enc) => { let s = state.get(enc); if (!s) { s = { label: "", groups: [], draws: [], used: [] }; state.set(enc, s); } return s; };
   const bundles = new WeakMap();
   const textures = (s) => s.groups.reduce((n, g) => n + (g ?? 0), 0);
   const record = (enc, kind, vertices = 0, instances = 0) => {
@@ -100,7 +103,9 @@ export function installGpuCounters() {
     wrap(P, "drawIndirect", function () { record(this, "indirect"); });
     wrap(P, "drawIndexedIndirect", function () { record(this, "indirect"); });
   }
-  wrap(G.GPURenderBundleEncoder?.prototype, "finish", function (_a, bundle) { bundles.set(bundle, st(this).draws.slice()); });
+  const B = G.GPURenderBundleEncoder?.prototype;
+  for (const [name, at] of [["setBindGroup", 1], ["setVertexBuffer", 1], ["setIndexBuffer", 0], ["drawIndirect", 0], ["drawIndexedIndirect", 0]]) wrap(B, name, function (a) { if (a[at]) st(this).used.push(a[at]); });
+  wrap(B, "finish", function (_a, bundle) { hold(bundle, st(this).used); bundles.set(bundle, st(this).draws.slice()); });
   wrap(G.GPURenderPassEncoder?.prototype, "executeBundles", function ([list]) { for (const b of list ?? []) for (const ev of bundles.get(b) ?? []) apply(c.frame, ev); });
   wrap(G.GPUComputePassEncoder?.prototype, "dispatchWorkgroups", function () { record(this, "dispatch"); });
   wrap(G.GPUComputePassEncoder?.prototype, "dispatchWorkgroupsIndirect", function () { record(this, "dispatch"); });
