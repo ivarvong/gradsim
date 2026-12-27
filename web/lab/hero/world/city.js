@@ -15,7 +15,7 @@ import { EARTH_R, makeFrame } from "../data/frame.js";
 import { parseSkyline, levelFor, prefixFor, partHeight, LEVELS } from "../../../skyline.js";
 import { triangulate } from "../../../triangulate.js";
 import { bridges } from "./city-bridges.js";
-import { CITY_WGSL, BRIDGE_WGSL, PART, PARAPET, WALL_BYTES, VERTEX_BYTES, BUILDING_WORDS } from "./city-wgsl.js";
+import { CITY_WGSL, BRIDGE_WGSL, WALL_INDICES, PART, PARAPET, WALL_BYTES, VERTEX_BYTES, BUILDING_WORDS } from "./city-wgsl.js";
 
 const PIXELS = 1.2, BUILD_MS = 5, CELL = 1000, GRID = 20, RAD = Math.PI / 180;
 const NONE = 0xffffffff;
@@ -231,6 +231,15 @@ export function localHour(date) {
   return (date.getUTCHours() + date.getUTCMinutes() / 60 + (t >= sunday(2, 2) && t < sunday(10, 1) ? 20 : 19)) % 24;
 }
 
+/** Frames over which the city's casters go into a cascade that is rebuilt ahead of need (renderer.js buildSteps). */
+export const SHADOW_SLICES = 4;
+/** Share `list` out over n slices of about equal weight, the heaviest first: every item in exactly one of them. */
+export function shareOut(list, n, weight) {
+  const slices = Array.from({ length: n }, () => []), load = new Array(n).fill(0);
+  for (const [c, w] of list.map((c) => [c, weight(c)]).sort((a, b) => b[1] - a[1])) { const i = load.indexOf(Math.min(...load)); slices[i].push(c); load[i] += w; }
+  return slices;
+}
+
 export default async function city(ctx, shared) {
   const entry = ctx.world.manifest.skyline;
   if (!entry) return null;
@@ -253,6 +262,7 @@ export default async function city(ctx, shared) {
   const color = (label, entryPoint, buffers) => device.createRenderPipelineAsync({ label, layout: lit, vertex: { module, entryPoint, buffers }, fragment: { module, entryPoint: "fs", targets: ctx.GB.map((format) => ({ format })) }, primitive: { topology: "triangle-list", cullMode: "back" }, depthStencil: depth });
   const shade = (label, entryPoint, buffers) => device.createRenderPipelineAsync({ label, layout, vertex: { module, entryPoint, buffers }, primitive: { topology: "triangle-list", cullMode: "none", ...unclipped }, depthStencil: { ...depth, depthBias: -2, depthBiasSlopeScale: -2 } });
   const [wallP, meshP, wallS, meshS] = await Promise.all([color("city walls", "vsWall", wallBuffers(4)), color("city roofs", "vsMesh", meshBuffers(4)), shade("city walls shadow", "vsWallShadow", wallBuffers(2)), shade("city roofs shadow", "vsMeshShadow", meshBuffers(2))]);
+  const corners = buf(WALL_INDICES, INDEX);
   const UD = new Float32Array(16), uniform = device.createBuffer({ label: "city", size: UD.byteLength, usage: UNIFORM | COPY_DST });
 
   // ---- the rings, the near city first ----
@@ -330,7 +340,7 @@ export default async function city(ctx, shared) {
     for (const b of spans.list) { const r = seen(b); if (r) pass.drawIndexed(b[r].count, 1, b[r].first); }
   }
 
-  let draws = [], stoodAt = null, view = null, skyGlow = null;
+  let shares = [], draws = [], stoodAt = null, view = null, skyGlow = null;
   const free = (m) => { for (const b of [m.walls, m.vertices, m.indices, m.records]) b.destroy(); stats.bytes -= m.bytes; stats.meshes--; };
   function finish(c, level, made) {
     const r = made.result(), size = r.walls.byteLength + r.vertices.byteLength + r.indices.byteLength + r.buildings.byteLength;
@@ -415,9 +425,9 @@ export default async function city(ctx, shared) {
       const list = draws.filter((c) => c.inView && c.mesh), prefix = (c) => c.mesh.levels[Math.max(c.level, c.mesh.level)] ?? c.mesh.levels[c.mesh.level];
       list.sort((a, b) => a.near - b.near);
       if (P.group) pass.setBindGroup(2, P.group);
-      pass.setPipeline(wallP);
+      pass.setPipeline(wallP); pass.setIndexBuffer(corners, "uint16");
       // Copings and parapets are drawn where they are more than half a pixel thick.
-      for (const c of list) { const n = prefix(c); if (!n.walls) continue; pass.setBindGroup(1, c.mesh.group); pass.setVertexBuffer(0, c.mesh.walls); pass.draw(c.near < 2200 ? 18 : 6, n.walls); stats.drawn++; stats.parts += n.parts; stats.triangles += 2 * n.walls; }
+      for (const c of list) { const n = prefix(c); if (!n.walls) continue; pass.setBindGroup(1, c.mesh.group); pass.setVertexBuffer(0, c.mesh.walls); pass.drawIndexed(c.near < 2200 ? 18 : 6, n.walls); stats.drawn++; stats.parts += n.parts; stats.triangles += 2 * n.walls; }
       pass.setPipeline(meshP);
       for (const c of list) { const n = prefix(c); if (!n.indices) continue; pass.setBindGroup(1, c.mesh.group); pass.setVertexBuffer(0, c.mesh.vertices); pass.setIndexBuffer(c.mesh.indices, "uint32"); pass.drawIndexed(n.indices); stats.triangles += n.indices / 3; }
       drawSpans(pass, spans?.main, (b) => {
@@ -425,18 +435,24 @@ export default async function city(ctx, shared) {
         return view.planes.every((p) => p[0] * x + p[1] * y + p[2] * z + p[3] > -b.radius) && (d - b.radius < 4000 ? "near" : "far");
       });
     },
-    drawShadow(pass, k, cascade, st) {
+    shadowSlices: SHADOW_SLICES,
+    /** `slice` { i, n }: one share of the casters, for a cascade built over n frames. They are chosen and shared out at its first. */
+    drawShadow(pass, k, cascade, st, slice) {
       const sun = st.sun, ce = cascade.centre;
       pass.setBindGroup(0, g0s[k]);
-      const list = draws.filter((c) => {
+      let list = slice?.i ? null : draws.filter((c) => {
         const d = c.centre.map((v, i) => v - ce[i]), along = d[0] * sun[0] + d[1] * sun[1] + d[2] * sun[2];
         return c.mesh && Math.hypot(...d.map((v, i) => v - sun[i] * along)) <= cascade.r + c.radius && along >= -cascade.r - c.radius;
       });
       // In a cascade of coarse texels what is lower than two of them throws nothing that shows.
       const coarse = Math.max(0, LEVELS.findLastIndex((h) => h <= 2 * (cascade.texel ?? 0) * 0.5)), prefix = (c) => c.mesh.levels[Math.max(c.level, c.mesh.level, coarse)] ?? c.mesh.levels[c.mesh.level];
-      pass.setPipeline(wallS); for (const c of list) { const n = prefix(c); if (n.walls) { pass.setBindGroup(1, c.mesh.group); pass.setVertexBuffer(0, c.mesh.walls); pass.draw(6, n.walls); } }
+      if (slice) {
+        if (list) shares = shareOut(list, slice.n, (c) => { const n = prefix(c); return 2 * n.walls + n.indices / 3; });
+        list = shares[slice.i].filter((c) => c.mesh);          // (a mesh may have been let go since)
+      }
+      pass.setPipeline(wallS); pass.setIndexBuffer(corners, "uint16"); for (const c of list) { const n = prefix(c); if (n.walls) { pass.setBindGroup(1, c.mesh.group); pass.setVertexBuffer(0, c.mesh.walls); pass.drawIndexed(6, n.walls); } }
       pass.setPipeline(meshS); for (const c of list) { const n = prefix(c); if (n.indices) { pass.setBindGroup(1, c.mesh.group); pass.setVertexBuffer(0, c.mesh.vertices); pass.setIndexBuffer(c.mesh.indices, "uint32"); pass.drawIndexed(n.indices); } }
-      drawSpans(pass, spans?.shadow, (b) => { const d = b.centre.map((v, i) => v - ce[i]), along = d[0] * sun[0] + d[1] * sun[1] + d[2] * sun[2]; return Math.hypot(...d.map((v, i) => v - sun[i] * along)) <= cascade.r + b.radius && (cascade.r < 1500 ? "near" : "far"); });
+      if (!slice?.i) drawSpans(pass, spans?.shadow, (b) => { const d = b.centre.map((v, i) => v - ce[i]), along = d[0] * sun[0] + d[1] * sun[1] + d[2] * sun[2]; return Math.hypot(...d.map((v, i) => v - sun[i] * along)) <= cascade.r + b.radius && (cascade.r < 1500 ? "near" : "far"); });
     },
   };
 }

@@ -33,8 +33,6 @@ struct City { t: vec4f, share: vec4f, street: vec4f, amb: vec4f }              /
 @group(1) @binding(2) var<uniform> U: City;
 struct VOut {
   @builtin(position) pos: vec4f,
-  @location(0) cur: vec4f,
-  @location(1) prev: vec4f,
   @location(2) rel: vec3f,
   @location(3) n: vec3f,
   @location(4) uv: vec3f,                              // metres along the face; height in W; the wall's top there
@@ -45,8 +43,6 @@ fn emit(world: vec3f, n: vec3f, uv: vec3f, ids: vec3u, run: vec2f) -> VOut {
   var o: VOut;
   let c = curve(world - F.camPos.xyz);
   o.pos = F.viewProj * vec4f(c, 1.0);
-  o.cur = F.viewProjNJ * vec4f(c, 1.0);
-  o.prev = F.prevViewProj * vec4f(curve(world - F.prevCamPos.xyz), 1.0);
   o.rel = world - F.camPos.xyz; o.n = n; o.uv = uv; o.ids = ids; o.run = run;
   if (ids.x == C.hide.x || ids.x == C.hide.y) { o.pos = vec4f(0.0, 0.0, -1.0, 1.0); }
   return o;
@@ -57,6 +53,8 @@ fn heightOf(u: f32) -> f32 { return C.scale.y + u * C.scale.z; }
 
 /** How far a roof lies under its parapet's top, and how thick the parapet is (m). CHOSEN: New York's building code asks for 42 inches of guard on a flat roof. */
 export const PARAPET = { h: 1.05, t: 0.35 };
+/** The corners of a wall's three quads as an index buffer: vsWall numbers six to a quad of which two are the same corners again, so each is worked out once. */
+export const WALL_INDICES = new Uint16Array([0, 6, 12].flatMap((q) => [0, 1, 2, 0, 2, 5].map((c) => q + c)));
 const VS = /* wgsl */`
 // A wall: one record per outline edge. Vertices 0..5 the wall, 6..11 the coping's flat top, 12..17 the parapet's inner side.
 @vertex fn vsWall(@builtin(vertex_index) vi: u32, @location(0) e: vec4i, @location(1) h: vec4u, @location(2) s: vec2u, @location(3) k: vec4u) -> VOut {
@@ -420,7 +418,8 @@ fn roofSkin(b: Building, k: Look, xz: vec2f, px: f32, N: vec3f) -> Skin {
   g.albedo = vec4f(albedo, clamp(o.rough, 0.05, 1.0));
   g.normal = vec4f(o.n, ${MAT.city}.0);
   g.mat = vec4f(m, o.ao, param, open);
-  g.motion = vec4f(motionOf(i.cur, i.prev), 0.0, 0.0);
+  // Where the point was a frame ago, from its place: carried from the corners it was 8 numbers more on every one, and the city has more corners than anything else drawn.
+  g.motion = vec4f(motionOf(F.viewProjNJ * vec4f(curve(i.rel), 1.0), F.prevViewProj * vec4f(curve(i.rel + (F.camPos.xyz - F.prevCamPos.xyz)), 1.0)), 0.0, 0.0);
   return g;
 }
 `;

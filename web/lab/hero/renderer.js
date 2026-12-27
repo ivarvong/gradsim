@@ -668,7 +668,7 @@ export async function createHeroRenderer(canvas, opts = {}) {
     st.shadowDraws = cascades.map((c, k) => shadowRefresh[k] && (SPLIT || !SKIP.has("shadow")) ? c : null);
     if (build && !SKIP.has("shadow")) st.shadowDraws[build.k] = build.want;
     // Which share of that cascade's casters the step draws, for a module that culls by it (veg/); i < 0: another drawer's step.
-    st.shadowSlice = build ? { k: build.k, i: build.steps[build.i].i ?? -1, n: build.steps[build.i].n ?? 1 } : null;
+    { const s = build?.steps[build.i]; st.shadowSlice = build ? { k: build.k, i: s.m?.encodeCull ? s.i : -1, n: s.n ?? 1 } : null; }
     for (const m of MODS) m.encodeCull?.(enc, st);
     atmo.update(enc, prof);
     for (const m of MODS) m.encodeBeforeGeometry?.(enc, st);

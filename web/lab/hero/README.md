@@ -515,7 +515,8 @@ centre's motion per frame times the step count); the last step copies it into pl
 each module's slices. **Module interface:** `m.shadowSlices = n` and `drawShadow(pass, k, cascade, st, slice)`, with
 `slice = { i, n }` during a build: draw your i-th share of cascade k's casters (cull against `cascade` as usual). An
 absent slice means draw everything (the whole-cascade fallback when the view outruns a build, and cascade 0 every
-frame). A module without `shadowSlices` is one step. Each step should cost under 1.5 ms.
+frame). A module without `shadowSlices` is one step. In world/ only the
+city is sliced (4 shares of about equal weight, world/city.js shareOut); the other parts draw in the first. Each step should cost under 1.5 ms.
 
 30 s cockpit flight, default tier, 2560x1600, contended machine (bench 1800 frames). Before: cascade 1 redrawn whole 32
 times, median 12.4 ms, max 21.7; frame p99 156 ms. After: no whole redraws, 119 builds; frame p99 66 ms. Chase: whole

@@ -3,8 +3,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { parseSkyline, prefixFor, LEVELS } from "../web/skyline.js";
-import { cityMesh, cityMesher, buildingRound, inZone, localHour, cityExposure, FILM, NIGHT_EXPOSURE, CITY_GLOW, SCATTER } from "../web/lab/hero/world/city.js";
-import { WALL_BYTES, VERTEX_BYTES, BUILDING_WORDS, PARAPET, PART } from "../web/lab/hero/world/city-wgsl.js";
+import { cityMesh, cityMesher, buildingRound, inZone, localHour, cityExposure, shareOut, SHADOW_SLICES, FILM, NIGHT_EXPOSURE, CITY_GLOW, SCATTER } from "../web/lab/hero/world/city.js";
+import { CITY_WGSL, WALL_INDICES, WALL_BYTES, VERTEX_BYTES, BUILDING_WORDS, PARAPET, PART } from "../web/lab/hero/world/city-wgsl.js";
 
 const Q = 0.05, S = 0.1, OFF = -100;
 /** A SIMSKY2 file of one cell. parts: { kind, flags, building, base, top (m), pts [[e, n] m], n2, tops }, tallest first. */
@@ -123,4 +123,21 @@ test("the city's exposure is the city's own: whole over it, gone at Westchester'
   assert.equal(cityExposure(1, 90, 0.02).ev, FILM.at(-1)[1]);
   const deck = cityExposure(1, 40, 0.02, 1), clear = cityExposure(1, 40, 0.02); assert.ok(deck.contrast < clear.contrast && deck.warm > clear.warm); assert.deepEqual(cityExposure(13000, 40, 0.02, 1), cityExposure(13000, 40, 0.02), "a cloud deck changes the film over the city only");
   for (let d = 0, last = cityExposure(0, 40, 0.02); d < 12000; d += 100) { const e = cityExposure(d, 40, 0.02); assert.ok(e.ev <= last.ev + 1e-9 && last.ev - e.ev < 0.03 && e.maxExposure >= last.maxExposure); last = e; }
+});
+
+test("shadows: the slices of a cascade hold every caster once, and none much more than its share", () => {
+  const cells = Array.from({ length: 41 }, (_, k) => ({ k, w: 1 + (k * 7919) % 97 })), slices = shareOut(cells, SHADOW_SLICES, (c) => c.w);
+  assert.equal(slices.length, SHADOW_SLICES);
+  assert.deepEqual(slices.flat().map((c) => c.k).sort((a, b) => a - b), cells.map((c) => c.k));
+  const load = slices.map((s) => s.reduce((t, c) => t + c.w, 0)), whole = load.reduce((a, b) => a + b);
+  assert.ok(Math.max(...load) < 1.1 * whole / SHADOW_SLICES, String(load));
+  assert.deepEqual(shareOut([], 3, () => 1), [[], [], []]);
+  assert.deepEqual(shareOut([cells[0]], 3, () => 0).flat(), [cells[0]]);
+});
+
+test("a wall's indices name the same corners as its six vertices, with two of them shared", () => {
+  const table = (name) => CITY_WGSL.match(new RegExp(`var ${name} = array<f32, 6>\\(([^)]*)\\)`))[1].split(",").map(Number), x = table("CX"), y = table("CY");
+  assert.equal(WALL_INDICES.length, 18);
+  WALL_INDICES.forEach((v, k) => { const quad = Math.floor(k / 6); assert.equal(Math.floor(v / 6), quad); assert.deepEqual([x[v % 6], y[v % 6]], [x[k % 6], y[k % 6]], `index ${k}`); });
+  assert.equal(new Set(WALL_INDICES).size, 12);
 });

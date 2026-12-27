@@ -88,8 +88,16 @@ export async function worldModule(ctx, prepared = null) {
       try { p[method](...args); } catch (e) { dead.add(p); console.error(`world/${p.name}.${method} threw; the part is off:`, e); }
     }
   };
+  /** A cascade built in slices: the parts that share their casters out (`shadowSlices`) draw a slice each time, the others all of theirs in the first. */
+  const cast = each("drawShadow"), castSlice = (pass, k, cascade, st, slice) => {
+    for (const p of parts) {
+      if (!p.drawShadow || dead.has(p) || off(p) || (slice.i && !p.shadowSlices)) continue;
+      try { p.drawShadow(pass, k, cascade, st, p.shadowSlices ? slice : undefined); } catch (e) { dead.add(p); console.error(`world/${p.name}.drawShadow threw; the part is off:`, e); }
+    }
+  };
   return {
     shared, parts,
+    get shadowSlices() { return Math.max(1, ...parts.map((p) => p.shadowSlices ?? 1)); },
     /**
      * ctx.late: start the other parts, each brought in by renderer.js join(), with a pause before each. The buildings need
      * nothing of the others and are worked out beside them; the roads ask the water how deep it is, and follow it.
@@ -107,7 +115,7 @@ export async function worldModule(ctx, prepared = null) {
     get lightingTarget() { return shared.parts.water?.lightingTarget; },
     update(st) { shared.env.update(st); for (const p of parts) if (p.update && !dead.has(p)) try { p.update(st); } catch (e) { dead.add(p); console.error(`world/${p.name}.update threw; the part is off:`, e); } },
     encodeBeforeGeometry: each("encodeBeforeGeometry"),
-    drawShadow: each("drawShadow"), drawGBuffer: each("drawGBuffer"), encodeAfterLighting: each("encodeAfterLighting"), encodeAfterClouds: each("encodeAfterClouds"), drawForward: each("drawForward"),
+    drawShadow: (pass, k, cascade, st, slice) => slice ? castSlice(pass, k, cascade, st, slice) : cast(pass, k, cascade, st), drawGBuffer: each("drawGBuffer"), encodeAfterLighting: each("encodeAfterLighting"), encodeAfterClouds: each("encodeAfterClouds"), drawForward: each("drawForward"),
     async setTargets(t) { shared.targets = t; for (const p of parts) await p.setTargets?.(t); },
     stats: () => Object.fromEntries(parts.map((p) => [p.name, p.stats ?? null])),
   };
