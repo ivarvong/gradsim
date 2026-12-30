@@ -301,7 +301,7 @@ struct Out { @location(0) color: vec4f }
   let sun = F.sunDir.xyz;
   let E0 = F.sunE.rgb; let ex = F.sunE.w;
   if (depth <= 0.0) {
-    var L = skyWithCloud(skyLut(skyT, linWrap, dir, altKm), dir, altKm, F.camPos.xz, sun, F.dbg.z, transT, lin) * E0;
+    var L = skyLut(skyT, linWrap, dir, altKm) * E0;   // (the cirrus is clouds/index.js's: a second, older sheet drawn here left red dashes on the horizon)
     // The sun's disc: its illuminance over its solid angle, dimmed by the air in the way, limb-darkened.
     let cs = dot(dir, sun);
     let cr = F.sunDir.w;
