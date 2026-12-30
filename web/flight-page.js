@@ -2486,7 +2486,7 @@ export async function bootFlight(scene, catalog = null) {
       },
       /** For captures (headless timing means nothing): put the governor on rung `i` of its ladder and hold it there. */
       governStep: (i) => { if (!governor) governor = createGovernor(renderer.tier()); governor.force(i); govStep = governor.step(); setTier(govStep.tier, false); governor.disable(); return { ...govStep }; },
-      inspect: (id) => renderer.inspect(id), debug: (id, what) => renderer.debug(id, what),
+      inspect: (id) => renderer.inspect(id), debug: (id, what) => renderer.debug(id, what), tonemap: (id) => renderer.setTonemap(id),
       /** The last frame's main-thread work by part (ms) and the streaming counters; the readout's worst frame. */
       timing: () => ({ ...work, ...renderer.timing(), ...renderer.counters() }), worstFrame: () => profile.worst(),
       /** The pilot's height and seat-to-eye height in cm ({ height, sitting }; null: not said); returns them with the seat they give. */
