@@ -131,9 +131,12 @@ export function generate(model) {
   // ---- small builders (local coordinates) ----------------------------------------------------------------------------
   /** A flat disc or annulus facing +z with art uv: the geometry radius artR is the art's unit radius. */
   const artDisc = (part, c, r, mat, cell, o = {}) => {
-    const r0 = o.r0 ?? 0, n = seg((o.segs ?? 64) * sq, 12), artR = o.artR ?? r, rings = r0 > 0 ? [r0, r] : [0, r * 0.5, r];
+    const r0 = o.r0 ?? 0, n = seg((o.segs ?? 64) * sq, 12), artR = o.artR ?? r, rings = o.shade ? [0, r * 0.62, r * 0.86, r] : r0 > 0 ? [r0, r] : [0, r * 0.5, r];
     const uv = (x, y) => { const q = cellUV(cell, 0.5 + x / artR * FACE_MARGIN / 2, 0.5 - y / artR * FACE_MARGIN / 2); return [q[0], q[1], 1, 1]; };
     const rows = rings.map((rr) => (rr === 0 ? [part.v(c, [0, 0, 1], mat, uv(0, 0))] : Array.from({ length: n + 1 }, (_, k) => { const a = 2 * Math.PI * k / n, x = rr * Math.cos(a), y = rr * Math.sin(a); return part.v([c[0] + x, c[1] + y, c[2]], [0, 0, 1], mat, uv(x, y)); })));
+    // A face lies 10 to 13 mm down its barrel, and the cabin's light comes from above and behind: its edge is in the bezel's shade, most at the
+    // top. In the channel of the cabin's baked contact (geom/contact.js), which art does not use; the renderer darkens the print by it.
+    if (o.shade) rows.forEach((row, j) => row.forEach((v, k) => { part.ids[4 * v + 3] = [0, 0, 70, 215][j] * (0.62 + 0.38 * Math.sin(2 * Math.PI * k / n)); }));
     for (let j = 0; j + 1 < rows.length; j++) for (let k = 0; k < n; k++) {
       if (rows[j].length === 1) part.tri(rows[j][0], rows[j + 1][k], rows[j + 1][k + 1]); else part.quad(rows[j][k], rows[j + 1][k], rows[j + 1][k + 1], rows[j][k + 1]);
     }
@@ -184,7 +187,7 @@ export function generate(model) {
     inF(glass, () => disc(glass, [c[0], c[1], z0 + GLASS_Z], rf, M("glass"), 48));
     return { c, r, rf, z0, zFace: z0 - depth, face: [c[0], c[1], z0 - depth], at: (zz) => [c[0], c[1], z0 - depth + zz] };
   };
-  const face = (U, cell, mat = "artFace", o = {}) => inF(fixed, () => artDisc(fixed, U.face, U.rf, M(mat), cell, o));
+  const face = (U, cell, mat = "artFace", o = {}) => inF(fixed, () => artDisc(fixed, U.face, U.rf, M(mat), cell, { shade: true, ...o }));
   const PLATE_Z = 3 * MM;
   const inPlate = (name) => { const I = instrument(name); return I.bl - I.r > FLIGHT_PLATE.b0 && I.bl + I.r < FLIGHT_PLATE.b1 && I.wl > FLIGHT_PLATE.w0 && I.wl < FLIGHT_PLATE.w1; };
   const twin = (name) => TWIN.names.includes(name);
@@ -592,6 +595,17 @@ export function generate(model) {
       for (const loop of res.loops) fixed.rim(loop, [[0, 0], [0, -3 * MM]], { mat: M("bezelBlack") });
       // Inside: a dark bowl behind the card.
       fixed.surface((a, y) => [1.2 * IN * Math.sin(a), y, hz - 4 * MM - 1.25 * IN * Math.cos(a) * 0.9], linspace(-1.5, 1.5, 12), linspace(-hy, hy, 2), { mat: M("cavity"), flip: true });
+      // The case's walls, seen from inside: without them the window looked out through the case.
+      for (const s of [-1, 1]) {
+        fixed.polygon([[s * (hx - 2 * MM), -hy, hz - 1 * MM], [s * (hx - 2 * MM), hy, hz - 1 * MM], [s * (hx - 2 * MM), hy, -hz], [s * (hx - 2 * MM), -hy, -hz]].slice()[s > 0 ? "slice" : "reverse"](), [-s, 0, 0], M("barrelMatte"));
+        fixed.polygon([[-hx, s * (hy - 2 * MM), hz - 1 * MM], [-hx, s * (hy - 2 * MM), -hz], [hx, s * (hy - 2 * MM), -hz], [hx, s * (hy - 2 * MM), hz - 1 * MM]].slice()[s > 0 ? "slice" : "reverse"](), [0, -s, 0], M("barrelMatte"));
+        // The yoke it hangs in: an ear up each side with its thumb screw, joined under the case.
+        fixed.rbox([s * (hx + 1.2 * MM), -0.35 * IN, -2 * MM], [1.1 * MM, 0.95 * IN, 0.34 * IN], 0.8 * MM, { mat: M("panelPaint"), segs: 2 });
+        fixed.lathe([[0.17 * IN, 0], [0.17 * IN, 3 * MM], [0.13 * IN, 4 * MM], [0.00001, 4.2 * MM]], { origin: [s * (hx + 2.2 * MM), 0.18 * IN, -2 * MM], axis: [s, 0, 0], segs: 16, mat: M("steelDark") });
+      }
+      fixed.rbox([0, -hy - 1.2 * MM, -2 * MM], [hx + 2.2 * MM, 1.1 * MM, 0.34 * IN], 0.8 * MM, { mat: M("panelPaint"), segs: 2 });
+      // The window's raised rim.
+      { const n = 40, ring = Array.from({ length: n + 1 }, (_, k) => { const a = 2 * Math.PI * k / n, c = Math.cos(a), t = Math.sin(a), e = 0.42; return [(wx + 1.4 * MM) * Math.sign(c) * Math.abs(c) ** e, 1 * MM + (wy + 1.4 * MM) * Math.sign(t) * Math.abs(t) ** e, hz + 0.2 * MM]; }); fixed.tube(ring, 0.9 * MM, { segs: 6, mat: M("bezelBlack"), caps: "none" }); }
       // The lubber line and the two compensator screws.
       fixed.rbox([0, 1 * MM, hz - 2.2 * MM], [0.25 * MM, wy, 0.2 * MM], 0.05 * MM, { mat: M("needleWhite"), segs: 1 });
       for (const s of [-1, 1]) screw(fixed, [s * 0.5 * IN, -hy + 4.5 * MM, hz], 2.2 * MM, "brass", s);

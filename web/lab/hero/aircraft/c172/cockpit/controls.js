@@ -15,8 +15,9 @@ import { YOKE, KNOBS, PEDALS } from "../../../../../aircraft/c172-cabin.js";
 import { P, S, FLOOR_WL, PANEL_N, PANEL_U, PANEL_R, panelFrame, onPanel, smoothTube } from "./cabin-kit.js";
 
 export const MATERIALS = [
-  { name: "ctlGrip", baseColor: [0.022, 0.022, 0.024], metallic: 0, roughness: 0.53, coat: 0, kind: "plain", grain: "grip" },
+  { name: "ctlGrip", baseColor: [0.022, 0.022, 0.024], metallic: 0, roughness: 0.46, coat: 0, kind: "plain", grain: "grip" },
   { name: "ctlYoke", baseColor: [0.022, 0.022, 0.024], metallic: 0, roughness: 0.5, coat: 0, kind: "plain", grain: "pebble" },
+  { name: "ctlEmblem", baseColor: [0.72, 0.72, 0.70], metallic: 1, roughness: 0.34, coat: 0, kind: "metal", grain: "brushed" },
   { name: "ctlKnobBlack", baseColor: [0.02, 0.02, 0.022], metallic: 0, roughness: 0.35, coat: 0, kind: "plain" },
   { name: "ctlKnobRed", baseColor: [0.32, 0.011, 0.007], metallic: 0, roughness: 0.35, coat: 0, kind: "plain" },
   { name: "ctlKnobWhite", baseColor: [0.66, 0.65, 0.60], metallic: 0, roughness: 0.4, coat: 0, kind: "plain" },
@@ -42,7 +43,14 @@ export function generate(model) {
     // The hub: a collar on the shaft and the padded centre.
     yoke.lathe([[0.016, 0], [0.021, 0.003], [0.023, 0.03], [0.02, 0.034]], { origin: L([0, 0, out - 2.2]), axis: PANEL_N, segs: 20, mat: M("ctlYoke") });
     yoke.rbox(inch([0, 0.15, out - 0.2]), inch([2.7, 1.15, 0.95]), 0.012, { frame: f, mat: M("ctlYoke"), segs: 4 });
-    yoke.rbox(inch([0, 0.15, out + 0.78]), inch([2.2, 0.8, 0.06]), 0.003, { frame: f, mat: M("ctlPlacard") });   // the centre pad's emblem plate (blank)
+    // The pad's face [E, photographs of 1970s and 80s 172 wheels]: a panel set in a moulded groove, a long six-sided metal emblem in its own
+    // recess (blank: no maker's marks), and a screw at each lower corner.
+    const face = out + 0.75, plate = (hw, hh, r, z0, z1, mat, bevel) => yoke.prism(roundRect(hw * IN, hh * IN, r * IN, 5), { frame: { ...f, o: L([0, 0.15, 0]) }, z0: z0 * IN, z1: z1 * IN, bevel, bevelSegs: 2, mat: M(mat) });
+    plate(2.3, 0.86, 0.30, face - 0.02, face + 0.008, "cavity", 0.0001);
+    plate(2.24, 0.80, 0.27, face - 0.02, face + 0.055, "ctlYoke", 0.0012);
+    const hex = (hw, hh, z1, mat, bevel) => yoke.prism([[-hw, 0], [-hw + hh, -hh], [hw - hh, -hh], [hw, 0], [hw - hh, hh], [-hw + hh, hh]].map((a) => inch(a)), { frame: { ...f, o: L([0, 0.15, 0]) }, z0: (face - 0.02) * IN, z1: z1 * IN, bevel, bevelSegs: 2, mat: M(mat) });
+    hex(1.12, 0.36, face + 0.060, "cavity", 0.0001); hex(1.05, 0.30, face + 0.085, "ctlEmblem", 0.0008); hex(0.88, 0.19, face + 0.094, "ctlPlacard", 0.0002);
+    for (const k of [-1, 1]) yoke.lathe([[0.0036, 0], [0.0034, 0.0007], [0.0014, 0.0011], [0.0011, 0.0004], [0, 0.0004]], { origin: L([1.95 * k, -0.42, face + 0.055]), axis: PANEL_N, segs: 12, mat: M("steelDark") });
     // The ram's horns: each arm leaves the hub level, drops a little, and turns up into the grip.
     for (const k of [-1, 1]) {
       const pts = [[2.2, 0.15, out - 0.2], [3.6, -0.05, out - 0.25], [4.9, -0.15, out - 0.2], [5.75, 0.7, out - 0.05], [5.95, 2.3, out + 0.1], [5.75, 4.0, out + 0.15], [5.35, YOKE.rise, out + 0.1]].map((a) => L([a[0] * k, a[1], a[2]]));
