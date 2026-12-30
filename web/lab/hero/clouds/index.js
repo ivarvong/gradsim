@@ -660,10 +660,11 @@ fn sunTau(q: vec2f, h: f32, s0: f32, jit: f32) -> f32 {
   // billow shadows the one behind it and its lit side is crisp; the march below sees only the coarse cloud.
   var dsf = 5.0;
   // (VU.e.z, perf: where the step is longer than that many metres the billow-scale steps are below the pixel: none.)
-  // (Dithered over a fifth either way, so that no line of brightness runs through a cloud as it comes near. A deck keeps
-  // every look unless its tier says 100 m or more: its long level base shows the smallest difference as a line.)
-  let far = VU.e.z > 0.0 && s0 * (0.8 + 0.4 * jit) > VU.e.z && (standard || VU.e.z >= 100.0);
-  let nf = select(i32(CU.opt.w), 0, far);
+  // (Faded out from a fifth short of it to a quarter past, so that no line of brightness runs through a cloud as it comes
+  // near. A deck keeps every look unless its tier says 100 m or more: its long level base shows the smallest difference.)
+  var far = 0.0;
+  if (VU.e.z > 0.0 && (standard || VU.e.z >= 100.0)) { far = smoothstep(0.8, 1.25, s0 / VU.e.z); }
+  let nf = select(i32(CU.opt.w), 0, far >= 1.0);
   for (var k = 0; k < nf; k++) {
     let dm = d + dsf * jit;
     qe = q + sun.xz * dm; he = h + sun.y * dm;
@@ -671,9 +672,10 @@ fn sunTau(q: vec2f, h: f32, s0: f32, jit: f32) -> f32 {
     sum += max(cloudDensity(qe, he, wxAt(qe), dsf, true), 0.0) * dsf;
     d += dsf; dsf *= 2.0;
   }
+  sum *= 1.0 - far; d *= 1.0 - far;
   var ds = max(s0, 40.0);
   // (Far off, where a step is longer than a billow, half the looks: the shadow map has the rest of the way.)
-  let n = select(i32(CU.march.y), 3, far && standard);
+  let n = select(i32(CU.march.y), 3, far >= 1.0 && standard); var d3 = 0.0;
   for (var k = 0; k < n; k++) {
     // (volLight: after VU.c.w coarse steps, the rest from the baked volume in one look.)
     if (!standard && VU.c.z > 0.5 && f32(k) >= VU.c.w) {
@@ -682,15 +684,16 @@ fn sunTau(q: vec2f, h: f32, s0: f32, jit: f32) -> f32 {
     }
     let dm = d + ds * jit;
     qe = q + sun.xz * dm; he = h + sun.y * dm + dm * dm / (2.0 * EARTH_R);
-    d += ds;
+    d += ds; if (k == 2) { d3 = d; }
     if (he > CU.ext.y || he < CU.ext.x) { break; }
     let w = wxAt(qe);
     // (Light diffuses over a transport mean free path, some 150 m: the sun sees the cloud without its finest puffs.)
-    sum += max(cloudDensity(qe, he, w, max(ds, 120.0), false), 0.0) * ds;
+    sum += max(cloudDensity(qe, he, w, max(ds, 120.0), false), 0.0) * ds * select(1.0, 1.0 - far, k > 2 && standard);
     ds *= 1.75;
   }
   var tau = sum * CU.dens.x;
   if (CU.light.w > 0.0) {
+    if (standard && d3 > 0.0) { d = mix(d, d3, far); }
     qe = q + sun.xz * d; he = h + sun.y * d;
     tau += cloudShadowTau(qe + CU.adv.xy, he) * CU.light.w;
   }
