@@ -464,12 +464,16 @@ fn pavement(world: vec3f, gx: vec2f, gy: vec2f) -> Surf {
       let ac = abs(rc);
       let lat = 0.50 * exp(-rc * rc / 60.0) + 0.50 * (exp(-(ac - 2.7) * (ac - 2.7) / 2.2) + 0.7 * exp(-(ac - 5.0) * (ac - 5.0) / 4.0));
       let streak = vnoise(vec2f(rs / 38.0, rc / 0.21)) * 0.6 + vnoise(vec2f(rs / 9.0, rc / 0.55 + 7.0)) * 0.4;
-      // Single skid marks: one per cell of 30 m x 0.5 m, with its own start and length.
-      let cell = floor(vec2f(x / 30.0, rc / 0.5));
-      let hh = hash22(cell + f32(e) * 57.0 + 11.0);
-      let fx = fract(x / 30.0); let fc = fract(rc / 0.5);
-      let mark = step(hh.x, 0.55 * along * lat + 0.05) * smoothstep(0.0, 0.03, fx - hh.y * 0.5) * (1.0 - smoothstep(0.15, 0.5 + 0.4 * hh.x, fx - hh.y * 0.5)) * smoothstep(0.5, 0.3, abs(fc - 0.5) + 0.12 * hh.y);
-      rubber = max(rubber, sat(wgt * along * lat * (0.25 + 1.5 * streak * streak) + 0.55 * mark * wgt));
+      // Single skid marks: at most one per cell of 34 m x 0.7 m, with its own start, length, weight and a slight slant; the tread's edge (a jet's tyre
+      // is 0.3-0.45 m wide, a light airplane's 0.15) carries more than its middle, and it fades in and out as the wheel spins up.
+      let slant = rc + 0.004 * (hash21(vec2f(floor(x / 34.0), f32(e))) - 0.5) * x;
+      let cell = floor(vec2f(x / 34.0, slant / 0.7));
+      let hh = hash22(cell + f32(e) * 57.0 + 11.0); let h3 = hash21(cell * 1.7 + 5.0);
+      let fx = fract(x / 34.0); let wide = 0.10 + 0.13 * hh.y; let cx = (fract(slant / 0.7) - 0.5) * 0.7 + 0.2 * (h3 - 0.5);
+      let from1 = 0.45 * hh.y; let to1 = min(from1 + 0.15 + 0.45 * h3, 1.0);
+      let shape = smoothstep(from1, from1 + 0.10, fx) * (1.0 - smoothstep(from1 + 0.5 * (to1 - from1), to1, fx));
+      let mark = step(hh.x, 0.55 * along * lat + 0.05) * shape * boxLine(cx, 2.0 * wide, fc) * (0.45 + 0.55 * h3) * (0.8 + 0.4 * streak);
+      rubber = max(rubber, sat(wgt * along * lat * (0.25 + 1.5 * streak * streak) + 0.75 * mark * wgt));
     }
     if (grooved) {
       // Cut six feet at a pass by a gang of blades: each pass starts its own comb, a groove is half full of dust and rubber, its lips chipped, and no
@@ -546,9 +550,9 @@ fn painted(s0: Surf, cov: f32, id: f32, xz: vec2f, m: vec2f, fp: f32) -> Surf {
   // Worn off in patches a hand wide and off the tops of the stones; where neither is resolved, the pixel's share of it.
   let g = s.grain.x * s.grain.y;
   let patchy = vnoise(xz * 0.7 + 11.0) * 0.5 + vnoise(xz * 2.9 + 4.0) * 0.5;
-  let chip = 0.5 * vnoise(xz * 7.0) + 0.2 * vnoise(xz * 31.0) + (1.0 - s.h) * 0.30 * s.micro + 0.15 * (1.0 - s.micro) + 1.3 * g;
-  let wear = s.wearP * 0.95 + 0.30 * (patchy - 0.5);
-  let kept = smoothstep(wear - 0.14, wear + 0.12, chip);
+  let chip = 0.5 * vnoise(xz * 7.0) + 0.2 * vnoise(xz * 31.0) + (1.0 - s.h) * 0.30 * s.micro + 0.15 * (1.0 - s.micro) + 0.5 * g;
+  let wear = s.wearP * 0.85 + 0.24 * (patchy - 0.5);
+  let kept = smoothstep(wear - 0.22, wear + 0.14, chip);
   // Traffic film: in clouds a metre or two wide, and drawn out the way the wheels go.
   let film = 0.45 * vnoise(xz * 2.2) + 0.35 * vnoise(xz * 0.45 + 9.0) + 0.20 * vnoise(xz * 9.0);
   let dirty = (0.72 + 0.34 * film - 0.25 * s.wearP) * (1.0 + 0.9 * g);
