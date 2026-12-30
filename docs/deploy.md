@@ -264,8 +264,7 @@ layer (paths that are not `runWorkerFirst`).
 | `/world/*` | `public, max-age=31536000, immutable` | every name or directory under `world/` carries a content hash |
 | `/code/*` | `public, max-age=31536000, immutable` | all JS and wasm, hashed by the build |
 | `/cores/*` | `public, max-age=31536000, immutable` | the core archive, named by build id |
-| `/aircraft/*.bin` | `public, max-age=31536000, immutable` | hashed names |
-| `/`, `/index.html`, `/aircraft/aircraft.json`, `/world/world.json`, `/world/:region/world.json`, `/world/regions.json`, `/world/conus/manifest.json`, `/world/de440/manifest.json` | `no-cache` | mutable names, revalidated by ETag |
+| `/`, `/index.html`, `/world/world.json`, `/world/:region/world.json`, `/world/regions.json`, `/world/conus/manifest.json`, `/world/de440/manifest.json` | `no-cache` | mutable names, revalidated by ETag |
 
 Gotchas, each found by measurement:
 

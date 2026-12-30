@@ -1,8 +1,8 @@
 // The hero prototype's objects as CPU data in the world frame W (./frame.js: x east, y metres above the ellipsoid,
 // z = -north, flat): lidar trees, buildings, the airport's pavement, paint and lights, and the main roads.
-// No WebGL, no WebGPU, no DOM: typed arrays and plain objects only. Runs in a browser and in node (fetch hooks).
+// No WebGPU, no DOM: typed arrays and plain objects only. Runs in a browser and in node (fetch hooks).
 //
-// Where each thing comes from, and what the flight page (web/render.js and web/layers/*) does with it:
+// Where each thing comes from, and what the first flight page (web/render.js and web/layers/*, WebGL2, in the history until 24 December 2026) did with it:
 //
 //  TREES     world.json `objects` (bake/lidar.py, SIMOBJ1): one record per treetop found in the 1 m lidar canopy
 //            height model of a 7.4 x 7.5 km window about HPN. MEASURED per tree: position (the canopy model's local
@@ -66,7 +66,7 @@ const FRAME = {
   toGeodetic: (north, east) => toGeo(east, -north),
 };
 
-// ---- Small copies of pure code that lives in WebGL layer modules ------------------------------------------------
+// ---- Small pure functions that came from the first flight page's layer modules ------------------------------------------------
 
 /** web/layers/buildings.js parseBuildings, verbatim in substance: a SIMBLD1 product to { header, rects, polygons }. */
 export async function parseBuildings(buffer) {

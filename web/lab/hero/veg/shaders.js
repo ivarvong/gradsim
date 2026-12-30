@@ -207,7 +207,7 @@ export const VEG_BINDINGS = /* wgsl */`
 @group(1) @binding(7) var atlasS: sampler;
 @group(1) @binding(8) var densT: texture_3d<f32>;
 @group(1) @binding(9) var densS: sampler;
-@group(1) @binding(10) var<storage, read> standI: array<vec4f>;   // stand.js: per instance, sky and sun share at 4 heights
+@group(1) @binding(10) var<storage, read> standI: array<vec4u>;   // stand.js: per instance, sky and sun share at 4 heights, 16 bits each
 @group(1) @binding(11) var<storage, read> dyI: array<f32>;        // the cull's root offset to the drawn ground (ground.js)
 @group(2) @binding(0) var<uniform> D: Draw;
 /** Instance i as drawn: its root moved onto the ground the terrain draws this frame. */
@@ -215,7 +215,7 @@ fn instAt(i: u32) -> Inst { var I = inst[i]; I.a.y += dyI[i]; return I; }
 /** The stand (stand.js) at instance ii, a height f through its crown (0 base, 1 top): (sky share, sun share). */
 fn standAt(ii: u32, f: f32) -> vec2f {
   let x = clamp(f * 4.0 - 0.5, 0.0, 2.999); let k = u32(x); let t = x - f32(k);
-  let a = standI[2u * ii]; let b = standI[2u * ii + 1u];
+  let q = standI[ii]; let a = vec4f(unpack2x16unorm(q.x), unpack2x16unorm(q.y)); let b = vec4f(unpack2x16unorm(q.z), unpack2x16unorm(q.w));
   return vec2f(mix(a[k], a[k + 1u], t), mix(b[k], b[k + 1u], t));
 }
 `;

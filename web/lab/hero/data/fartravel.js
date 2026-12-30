@@ -1,20 +1,27 @@
 // The far field away from home: a latitude-longitude box of heights and colour, built where the aircraft is going from the
-// continental base that WebGL's globe draws (web/world/conus: Blue Marble at 650 m a pixel, ETOPO heights at 2.4 km
+// continental base (web/world/conus: Blue Marble at 650 m a pixel, ETOPO heights at 2.4 km
 // posts, 16.9 to 56.2 N, 135 to 56.3 W). Same layout and conventions as data/farfield.js's tiers (row 0 south, one 2048^2
 // height map and one 1920 x 1440 colour map), so globe.js can put it in a layer of the same arrays. Pure but for the
 // fetches; runs in a worker (gfx/jobkinds.js "farbox"): 10 s on one busy cloud core, none of it the
 // page's; it is asked for 60 km before it is needed, a minute's flight at Mach 3.2.
 import { decodeHeight } from "../../../world/conus.js";
 import { slopes, monthRatio, toLin, linToSrgb } from "./farfield.js";
+import { thin } from "../fit.js";
 
 /** Half the box, degrees: past the horizon from 85,000 ft (575 km: 5.2 degrees of latitude) with 250 km to spare. */
 export const HALF = { lat: 7.5, lon: 10 };
 /** Metres from the airport over which the colour goes from the north-eastern calibration to the continental one, 2 c / (1 +
- *  c) (web/layers/globe.js). Blue Marble has this region's forest at a quarter of its photograph's albedo (farfield.json
+ *  c), as the first flight page had it. Blue Marble has this region's forest at a quarter of its photograph's albedo (farfield.json
  *  albedo.ratio_luminance 4.7), and desert not at all: under one gain either the forest is black or the desert burns out.
  *  The gain here is that ratio in luminance with Blue Marble's own hue, a little less yellow [E]. */
 export const HOME_FADE = [500e3, 1300e3], HOME_GAIN = [5.4, 5.4, 8.0];
 const DETAIL_MONTH = 11;   // the one month in the repository at 650 m (the others are 2.6 or 5 km): the rest are its detail in their colour
+
+/** A tier or a box with every k-th post of each of its maps (fit.js far, farTravel), new arrays where k > 1: { heights, slopes, colour: { data } }. */
+export function fewerPosts(t, every) {
+  const n = t.size, c = t.colour;
+  return { heights: thin(t.heights, n, n, 1, every.heights).data, slopes: thin(t.slopes, n, n, 2, every.slopes).data, colour: { data: thin(c.data, c.width, c.height, 4, every.colour).data } };
+}
 
 /** The box about (lat, lon), kept on the colour map's own pixel grid. */
 export function boxAbout(lat, lon) {
@@ -78,11 +85,11 @@ export function albedoOf(c, gain, home) {
 /**
  * Build a box: { box, size, heights (Float16), slopes (Float16 x 2), colour { width, height, data } }, the colour as
  * albedo in sRGB bytes (no gain to apply), the water fraction in alpha.
- * input: { base (web/world/ URL), box, month, home: { lat, lon } }.
+ * input: { base (web/world/ URL), box, month, home: { lat, lon }, every? }. `every`: thinned to it (fewerPosts), here and not in the page.
  */
 export async function buildBox(input, { fetchBytes = async (u) => { const r = await fetch(u); if (!r.ok) throw new Error(`${u}: HTTP ${r.status}`); return r.arrayBuffer(); }, decode } = {}) {
   decode ??= (await import("./world.js")).decodeRGBA;
-  const { box, month, home } = input, base = input.base + "conus/", man = JSON.parse(new TextDecoder().decode(await fetchBytes(base + "manifest.json")));
+  const { box, month, home, every } = input, base = input.base + "conus/", man = JSON.parse(new TextDecoder().decode(await fetchBytes(base + "manifest.json")));
   const DM = String(DETAIL_MONTH), n = 2048, W = 1920, H = 1440;
   const [T, C, ratio] = await Promise.all([
     mosaic(base, man, "terrain", man.layers.terrain.depth, box, fetchBytes, decode, 0, true),
@@ -109,5 +116,6 @@ export async function buildBox(input, { fetchBytes = async (u) => { const r = aw
       data[o + 3] = Math.round(O[k + 3] * wa + O[k + 7] * wb + O[k + dn + 3] * wc + O[k + dn + 7] * wd);
     }
   }
-  return { box, size: n, heights, slopes: slope, colour: { width: W, height: H, data } };
+  const made = { box, size: n, heights, slopes: slope, colour: { width: W, height: H, data } };
+  return every ? { box, ...fewerPosts(made, every) } : made;
 }

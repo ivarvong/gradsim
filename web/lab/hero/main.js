@@ -1,10 +1,10 @@
 // gradsim hero shot: a WebGPU renderer prototype. One instant (C172 on a two-mile final to HPN runway 16 at golden
 // hour), two cameras. window.hero is the capture and measurement interface (see shoot scripts in the lab notebook).
-// The render core is renderer.js (shared with the flight page's ?r=2); this page owns its URL parameters, its
-// cameras, the flight (data/aircraft.js createFlight, flown by fly.js), the frame loop and window.hero.
+// The render core is renderer.js (shared with the flight page); this page owns its URL parameters, its
+// cameras, the flight (data/flight.js createFlight, flown by fly.js), the frame loop and window.hero.
 import { v3 } from "./gpu.js";
 import { createHeroRenderer, PASSES } from "./renderer.js";
-import { createFlight } from "./data/aircraft.js";
+import { createFlight } from "./data/flight.js";
 import { toGeo } from "./data/frame.js";
 import { createFly } from "./fly.js";
 import { createPhoto } from "./photo.js";

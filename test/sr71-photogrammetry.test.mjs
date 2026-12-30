@@ -70,7 +70,7 @@ test("the outside passes through the points solved from eight photographs of the
 
 test("both renderers paint 61-7976 from one list, hung as the airframe is", () => {
   near(HANG.c, RIG.c, 1e-6, "cosine"); near(HANG.sn, RIG.s, 1e-6, "sine"); near(HANG.dy, RIG.dy, 1e-5, "height"); near(HANG.s0, S_CG, 1e-6, "origin");
-  // The inverse the WebGL shader takes (aircraft/sr71.js), on the serial's corner.
+  // The inverse, on the serial's corner.
   const [s, h, z] = [27.452, 2.614, 3.6], b = hung([S_CG - s, h, z]), hy = b[1] - HANG.dy;
   near(HANG.s0 - (HANG.c * b[0] - HANG.sn * hy), s, 1e-5, "station back"); near(HANG.sn * b[0] + HANG.c * hy, h, 1e-5, "height back");
   for (const st of [19.5, 21, 26.6, 28.5]) { const c = nacCentre(st); near(c.z, BARREL.z, 0.08, "barrel's middle at " + st); near(c.h, BARREL.h, 0.04, "barrel's height at " + st); }

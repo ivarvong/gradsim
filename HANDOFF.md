@@ -1,5 +1,9 @@
 # GradSim handoff
 
+**Since 24 December 2026 everything is drawn with WebGPU and there is no other renderer** (`web/lab/hero/`, its README; README.md
+says what a visitor without it sees). What the sections below say of WebGL2, GLSL, `web/render.js`, `web/layers/` or `&r=1`
+is the history of the releases they describe.
+
 ## 2026-12-21 · Integrated main
 
 Start with `origin/main`. The December 13 ship 16 notes below describe an earlier release.
@@ -8,7 +12,7 @@ This update covers repository integration only. Check the deployment separately 
 - Frame pacing and asynchronous startup include `8baf341` and ship 17 integration `627badc`.
   Run `python3 tools/live_trace.py` and open the printed flight and report URLs. The trace stays on localhost.
 - WebGPU includes the hero renderer, aircraft, vegetation, buildings and clouds. Compare
-  `/?mode=flight&quality=high&r=2` with WebGL2 at `&r=1`. The paused cockpit now redraws on resize.
+  `/?mode=flight&quality=high&r=2` with WebGL2 at `&r=1` (gone since 24 December). The paused cockpit now redraws on resize.
   The high-resolution external terrain pyramid remains optional. Standard imagery works from this checkout.
 - C172 flight dynamics include `96d029f`, `f5b34e4` and systems `84cd800`, with the engine refit, instruments,
   radio navigation, radio audio and checkride integration. The shipped core is `a427ef42` (schema 9, state format 5).
@@ -341,7 +345,7 @@ python3 -m http.server -d web 8000        # open http://localhost:8000/
 - Needs Rust with `wasm32-unknown-unknown`, Node 22+, Python 3 with Playwright for `--browser`.
 - The Tape part of the gate runs only with `TAPE_DIR` (a checkout of `ivarvong/tape` at `5c36a87`) and
   `NODE25` (a Node 25 binary) set; otherwise it is skipped.
-- No build step for the page: plain ES modules, raw GLSL, WebGL2. `web/sim.wasm` is committed (the gate's
+- No build step for the page: plain ES modules, raw WGSL, WebGPU. `web/sim.wasm` is committed (the gate's
   own build); the gate rebuilds it, so `git checkout web/sim.wasm` after a run and never commit it casually.
 
 ## 2. Deploy it
@@ -375,7 +379,7 @@ URL parameters (the whole contract is `docs/deeplinks.md`): `?vehicle=sr71[&star
 |---|---|
 | `kernel/` | Deterministic rigid-body step (RK4, integer ticks, frame-typed vectors, `libm` only). No knowledge of aircraft or Earth. |
 | `core/` | WGS-84 + J2, 1976 atmosphere, layered terrain, Cessna 172P, SR-71A, sessions, scenarios, logs (format 4), replay, saved states and forks. Snapshot schema 7. |
-| `web/` | Renderer and page, about 14k lines of plain JS and GLSL: HDR pipeline, Hillaire sky from live DE440 Sun and Moon, volumetric clouds, water, NAIP virtual texture, CDLOD terrain, FAA airport surfaces, lidar trees and buildings, cascaded shadows, photometric lights, both aircraft with cockpits, flight display (`pfd.js`), quality tiers and governor, device report, benchmark, gyro look, observer mode. |
+| `web/` | Renderer and page, plain JS and WGSL: HDR pipeline, Hillaire sky from live DE440 Sun and Moon, volumetric clouds, water, NAIP virtual texture, CDLOD terrain, FAA airport surfaces, lidar trees and buildings, cascaded shadows, photometric lights, both aircraft with cockpits, flight display (`pfd.js`), quality tiers and governor, device report, benchmark, gyro look, observer mode. |
 | `web/world/` | Westchester KHPN (flyable), Beale KBAB (flyable), New York (observer), CONUS base (ETOPO 2022, Blue Marble, Black Marble, MODIS water). |
 | `tape/` | Extensions written in Tape: flight recorder, C172 autopilot, SR-71 SAS and autopilot. |
 | `bake/` | Reproducible bake from US-government public data, `verify.py` checks against independent facts. |
@@ -549,12 +553,12 @@ Process:
 
 - A physics platform, built by engineers: defects get root causes, not caveats. Rendering is critical and must be
   top tier. "Code Mode simulator": users build anything in code (aircraft, spacecraft, cars, tractors).
-- The platform owns physics. Extensions are WASM (programs) and GLSL (shaders). Default open and shared, multiple
+- The platform owns physics. Extensions are WASM (programs) and shaders (GLSL when this was decided; WGSL now). Default open and shared, multiple
   of everything, private overrides. Clever gaps are acceptable. One core, hotfixed forward; feature flags, not
   versioned old cores. Runs become training data (consent is an open question).
 - Real public data only (US-government public domain or openly licensed government sources). No OpenStreetMap, no
   commercial data. New York State orthoimagery not used (terms are a disclaimer, not a licence).
-- Raw GLSL on WebGL2, no frameworks. TypeScript agreed, deferred. Sound not started.
+- WebGPU only, raw WGSL (24 December 2026; it was GLSL on WebGL2), no frameworks. TypeScript agreed, deferred. Sound not started.
 
 ## 10. Design
 

@@ -180,6 +180,7 @@ export async function createScenery(gpu, frameBuffer, shadowFrameBuffers, object
         pass.drawIndexed(rm.indices.length, c.count, 0, 0, c.first);
         stats.rects += c.count;
       }
+      if (!Pm.indices.length) return;         // no polygon buildings here: an empty draw is a warning in the console
       pass.setPipeline(polyPipes.main);
       pass.setVertexBuffer(0, pv); pass.setVertexBuffer(1, pc); pass.setIndexBuffer(pi, "uint32");
       pass.drawIndexed(Pm.indices.length);
@@ -201,6 +202,7 @@ export async function createScenery(gpu, frameBuffer, shadowFrameBuffers, object
       pass.setPipeline(rectPipes.shadow);
       pass.setVertexBuffer(0, rv); pass.setVertexBuffer(1, rinst); pass.setVertexBuffer(2, rcol); pass.setIndexBuffer(ri, "uint32");
       for (const c of B.rects.chunks) if (reach(c.bounds)) pass.drawIndexed(rm.indices.length, c.count, 0, 0, c.first);
+      if (!Pm.indices.length) return;         // no polygon buildings here: an empty draw is a warning in the console
       pass.setPipeline(polyPipes.shadow);
       pass.setVertexBuffer(0, pv); pass.setVertexBuffer(1, pc); pass.setIndexBuffer(pi, "uint32");
       pass.drawIndexed(Pm.indices.length);

@@ -30,7 +30,7 @@ export async function install({ search = "?q=high" } = {}) {
   const gpu = create([]);
   const probe = await gpu.requestAdapter();
   if (!probe) return { ok: false, why: "no Vulkan device" };
-  // The renderer refuses a software adapter (a visitor is better off with WebGL there); here that is the point.
+  // The renderer refuses a software adapter (web/webgpu.js says so to a visitor); here that is the point.
   const requestAdapter = async (...a) => { const ad = await gpu.requestAdapter(...a); return new Proxy(ad, { get(t, k) { if (k === "info") return { vendor: t.info?.vendor, architecture: t.info?.architecture, device: t.info?.device, description: t.info?.description, isFallbackAdapter: false }; const v = t[k]; return typeof v === "function" ? v.bind(t) : v; } }); };
   set("navigator", { gpu: { requestAdapter, getPreferredCanvasFormat: () => "bgra8unorm" }, userAgent: "node", hardwareConcurrency: 4 });
   set("location", { search, href: "http://localhost/lab/hero/index.html" + search, pathname: "/lab/hero/index.html", hash: "", hostname: "localhost" });
@@ -113,7 +113,7 @@ export async function labRenderer({ width = 640, height = 400, search = location
 
 /** The C172 on final to HPN 16, `metres` out, and the chase camera of the lab page. */
 export async function onFinal(R, { metres = 3219, chase = {} } = {}) {
-  const { createFlight } = await import(new URL("web/lab/hero/data/aircraft.js", ROOT).href);
+  const { createFlight } = await import(new URL("web/lab/hero/data/flight.js", ROOT).href);
   const flight = await createFlight(new URL("web/sim.wasm", ROOT).href, new URL("web/world/", ROOT).href, { distance: metres, hold: "hands-off" });
   const c = { back: 13.5, right: 5.2, up: 1.6, ahead: 60, lright: -9, lup: -3.5, fov: 40, ...chase };
   const norm = (a) => { const l = Math.hypot(...a); return a.map((x) => x / l); };

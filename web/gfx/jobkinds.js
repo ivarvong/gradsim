@@ -22,9 +22,9 @@ export const KINDS = {
     const { buildData } = await import("../lab/hero/aircraft/c172/build.js");
     return tiers.map(buildData);
   },
-  sr71: async (details) => {
+  sr71: async (tiers) => {
     const { buildData } = await import("../lab/hero/aircraft/sr71/build.js");
-    return details.map((detail) => buildData({ detail }));
+    return tiers.map(buildData);
   },
   /** The far field where the aircraft is going (lab/hero/data/fartravel.js). */
   farbox: async (input) => (await import("../lab/hero/data/fartravel.js")).buildBox(input),

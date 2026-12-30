@@ -1,5 +1,5 @@
-// Reflections in the C172 pilot's view. Use the same flat apertures and dash
-// as the WebGL light transport. Geometry in B, in metres. Soften each edge
+// Reflections in the C172 pilot's view, from flat apertures (the windows) and
+// the dash. Geometry in B, in metres. Soften each edge
 // by the angular spread of the glass, so it stays stable while turning.
 import { WINDOWS, GLARESHIELD_TOP } from "../../../../aircraft/c172-geometry.js";
 import { fromPage } from "./lines.js";

@@ -1054,7 +1054,7 @@ struct S { vp: mat4x4f, toBody: mat4x4f }
   // Thresholds on the projected radius (px) by quality tier: the default (ultra) keeps the top tier from 260 px; ?q=high
   // (60 fps, the aircraft's 1.0 ms) from 900 px, so a chase at 1600 px tall draws the 0.36 M tier (FLIP 0.021 at chase).
   const PLUME_K = Number(AQ.get("plk") ?? "1"), LAMP_K = Number(AQ.get("plamp") ?? "1");   // tuning: the flame's luminance, its ground light
-  const LOD_PX = high ?? AQ.get("q") === "high" ? [900, 200] : [260, 70], FADE = 0.4, HYST = 1.15, PIN = AQ.get("actier"), PIN_SPOT = AQ.get("acspot") === "0";
+  const LOD_PX = (high ?? AQ.get("q") === "high" ? [900, 200] : [260, 70]).slice(model.lodsFrom ?? 0), FADE = 0.4, HYST = 1.15, PIN = AQ.get("actier"), PIN_SPOT = AQ.get("acspot") === "0";
   // The model's own size (the SR-71 is three times the Cessna's): its bounding radius about the CG.
   const R_MODEL = (() => { let r = 0; for (const p of model.parts) { const P = p.loose ? null : p.positions; if (P) for (let i = 0; i < P.length; i += 3) r = Math.max(r, Math.hypot(P[i], P[i + 1], P[i + 2])); } return r > 0 ? r * 0.93 : 5.5; })();   // 0.93: the Cessna keeps the 5.5 m its thresholds were set with
   let tierCur = 0, tierFrom = 0, fadeT = 1, lastTime = null, seed = 0;
@@ -1118,7 +1118,7 @@ struct S { vp: mat4x4f, toBody: mat4x4f }
           const d = Math.hypot(view.eye[0] - s.posW[0], view.eye[1] - s.posW[1], view.eye[2] - s.posW[2]);
           want = pickTier(R_MODEL / Math.max(d * view.tanY, 1e-6) * view.height / 2);
           // From a seat with its own cockpit parts the airframe is a nose and two chines at a distance: the second tier.
-          if (inCockpit && parts.some((p) => p.tier === COCKPIT)) want = Math.max(want, 1);
+          if (inCockpit && parts.some((p) => p.tier === COCKPIT)) want = Math.max(want, 1 - (model.lodsFrom ?? 0));
         }
         if (want !== tierCur && fadeT >= 1) { tierFrom = tierCur; tierCur = want; fadeT = dt === 0 || PIN !== null ? 1 : 0; console.log(`[aircraft] LOD tier ${tierFrom} -> ${tierCur}`); }
         else if (fadeT < 1) fadeT = Math.min(1, fadeT + dt / FADE);

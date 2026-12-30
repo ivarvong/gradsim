@@ -212,7 +212,7 @@ fn sr71(ids: vec4u, p: vec3f, uv: vec2f, N0: vec3f, fw: f32) -> SR {
   }
   // ---- Markings (livery.js): red, on the paint, by projection [E: PHOTO for placement].
   if (paint) {
-    var cov = 0.0;
+    var cov = 0.0; let drawn = f32(textureDimensions(artT).x) / ${f(ATLAS.W)};   // the atlas as drawn against its layout (livery.js): a phone's is smaller
     let red = ${v3(PLACE.red)};
     if (zone == 3u) {
       // The serial on the rudders' outer faces: the fin surfaces' uv is (chord fraction, span along the fin).
@@ -222,7 +222,7 @@ fn sr71(ids: vec4u, p: vec3f, uv: vec2f, N0: vec3f, fw: f32) -> SR {
       if (ob > 0.3 && t > 0.0 && t < 1.0 && v > 0.0 && v < 1.0) {
         let u = select(t, 1.0 - t, p.z > 0.0);
         let a = vec4f(${ATLAS.serial.map(f).join(", ")});
-        cov = textureSampleLevel(artT, artS, a.xy + (a.zw - a.xy) * vec2f(u, v), log2(max(1.0, fw / (${f((PLACE.serial.eta[1] - PLACE.serial.eta[0]) / ((ATLAS.serial[3] - ATLAS.serial[1]) * ATLAS.H))})))).a;
+        cov = textureSampleLevel(artT, artS, a.xy + (a.zw - a.xy) * vec2f(u, v), log2(max(1.0, fw / (${f((PLACE.serial.eta[1] - PLACE.serial.eta[0]) / ((ATLAS.serial[3] - ATLAS.serial[1]) * ATLAS.H))}) * drawn))).a;
       }
     } else if (zone == 2u && uv.x > 17.0 && s < 21.4) {
       // The nacelle's openings, louvred and dark [P976, nacelle.js VENTS].
@@ -235,7 +235,7 @@ ${VENTS.flatMap(({ s, at }) => s.flatMap(([a, b]) => at.map(([c, d]) => `      v
         // The rescue arrow, on the left: its box points forward, its letters read from outside.
         let t = (s - ${f(PLACE.rescue.s[0])}) / ${f(PLACE.rescue.s[1] - PLACE.rescue.s[0])}; let v = (az - ${f(PLACE.rescue.z[0])}) / ${f(PLACE.rescue.z[1] - PLACE.rescue.z[0])};
         if (t > 0.0 && t < 1.0 && v > 0.0 && v < 1.0) {
-          let a = vec4f(${ATLAS.arrow.map(f).join(", ")}); let b = vec4f(${ATLAS.rescue.map(f).join(", ")}); let l = log2(max(1.0, fw / ${f((PLACE.rescue.s[1] - PLACE.rescue.s[0]) / 1024)}));
+          let a = vec4f(${ATLAS.arrow.map(f).join(", ")}); let b = vec4f(${ATLAS.rescue.map(f).join(", ")}); let l = log2(max(1.0, fw / ${f((PLACE.rescue.s[1] - PLACE.rescue.s[0]) / 1024)} * drawn));
           cov = max(textureSampleLevel(artT, artS, a.xy + (a.zw - a.xy) * vec2f(t, v), l).a, textureSampleLevel(artT, artS, b.xy + (b.zw - b.xy) * vec2f(t, v), l).a);
         }
       } else if (s < 6.05) {
@@ -245,7 +245,7 @@ ${VENTS.flatMap(({ s, at }) => s.flatMap(([a, b]) => at.map(([c, d]) => `      v
         } else {
           // On the right: the framed warning, read from outside (nose to the right), and the ejection seats' triangle.
           let t = (${f(PLACE.warning.s[1])} - s) / ${f(PLACE.warning.s[1] - PLACE.warning.s[0])}; let v = (az - ${f(PLACE.warning.z[0])}) / ${f(PLACE.warning.z[1] - PLACE.warning.z[0])};
-          if (t > 0.0 && t < 1.0 && v > 0.0 && v < 1.0) { let a = vec4f(${ATLAS.warning.map(f).join(", ")}); cov = textureSampleLevel(artT, artS, a.xy + (a.zw - a.xy) * vec2f(t, v), log2(max(1.0, fw / ${f((PLACE.warning.s[1] - PLACE.warning.s[0]) / 1024)}))).a; }
+          if (t > 0.0 && t < 1.0 && v > 0.0 && v < 1.0) { let a = vec4f(${ATLAS.warning.map(f).join(", ")}); cov = textureSampleLevel(artT, artS, a.xy + (a.zw - a.xy) * vec2f(t, v), log2(max(1.0, fw / ${f((PLACE.warning.s[1] - PLACE.warning.s[0]) / 1024)} * drawn))).a; }
           let T = array<vec2f, 3>(${PLACE.triangle.map((q) => `vec2f(${q.map(f).join(", ")})`).join(", ")}); var e = 1e3;
           for (var k = 0; k < 3; k++) { let a = T[k]; let g = T[(k + 1) % 3] - a; e = min(e, (g.x * (az - a.y) - g.y * (s - a.x)) / length(g)); }   // inside the triangle's edges
           cov = max(cov, smoothstep(-fw * 0.5, fw * 0.5, e) * smoothstep(fw * 0.5, -fw * 0.5, e - 0.022));

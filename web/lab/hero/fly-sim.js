@@ -17,7 +17,7 @@ import { localFrame } from "../../world.js";
 import { APPROACH } from "../../spawn-trim.js";
 import { readPanel, panelState, panelConfig } from "../../instruments.js";
 import { GEAR_BODY } from "../../aircraft/c172-geometry.js";
-import { surfaceAngles } from "./data/aircraft.js";
+import { surfaceAngles } from "./data/flight.js";
 
 const D = Math.PI / 180, KT = 0.514444;
 const lim = (v, a = 1) => Math.max(-a, Math.min(a, v));
@@ -34,7 +34,7 @@ const nextOf = (list, v) => list[(list.indexOf(v) + 1) % list.length];
 export const FLARE = { height: 6, pitch: 6.5 * D, close: 0.25, groundYoke: 0.25, brake: 0.6, brakeBelow: 28 };
 
 /**
- * `flight`: data/aircraft.js createFlight's answer, at its t = 0 (nothing stepped yet). Returns the pilot:
+ * `flight`: data/flight.js createFlight's answer, at its t = 0 (nothing stepped yet). Returns the pilot:
  *   input, cab            the levers and switches as held (as flight-page.js has them)
  *   tick(down)            fly ONE tick with the set of key codes `down`; false when nothing was flown (flight over)
  *   press(act, arg)       a key that acts once: "flaps" (+1 / -1), "parkingBrake", "assist", "magnetos", "fuel", "carbHeat"

@@ -1,6 +1,6 @@
 // Build the SR-71A: run every generator into one Model and finish it. Pure and synchronous (node and browser), the
-// same contract as c172/build.js:
-//   build({ detail = 1, only = null }) -> { parts, materials, charts, lights, meta, pose(state) -> { part: mat4 }, stats }
+// same contract as c172/build.js (`seat`: with the cockpit, which is always whole):
+//   build({ detail = 1, seat = detail >= 1, only = null }) -> { parts, materials, charts, lights, meta, pose(state) -> { part: mat4 }, stats }
 //
 // Every part's vertices carry a ZONE in their spare id byte (ids[k * 4 + 3]): what the shading treats as one surface
 // family (the lab's sr71 shader and, through `liveryZone`, the hero renderer): see ZONE.
@@ -15,6 +15,7 @@ import * as canopy from "./canopy.js";
 import * as cockpit from "./cockpit.js";
 import * as chute from "./chute.js";
 import { drawMarkings } from "./livery.js";
+import { FIT } from "../../fit.js";
 
 export const MODULES = { body, nacelle, tail, gear, canopy, cockpit, chute };
 export const ZONE = { body: 0, wing: 1, nacelle: 2, fin: 3, gear: 4, canopy: 5, spike: 6 };
@@ -27,7 +28,7 @@ export function attachModel(data) {
   // The atlas: the markings (livery.js) and the cockpit's faces (cockpit.js), drawn on first use. The lab binds it as its
   // art texture; the hero renderer's index.js hands meta.art() to setArt(), whose `update` redraws the live cell.
   let atlas = null;
-  data.meta.art = () => ({ canvas: atlas ??= cockpit.drawArt(drawMarkings()), update: cockpit.liveArt() });
+  data.meta.art = () => ({ canvas: atlas ??= cockpit.drawArt(drawMarkings(FIT.artSr71)), update: cockpit.liveArt(FIT.artSr71) });
   // state.dials: the instruments' readings, in the cockpit view only (renderer.js sr71State).
   data.pose = (state) => poseMatrices(data.parts, state.dials ? { ...state, dial: cockpit.dialAngles(state.dials) } : state);
   return data;
@@ -38,12 +39,15 @@ export function buildData(o = {}) {
   const materials = [...MATERIALS];
   for (const m of Object.values(MODULES)) for (const mat of m.MATERIALS ?? []) { if (materials.some((q) => q.name === mat.name)) throw new Error("duplicate material " + mat.name); materials.push(mat); }
   const model = new Model(materials);
-  model.detail = o.detail ?? 1;
+  model.detail = o.detail ?? 1; model.seat = o.seat ?? model.detail >= 1;
   const lights = {}, timing = {};
   for (const [name, m] of Object.entries(MODULES)) {
     if (only && !only.test(name)) continue;
     const t0 = Date.now();
+    // The cockpit is an arm's length away on any screen: whole, whatever the airframe's detail.
+    const D = model.detail; if (m === cockpit) model.detail = 1;
     m.generate(model);
+    model.detail = D;
     if (m.lights) Object.assign(lights, m.lights(model));
     timing[name] = Date.now() - t0;
   }

@@ -1,5 +1,5 @@
 // The observer: an eye at a place, looking along a bearing, under a sky computed for that exact place and time.
-// Pure functions (no DOM, no WebGL), tested in node by test/observer.test.mjs. Physics never sees any of this.
+// Pure functions (no DOM, no graphics), tested in node by test/observer.test.mjs. Physics never sees any of this.
 //
 // Sources:
 //   [B82]  G. G. Bennett (1982), "The calculation of astronomical refraction in marine navigation", Journal of Navigation

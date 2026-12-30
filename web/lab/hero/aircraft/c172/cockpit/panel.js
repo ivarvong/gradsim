@@ -4,7 +4,7 @@
 // and the magnetic compass. Artwork (what is printed) is art.js; positions are panel-layout.js (the existing panel's).
 //
 // MOVING PARTS and their inputs (geom/pose.js paths into the flight state; `instruments` is web/instruments.js
-// readPanel().readings as data/aircraft.js createFlight().state() carries it; `panel` is panelInputs(state) below, which
+// readPanel().readings as data/flight.js createFlight().state() carries it; `panel` is panelInputs(state) below, which
 // the renderer must assign to state.panel each frame: the values that need logic rather than a table):
 //   needleAsi            instruments.airspeed (kt)        table of web/panel.js asiAngle
 //   needleVsi            instruments.vsi (ft/min)         table of vsiAngle
