@@ -37,18 +37,27 @@ fn grainOn(xz: vec2f, gx: vec2f, gy: vec2f, k: f32, finest: f32) -> f32 {
   let la = max(log2(1.6 * (abs(dot(gx, d)) + abs(dot(gy, d))) / finest), 0.0); let lc = max(log2(1.6 * (abs(dot(gx, c)) + abs(dot(gy, c))) / finest), 0.0);
   let ia = floor(la); let ic = floor(lc); let ta = smoothstep(0.2, 0.8, la - ia); let tc = smoothstep(0.2, 0.8, lc - ic);
   let q = vec2f(dot(xz, d), dot(xz, c)) / finest + k * 37.0;
-  let sa = exp2(-ia); let sc = exp2(-ic); let o = vec2f(ia * 5.3, ic * 9.1);
-  let n = slidRows(q * vec2f(sa, sc) + o) * (1.0 - ta) * (1.0 - tc) + slidRows(q * vec2f(sa * 0.5, sc) + o + 1.7) * ta * (1.0 - tc)
-    + slidRows(q * vec2f(sa, sc * 0.5) + o + 2.9) * (1.0 - ta) * tc + slidRows(q * vec2f(sa * 0.5, sc * 0.5) + o + 4.1) * ta * tc;
+  // Each octave has an offset of its own, the same whether it is fading in or out: or the pattern would jump at every power of two.
+  let sa = exp2(-ia); let sc = exp2(-ic); let o = vec2f(ia, ic) * vec2f(5.3, 9.1);
+  var n = 0.0;   // (a cross-fade is under way over three fifths of each octave: elsewhere one lattice is all there is)
+  if (ta < 1.0 && tc < 1.0) { n += slidRows(q * vec2f(sa, sc) + o) * (1.0 - ta) * (1.0 - tc); }
+  if (ta > 0.0 && tc < 1.0) { n += slidRows(q * vec2f(sa * 0.5, sc) + o + vec2f(5.3, 0.0)) * ta * (1.0 - tc); }
+  if (ta < 1.0 && tc > 0.0) { n += slidRows(q * vec2f(sa, sc * 0.5) + o + vec2f(0.0, 9.1)) * (1.0 - ta) * tc; }
+  if (ta > 0.0 && tc > 0.0) { n += slidRows(q * vec2f(sa * 0.5, sc * 0.5) + o + vec2f(5.3, 9.1)) * ta * tc; }
   return n * 4.9 / sqrt(((1.0 - ta) * (1.0 - ta) + ta * ta) * ((1.0 - tc) * (1.0 - tc) + tc * tc));
 }
 /** rel: from the eye to the point, on the ground (m). x: the grain; y: the finest cells in a pixel (1 or more). */
 fn viewGrain(xz: vec2f, rel: vec2f, gx: vec2f, gy: vec2f, finest: f32) -> vec2f {
-  let b = fract(atan2(rel.y, rel.x) / 3.14159265 + 1.0) * 40.0; let k = floor(b); let t = smoothstep(0.35, 0.65, b - k);
-  var n = 0.0;
-  if (t < 1.0) { n += (1.0 - t) * grainOn(xz, gx, gy, k, finest); }
-  if (t > 0.0) { n += t * grainOn(xz, gx, gy, (k + 1.0) % 40.0, finest); }
-  return vec2f(n / sqrt((1.0 - t) * (1.0 - t) + t * t), max(1.0, abs(gx.x * gy.y - gx.y * gy.x) / (finest * finest)));
+  let area = max(abs(gx.x * gy.y - gx.y * gy.x), 1e-9); let long = max(length(gx), length(gy));
+  // A pixel under three times longer than wide needs no bearing: one fixed lattice, which no movement of the eye changes (from the air, and
+  // underfoot). A longer one takes its bearing's, faded over the whole step to the next, so that a tuft passed at speed changes slowly.
+  let slant = smoothstep(2.5, 5.0, long * long / area);
+  let b = fract(atan2(rel.y, rel.x) / 3.14159265 + 1.0) * 40.0; let k = floor(b); let t = smoothstep(0.1, 0.9, b - k);
+  let w = vec3f(1.0 - slant, slant * (1.0 - t), slant * t); var n = 0.0;
+  if (w.x > 0.0) { n += w.x * grainOn(xz, gx, gy, 7.0, finest); }
+  if (w.y > 0.0) { n += w.y * grainOn(xz, gx, gy, k, finest); }
+  if (w.z > 0.0) { n += w.z * grainOn(xz, gx, gy, (k + 1.0) % 40.0, finest); }
+  return vec2f(n / length(w), max(1.0, area / (finest * finest)));
 }
 `;
 

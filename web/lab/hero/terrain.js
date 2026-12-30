@@ -745,11 +745,14 @@ struct VOut {
     // Living cover between the photograph's 0.6 m and the detail tile's metre: clumps (2 m) and the wetter and drier
     // patches of a field (10-30 m), darker and greener or paler and yellower together, as a sward is from 100 ft. Faded
     // in as the pixel shrinks below a metre (beyond, the photograph carries it). (Round m01 final: an even green felt.)
-    if (live > 0.0) {
+    // (Turf the map calls soil or gravel, as it does along an airfield's edges, is known by the photograph's own hue: green over blue, and as green as red.)
+    let turfy = havePhoto * (1.0 - inWater) * smoothstep(0.15, 0.28, 1.0 - albedo.b / max(albedo.g, 1e-3)) * smoothstep(0.90, 0.99, albedo.g / max(albedo.r, 1e-3));
+    let sod = max(smoothstep(0.0, 0.3, live), turfy);
+    if (sod > 0.0) {
       // The patches are wide enough to be seen at a slant long after a pixel is longer than a metre; what is finer than the pixel is the grain's
       // (ground-detail.js viewGrain): tufts a hand wide and clumps two feet wide, as streaks no longer than the pixel is.
       // (All of it on any sward: an airfield's infield is mapped dry grass over soil, a third alive, and was a flat wash.)
-      let fM = smoothstep(0.0, 0.3, live) * (1.0 - smoothstep(1.2, 4.0, fpMin));
+      let fM = sod * (1.0 - smoothstep(1.2, 4.0, fpMin));
       if (fM > 0.0) {
         let n2 = (fbm(xz / 13.0 + 7.7) - 0.47) * (1.0 - smoothstep(4.0, 12.0, fpMax)); let n3 = (fbm(xz / 43.0 + 1.9) - 0.47) * (1.0 - smoothstep(12.0, 40.0, fpMax));
         let rel = xz - F.camPos.xz;
@@ -759,7 +762,7 @@ struct VOut {
         // Where the sward is thin or the ground drains it is straw, in the hollows and where it was fed it is dark and green: more so out of season,
         // when only part of it is dormant (cool-season turf: fescue stays a dull green, crabgrass and bent go to straw).
         let l = luma(base); let far1 = mix(1.0, 1.6, T.seas.y);
-        let straw = l * vec3f(1.30, 0.99, 0.62) * 1.12; let lush = l * mix(vec3f(0.70, 1.12, 0.42), vec3f(0.84, 1.06, 0.55), T.seas.y) * 0.80;
+        let straw = l * vec3f(1.25, 1.00, 0.60) * 1.08; let lush = l * mix(vec3f(0.70, 1.12, 0.42), vec3f(0.84, 1.06, 0.55), T.seas.y) * 0.80;
         base = mix(base, straw, fM * sat(0.50 * T.seas.y + smoothstep(0.02, 0.26, dry) * 0.40 * far1));
         base = mix(base, lush, fM * sat(smoothstep(-0.02, -0.26, dry) * 0.50 * far1));
         // In leaf the sward is deep: seen at a slant its shaded sides show, darker and greener than the photograph's straight look down.
