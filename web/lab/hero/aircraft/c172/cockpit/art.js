@@ -235,7 +235,6 @@ const DRAW = {
     // is. (Its old legend ran under the screws' heads.) Letters 2 mm: 4 pixels from the seat.
     c.fillStyle = "#0b0b0c"; c.fillRect(-w / 2, -h / 2, w, h);
     lines(c, "N-S", -w * 0.33, h * 0.395, h * 0.095, "#b9b6ab", "center", 600); lines(c, "E-W", w * 0.33, h * 0.395, h * 0.095, "#b9b6ab", "center", 600);
-    lines(c, "SEE CARD", 0, -h * 0.385, h * 0.085, "#8f8c84", "center", 600);
   },
   amps(c, w, h) {
     // Three breaker caps side by side: 5, 10, 15 (white on black, a white ring).

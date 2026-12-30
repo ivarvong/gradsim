@@ -436,6 +436,9 @@ override LOD_FADE: bool = false;
     else { albedo *= 1.0 + g.w; rough = sat(rough + g.w * 0.3 * (1.0 - smoothstep(0.9, 1.0, rough))); }
   }
   gB = gB - nb * dot(gB, nb);
+  // Where the sun only grazes a cabin surface, a grain this coarse on the screen came out as patches wholly lit or wholly dark. The grains shade
+  // each other there (the sun is behind the next one), which a tilted normal does not know: so the tilt goes down with the sun's height over the sheet.
+  if (P.flags.x > 0.5) { gB *= mix(0.12, 1.0, smoothstep(0.0, 0.40, abs(dot(N, F.sunDir.xyz)))); }
   N = normalize(N + (P.model * vec4f(gB, 0.0)).xyz);
   // ---- Occlusion: the bake's, the enclosure of the cabin until the bake carries it, the matt finishes' own cavities.
   occ *= P.flags.y;
