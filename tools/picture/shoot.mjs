@@ -28,7 +28,7 @@ const wait = (ms) => new Promise((r) => { realTimeout(r, ms); }), scene = $("sce
 log("booted", sim.renderer(), sim.device(), sim.tier());
 // A renderer that gives up says so once and leaves the canvas as it was: that is a fault in the picture, whatever is on it.
 const errors = [], say = console.error; console.error = (...a) => { errors.push(a.map((v) => v?.message ?? String(v)).join(" ")); say(...a); };
-sim.motion(0); sim.pause(true); await page.idle(1);
+sim.pause(true); await page.idle(1);
 const put = (name) => place(sim, name, { hold: page.hold, fly: page.fly, finger: phone && (() => page.windowEvent("pointerdown", { pointerId: 9, pointerType: "touch", button: 0 })) });
 for (const name of views) {
   await put(name); log(name, "placed");
@@ -44,8 +44,9 @@ for (const name of views) {
       if (n % 8 === 0) log("  frame", n, unsettled().join());
       if (n + 1 >= least && !unsettled().length && (!sim.ready || sim.ready())) break;
     }
-    // Then the flight goes on for two thirds of a second, where a view is of what moves.
-    if (VIEWS[name].moving) { sim.pause(false); for (let k = 0; k < 40; k++) { page.frames(1, 16.7); await scene.gpuContext.d.device.queue.onSubmittedWorkDone(); await wait(1); } sim.pause(true); }
+    // Then the flight goes on for two thirds of a second, where a view is of what moves, with the pilot's head moving as it does for a
+    // visitor, and is paused: a browser draws one more frame of it, and that is the picture that stays.
+    if (VIEWS[name].moving) { sim.pause(false); for (let k = 0; k < 41; k++) { if (k === 40) sim.pause(true); page.frames(1, 16.7); await scene.gpuContext.d.device.queue.onSubmittedWorkDone(); await wait(1); } }
     const picture = await host.readTexture(scene.gpuContext.d.device, scene.gpuContext.getCurrentTexture());
     const id = `${name}-${step}`;
     // With the page's buttons on it, as a visitor has it.

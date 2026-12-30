@@ -98,6 +98,16 @@ test("the end of a flight is an event: the impact first, with no text over it, t
   assert.equal($("impact").classList.contains("on"), false);
 });
 
+test("a pause in a turn leaves the head where it is, and the flight goes on from there", { skip }, () => {
+  sim.motion(1); sim.start("final"); if (sim.paused()) press("Space");
+  keyDown("ArrowRight"); frames(45); keyUp("ArrowRight"); frames(5);
+  const flown = sim.feel().head; assert.ok(Math.hypot(flown.x, flown.y, flown.z) > 1e-4, "the turn has moved it");
+  press("Space"); assert.equal(sim.paused(), true); frames(3);
+  assert.deepEqual(sim.feel().head, flown, "paused: the frame a pause draws shows what the last one did");
+  press("Space"); frames(1);
+  assert.ok(Math.abs(sim.feel().head.z - flown.z) < 1e-3, "no jump on resuming");
+});
+
 test("none of it is the flight: the same keys give the same log with the camera's motion on and off, and it replays bit for bit", { skip }, () => {
   const flown = () => sim.log().split("\n").filter((l) => !l.startsWith("epoch ")).join("\n");   // the hour it was flown at is not the flight
   sim.motion(1); land(); const withMotion = flown();

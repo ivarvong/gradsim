@@ -26,10 +26,13 @@ function homography(from, to) {
   return [...A.map((row, i) => row[8] / row[i]), 1];
 }
 
-/** `makeCanvas(w, h)`, or null for where things stand without the artwork and its words; `view`: { W, H, bottom, zoom } in CSS pixels; `shrink`: the artwork's scale here (1: as drawn). */
-export function describe(makeCanvas, { W, H, bottom = 0, zoom = 1 }) {
+/** `makeCanvas(w, h)`, or null for where things stand without the artwork and its words; `view`: { W, H, bottom, zoom } in CSS pixels; `head`: where the pilot's head has the camera (sim.feel().head), in flight. */
+export function describe(makeCanvas, { W, H, bottom = 0, zoom = 1, head = null }) {
   const F = cockpitFocal(W, H, zoom, bottom), cy = cockpitBoresight(W, H, F, bottom);
-  const project = (p) => { const f = p[0] - EYE[0]; return [W / 2 - F * (p[1] - EYE[1]) / f * -1, cy + F * (p[2] - EYE[2]) / f]; };
+  // The pilot's head where the flight has it (feel.js applyHead: moved in the airframe, then pitched, then rolled), at rest without one.
+  const { x = 0, y = 0, z = 0, pitch = 0, roll = 0 } = head ?? {}, unit = (v) => { const n = Math.hypot(...v); return v.map((c) => c / n); }, dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+  const fwd = unit([1, 0, -pitch]), right = unit([pitch * roll, 1, roll]), down = unit([pitch, -roll, 1]);
+  const project = (p) => { const v = [p[0] - EYE[0] - x, p[1] - EYE[1] - y, p[2] - EYE[2] - z], f = dot(v, fwd); return [W / 2 + F * dot(v, right) / f, cy + F * dot(v, down) / f]; };
   const cos = Math.cos(PANEL.lean), draw = cellDrawings(), art = {}, faces = [];
   for (const [name, bl, wl, r] of ALL_INSTRUMENTS) {
     const cell = FACES[name]; if (TWIN.names.includes(name)) continue;
