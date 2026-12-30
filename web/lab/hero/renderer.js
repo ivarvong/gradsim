@@ -1,5 +1,5 @@
 // The hero renderer (WebGPU, deferred, linear HDR): the render core shared by the lab page (main.js) and the flight
-// page (flight-page.js behind ?r=2). README.md beside this file has the frame layout and the pass order.
+// page (flight-page.js). README.md beside this file has the frame layout and the pass order.
 //
 // ====================================================================================================================
 // THE CONTRACT: what a page needs of its renderer.
@@ -8,7 +8,7 @@
 //   const r = await createHeroRenderer(canvas, opts)
 //
 // Nothing touches `canvas` until everything else has succeeded (device, data, every pipeline): the WebGPU context is
-// taken as the last step, so a caller that catches a rejection still has a canvas it can give to WebGL2. With
+// taken as the last step, so a caller that catches a rejection has a canvas that nothing has touched. With
 // opts.strict a shader or validation error during construction rejects too.
 //
 // opts (all optional unless said):
@@ -71,7 +71,7 @@
 //   r.S                     the look: cam, sunAz, sunEl (degrees), moon { az, el, illuminated } | null, mie, ev, tonemap,
 //                           bloom, vignette, sharpen, cloud, exposure, autoExposure, taa, time, frame, debug, lightStep.
 //   r.render({ cam, fs, mode })   one frame. cam: { eye, dir, up (W), near, and fov (vertical, radians) or tanX, tanY,
-//                           centre [x, y] (the boresight in NDC) }; fs: the flight state in W (data/aircraft.js
+//                           centre [x, y] (the boresight in NDC) }; fs: the flight state in W (data/flight.js
 //                           createFlight().state(): posW, bodyToW, surfaces, propAngle, rpm, controls, instruments) or
 //                           null for no aircraft; mode: "cockpit" for the cabin's cascades.
 //   r.cut()                 drop the temporal history (a camera change).
@@ -99,13 +99,13 @@ import { turns, NEVER } from "../../gfx/turns.js";
 import { createTerrain } from "./terrain.js";
 import { makeGroundAt } from "./ground-at.js";
 import { createScenery } from "./scenery.js";
-import { createAircraft, prepareC172, prepareSR71 } from "./aircraft/index.js";   // ?ac=old: the first procedural aircraft (aircraft.js, data/aircraft.js)
+import { createAircraft, prepareC172, prepareSR71 } from "./aircraft/index.js";
 import { createLights } from "./lights.js";
 import { createStars } from "./stars.js";
 import { createClouds, PASS_NAMES as CLOUD_PASSES } from "./clouds/index.js";
 import { loadHeroWorld } from "./data/world.js";
 import { loadHeroObjects, loadPlaced, openWater } from "./data/objects.js";
-import { surfaceAngles } from "./data/aircraft.js";
+import { surfaceAngles } from "./data/flight.js";
 import { EARTH_R } from "./data/frame.js";
 import { localFrame } from "../../world.js";
 import { cameraIn, matricesOf, placed, sceneToW } from "./view.js";
@@ -541,7 +541,8 @@ export async function createHeroRenderer(canvas, opts = {}) {
   // The far field and the objects, once everything that reads them has started (with `late`, at the end of finish()).
   function releaseWorld() {
     if (!lean) return;
-    if (firstType !== "sr71") { const f = world.farfield; for (const t of [f.tiers.inner, f.tiers.outer]) { t.heights = t.slopes = null; t.colour.data = null; } f.detail.data = null; }
+    // (globe.js keeps what the SR-71 flies home to.)
+    { const f = world.farfield; for (const t of [f.tiers.inner, f.tiers.outer]) { t.heights = t.slopes = null; t.colour.data = null; } f.detail.data = null; }
     // The objects' arrays, once the trees, the buildings and the airport are on the GPU. A reader that comes later is told so.
     for (const o of [objects.trees, objects.buildings, ...Object.values(objects.buildings ?? {}), ...Object.values(objects.airport ?? {}), objects.airport?.pavement?.mesh]) {
       if (!o || typeof o !== "object" || ArrayBuffer.isView(o)) continue;

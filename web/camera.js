@@ -248,8 +248,7 @@ export function pilotFraming(height = null, sitting = null) {
  * gravity's water line; its main wheels are at FS 920 and stand 2.05 m under that line at rest (core/src/sr71/mod.rs EYE, struts,
  * REST_HEIGHT; test/eye-chain.test.mjs reads all three from the flying core). FS 230 is 3 m ahead of the pilot: only a label for a
  * point of the airframe. Each drawn model is put on the physics by that point, and the view is taken from the model's own seat.
- * Both renderers draw one airframe, measured from photographs of 61-7976 (lab/hero/aircraft/sr71/, from which bake/aircraft.py makes
- * the WebGL2 one), its origin at FS 900 on the core's centre of gravity's water line, hung by rig.js at SR71_TILT.
+ * The airframe drawn is measured from photographs of 61-7976 (lab/hero/aircraft/sr71/), its origin at FS 900 on the core's centre of gravity's water line, hung by rig.js at SR71_TILT.
  *   SR71_HERO_EYE, SR71_EYE_BODY   the core's point in its axes.
  *   SR71_PILOT      the drawn pilot's eye (lab/hero/aircraft/sr71/cockpit.js EYE as rig.js hangs it), and SR71_SHIFT from the core's
  *                   point to it; the WebGPU renderer makes that move itself (renderer.js viewOf). It is at FS 290, 60 in aft of the core's.

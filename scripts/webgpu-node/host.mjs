@@ -1,6 +1,6 @@
 // The WebGPU half of a browser, for node: Dawn (npm "webgpu") behind navigator.gpu, real 2D canvases and image decoding
 // (npm "@napi-rs/canvas"), and a fetch that serves web/. With test/support/page.mjs's stub DOM this boots the REAL
-// flight page (?r=2) on a software GPU: shaders compile, pictures come out, work can be counted. Its times say nothing
+// flight page on a software GPU: shaders compile, pictures come out, work can be counted. Its times say nothing
 // about a real GPU and are not printed.
 //
 // The two packages are not the repo's: install them anywhere (npm i webgpu@0.6.2 @napi-rs/canvas) and name that

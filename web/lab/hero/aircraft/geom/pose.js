@@ -8,7 +8,7 @@
 //   { parent: "partName" }                                                                  ride on another part
 // `input` is a path into the state ("elevator", "controls.throttle", "instruments.kias"); a missing value is 0.
 // value = map ? piecewise-linear lookup of the input in [[in, out], ...] : input; then value * gain + offset.
-// State keys used by the 172 (data/aircraft.js createFlight().state()): aileronL, aileronR, elevator, rudder (rad,
+// State keys used by the 172 (data/flight.js createFlight().state()): aileronL, aileronR, elevator, rudder (rad,
 // trailing edge down / right positive), flapL, flapR (rad), propAngle, wheelL, wheelR, noseWheel (rad), controls
 // { pitch, roll, yaw (-1..1), throttle, mixture, carbHeat (0..1), flaps (0..1), trim (-1..1), fuel }, instruments {...}.
 

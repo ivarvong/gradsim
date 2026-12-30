@@ -58,9 +58,10 @@ function arrow(x, box) {
   for (const [u, v] of [[0.02, 0.5], [0.13, 0.08], [0.98, 0.08], [0.98, 0.92], [0.13, 0.92]]) x.lineTo(X(u), Y(v));
   x.closePath(); x.stroke();
 }
-/** The atlas: white strokes, coverage in alpha (the shader tints it). Needs OffscreenCanvas (the browser). */
-export function drawMarkings() {
-  const c = new OffscreenCanvas(ATLAS.W, ATLAS.H), x = c.getContext("2d");
+/** The atlas: white strokes, coverage in alpha (the shader tints it), at `scale` of its layout. Needs OffscreenCanvas (the browser). */
+export function drawMarkings(scale = 1) {
+  const c = new OffscreenCanvas(ATLAS.W * scale, ATLAS.H * scale), x = c.getContext("2d");
+  x.scale(scale, scale);
   x.clearRect(0, 0, ATLAS.W, ATLAS.H);
   x.strokeStyle = "#fff"; x.fillStyle = "#fff";
   text(x, "17976", ATLAS.serial, 0.66, 0.21, 0.15);

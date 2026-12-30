@@ -77,17 +77,6 @@ if os.path.exists(conus_manifest):
         wrap(os.path.join(src, "world", "conus"), os.path.join(dst, "world", "conus"), base["physics"])
         base["transport"] = "base64-json"
         json.dump(base, open(os.path.join(dst, "world", "conus", "manifest.json"), "w"), indent=1)
-# Aircraft assets: each binary entry of web/aircraft/aircraft.json wrapped the same way.
-aircraft_manifest = os.path.join(src, "aircraft", "aircraft.json")
-if os.path.exists(aircraft_manifest):
-    planes = json.load(open(aircraft_manifest))
-    for entry in planes.values():
-        if isinstance(entry, dict) and entry.get("file", "").endswith(".bin"):
-            data = open(os.path.join(src, "aircraft", entry["file"]), "rb").read()
-            json.dump({"encoding": "base64", "bytes": len(data), "sha256": entry["sha256"], "data": base64.b64encode(data).decode()},
-                      open(os.path.join(dst, "aircraft", entry["file"] + ".b64.json"), "w"))
-    planes["transport"] = "base64-json"
-    json.dump(planes, open(os.path.join(dst, "aircraft", "aircraft.json"), "w"), indent=1)
 for root, _, files in os.walk(dst):
     for f in sorted(files):
         path = os.path.join(root, f)

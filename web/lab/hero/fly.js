@@ -2,7 +2,7 @@
 // sim at its own fixed step decoupled from the display's frames (rendered between the last two ticks), a smooth chase
 // camera and a cockpit camera with a mouse look, the HUD line in #status, frame pacing and an unattended approach.
 //
-// createFly wraps data/aircraft.js createFlight's answer: with flying off (loop=0 without fly=1, or fly=0) step() and
+// createFly wraps data/flight.js createFlight's answer: with flying off (loop=0 without fly=1, or fly=0) step() and
 // state() are the flight's own, untouched, so stills and the capture interface are what they were.
 import { pressFor, isHoldKey, holdPairs } from "../../keys.js";
 import { createKeyTimeline, keyEvent, advanceKeys, settleKeys, clearKeys, tickTime } from "../../keytime.js";

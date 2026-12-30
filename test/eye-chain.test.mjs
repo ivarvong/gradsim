@@ -1,6 +1,6 @@
 // What the drawn aircraft and the pilot's eye hang from: the point each core reports as its "eye". Read from the flying cores,
 // at several loadings, and checked against the ground they stand on and the weight their legs carry. What happens from there to
-// the screen is in eye-page-c172.test.mjs and eye-page-sr71.test.mjs (WebGL) and scripts/webgpu-node/eye.mjs (WebGPU).
+// the screen is in eye-page-c172.test.mjs, eye-page-sr71.test.mjs and scripts/webgpu-node/eye.mjs.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";

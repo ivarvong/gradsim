@@ -101,11 +101,11 @@ function drawBall(x, c) {
 }
 function at(x, t, px, py, size, color) { x.save(); x.translate(px, py); label(x, t, 0, 0, size, color, 700); x.restore(); }
 const TEES = { drag: ["DRAG   CHUTE", 0.55], surf: ["SURF LIMIT  RELEASE", 1], gear: ["GEAR  RELEASE", 1], canopy: ["CANOPY  JETTISON", 1] };
-/** Draw every printed cell into the atlas's canvas (drawMarkings' own, by index.js through build.js meta.art). */
+/** Draw every printed cell into the atlas's canvas (drawMarkings' own, by index.js through build.js meta.art), at that canvas's scale. */
 export function drawArt(canvas) {
-  const x = canvas.getContext("2d"), cells = artLayout(), p = PALETTES.day;
+  const x = canvas.getContext("2d"), cells = artLayout(), p = PALETTES.day, k = canvas.width / ATLAS.W;
   const cell = (id, f) => { const c = cells[id], r = c.w / 2; x.save(); x.beginPath(); x.rect(c.x, c.y, c.w, c.h); x.clip(); x.translate(c.x + r, c.y + c.h / 2); x.fillStyle = "#121314"; x.fillRect(-r, -r, 2 * r, 2 * r); f(r); x.restore(); };
-  x.save(); x.setTransform(1, 0, 0, 1, 0, 0);
+  x.save(); x.setTransform(k, 0, 0, k, 0, 0);
   drawBall(x, cells.adiBall);
   cell("hsiCard", (r) => drawCard(x, r * 0.985, p));
   cell("stbyBall", (r) => drawStandby(x, r / 1.5, r / 60, 0));   // 60 degrees either way
@@ -120,9 +120,10 @@ const OFF = { altitude: 0, sr: { keas: 0, mach: 0, fuel: 0, left: { egt: 0, fuel
 
 /** The live cells: the triple display and the counters on the exhaust temperature, fuel flow and fuel quantity dials.
  *  update(state, upload) redraws the ones whose figures changed, at most every 100 ms and only in the cockpit (state.dials
- *  is null elsewhere). On the wall clock: a paused or moved flight still ends on the right figures. */
+ *  is null elsewhere). On the wall clock: a paused or moved flight still ends on the right figures. `scale`: the atlas's (a dial's
+ *  cell is whole multiples of 8 pixels, so at any number of eighths it stands on whole pixels). */
 export const LIVE_CELLS = ["tdi", "egtL", "egtR", "ffL", "ffR", "fuel"];
-export function liveArt() {
+export function liveArt(scale = 1) {
   const cells = artLayout(), p = PALETTES.day, items = LIVE_CELLS.map((id) => ({ id, c: cells[id], key: null, canvas: null, face: null })); let next = 0;
   const figures = (id, v) => (id === "tdi" ? KEYS.tdi(v) : KEYS[id](v).split("|").pop());
   return (s, upload) => {
@@ -132,10 +133,10 @@ export function liveArt() {
       const k = figures(it.id, s.dials); if (k === it.key) continue;
       it.key = k; any = true;
       const c = it.c, r = c.w / 2;
-      it.canvas ??= new OffscreenCanvas(c.w, c.h); const x = it.canvas.getContext("2d");
-      x.setTransform(1, 0, 0, 1, r, r); x.fillStyle = p.face; x.fillRect(-r, -r, c.w, c.h); FACES[it.id](x, r, p, shiftOf(it.id));
+      it.canvas ??= new OffscreenCanvas(c.w * scale, c.h * scale); const x = it.canvas.getContext("2d");
+      x.setTransform(scale, 0, 0, scale, r * scale, r * scale); x.fillStyle = p.face; x.fillRect(-r, -r, c.w, c.h); FACES[it.id](x, r, p, shiftOf(it.id));
       if (it.id === "tdi") LIVE.tdi(x, r, p, s.dials); else drumsAt(x, it.id, r, s.dials);
-      upload(it.canvas, c.x, c.y);
+      upload(it.canvas, c.x * scale, c.y * scale);
     }
     if (any) next = now + 100;
   };

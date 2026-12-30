@@ -18,8 +18,8 @@
 // Depth: the projection is reversed-Z with an infinite far plane (renderer.js updateUniforms: proj [.., 0, -1, 0, 0,
 // near, 0]) into depth32float: depth = near / z, relative precision 2^-24 at any distance (5 cm at 500 km).
 import { tex, mipCount } from "./gpu.js";
-import { FIT, thin } from "./fit.js";
-import { boxAbout, covers, HOME_FADE } from "./data/fartravel.js";
+import { FIT } from "./fit.js";
+import { boxAbout, covers, fewerPosts, HOME_FADE } from "./data/fartravel.js";
 import { job } from "../../gfx/jobs.js";
 import { SPECIES, BIOMES, SPECIES_INDEX, seasonDay } from "./veg/species.js";
 
@@ -263,26 +263,26 @@ fn farSurface(xz: vec2f, gx: vec2f, gy: vec2f, hgt: f32) -> FarS {
 /**
  * GPU side of the far field: the textures (heights r16float, slopes rg16float, colour rgba8 sRGB: 2-layer arrays, inner
  * and outer, with mips; the detail rgba8 with mips) and the uniform fields (GLOBE_UNIFORM_FIELDS).
- * travel: for an aircraft that leaves the outer tier (the SR-71 does in ten minutes): a third layer (48 MB) and update(),
+ * travel: for an aircraft that leaves the outer tier (the SR-71 does in ten minutes): a third layer and update(),
  * which has the next box built in a worker (data/fartravel.js) before the horizon reaches this one's edge, writes it to the
- * layer not in use a few rows a frame, and cross-fades to it. Without it the textures and the picture are as they were.
+ * layer not in use a few rows a frame, and cross-fades to it. Without it the textures and the picture are as they were. fit.js farTravel: what a phone keeps of the three.
  */
 export async function createFarField(gpu, mipper, far, frame, { travel = false } = {}) {
   const { device } = gpu;
   // W rectangle of a lat-lon box as [west x, south z, 1/width, 1/height] (the world's frame: README "World interface").
   const { lat0, lon0, mNorth, mEast } = frame;
   const tierW = (b) => [(b.west - lon0) * mEast, -(b.south - lat0) * mNorth, 1 / ((b.east - b.west) * mEast), 1 / ((b.north - b.south) * mNorth)];
-  const { inner, outer } = far.tiers, F = travel ? 1 : FIT.far, S = inner.size / F, less = (d, n, w = inner.size, h = w) => thin(d, w, h, n, F).data;
+  const { inner, outer } = far.tiers, F = travel ? FIT.farTravel : { heights: FIT.far, slopes: FIT.far, colour: FIT.far }, S = inner.size / F.heights, SS = inner.size / F.slopes, C = { width: inner.colour.width / F.colour, height: inner.colour.height / F.colour };
   const f16 = (src) => { const o = new Float16Array(src.length); o.set(src); return o; };
   const arr = (label, format, w, h, layers, bpp) => {
     const t = tex(gpu, label, format, w, h, "scr", { layers: travel ? 3 : 2, mips: mipCount(w, h) });   // travel: one more, for the outer tier's next box
     layers.forEach((data, z) => device.queue.writeTexture({ texture: t, origin: [0, 0, z] }, data, { bytesPerRow: w * bpp }, [w, h, 1]));
     return t;
   };
-  const heights = arr("far heights", "r16float", S, S, [f16(less(inner.heights, 1)), f16(less(outer.heights, 1))], 2);
-  const slopes = arr("far slopes", "rg16float", S, S, [f16(less(inner.slopes, 2)), f16(less(outer.slopes, 2))], 4);
-  const C = inner.colour;
-  const colour = arr("far colour", "rgba8unorm-srgb", C.width / F, C.height / F, [less(C.data, 4, C.width, C.height), less(outer.colour.data, 4, C.width, C.height)], 4);
+  const near = fewerPosts(inner, F), wide = fewerPosts(outer, F);   // (the page keeps `wide` for the way home, no longer the tiers as baked)
+  const heights = arr("far heights", "r16float", S, S, [f16(near.heights), f16(wide.heights)], 2);
+  const slopes = arr("far slopes", "rg16float", SS, SS, [f16(near.slopes), f16(wide.slopes)], 4);
+  const colour = arr("far colour", "rgba8unorm-srgb", C.width, C.height, [near.colour.data, wide.colour.data], 4);
   const D = far.detail;
   const detail = tex(gpu, "far detail", "rgba8unorm", D.size, D.size, "scr", { mips: mipCount(D.size, D.size) });
   device.queue.writeTexture({ texture: detail }, D.data, { bytesPerRow: D.size * 4 }, [D.size, D.size]);
@@ -294,7 +294,7 @@ export async function createFarField(gpu, mipper, far, frame, { travel = false }
   const fg = Q.has("fg") ? Q.get("fg").split(",").map(Number) : far.manifest.photo ? [1, 1, 1] : SEAM_MATCH;   // (a region whose photograph is matched to Blue Marble in the bake has its seam closed there)
   const gain = al.ratio_rgb.map((v, k) => v * (fg[k] ?? 1));
   const strength = Q.has("fds") ? Number(Q.get("fds")) : DETAIL_STRENGTH;
-  const texel = (t) => ((t.box.north - t.box.south) * mNorth / t.size);
+  const texel = (t) => ((t.box.north - t.box.south) * mNorth / S);
   const RADN = mNorth * 180 / Math.PI, RADE = mEast * 180 / Math.PI;
   const uniforms = [
     tierW(inner.box), tierW(outer.box),
@@ -309,8 +309,8 @@ export async function createFarField(gpu, mipper, far, frame, { travel = false }
   let cur = { box: outer.box, moved: false, layer: 1 }, next = null, writing = null, mix = 0, t0 = null, lastAt = null, asked = 0;
   /** The next box's data, from the baked tier when that covers the view again, else built by a worker. */
   const fetchBox = async (lat, lon, reach) => {
-    if (covers(outer.box, lat, lon, reach, 30e3)) return { box: outer.box, moved: false, data: outer };
-    const data = await job("farbox", [{ base: new URL("../../world/", import.meta.url).href, box: boxAbout(lat, lon), month: far.month ?? 10, home }]);
+    if (covers(outer.box, lat, lon, reach, 30e3)) return { box: outer.box, moved: false, data: wide };
+    const data = await job("farbox", [{ base: new URL("../../world/", import.meta.url).href, box: boxAbout(lat, lon), month: far.month ?? 10, home, every: F }]);
     return { box: data.box, moved: true, data };
   };
   /** Per frame: the eye's latitude, longitude and the distance (m) to its horizon. Returns whether the uniforms changed. */
@@ -329,7 +329,7 @@ export async function createFarField(gpu, mipper, far, frame, { travel = false }
     // A jump: nothing right is in the picture, so the box goes in whole. In flight, a few rows a frame.
     const jump = writing && !covers(cur.box, lat, lon, 0.5 * reach);
     do if (writing) {
-      const d = next.data, z = next.layer, maps = [[heights, d.heights, S, S, 1, 2], [slopes, d.slopes, S, S, 2, 4], [colour, d.colour.data, C.width, C.height, 4, 4]];
+      const d = next.data, z = next.layer, maps = [[heights, d.heights, S, S, 1, 2], [slopes, d.slopes, SS, SS, 2, 4], [colour, d.colour.data, C.width, C.height, 4, 4]];
       const [t, src, w, h, items, bpp] = maps[writing.part], n = jump ? h - writing.row : Math.min(ROWS, h - writing.row), rows = src.subarray(writing.row * w * items, (writing.row + n) * w * items);
       device.queue.writeTexture({ texture: t, origin: [0, writing.row, z] }, rows instanceof Float32Array ? f16(rows) : rows, { bytesPerRow: w * bpp }, [w, n, 1]);
       writing.row += n;

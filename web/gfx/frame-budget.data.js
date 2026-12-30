@@ -28,7 +28,7 @@ export default {
     "water":      { "label": "Water", "passes": ["ocean", "water", "water-sky"], "code": ["lab/hero/world/water.js", "lab/hero/world/water-data.js", "lab/hero/world/water-waves.js"] },
     "surface":    { "label": "Ground, roads, buildings, airport", "passes": ["lamps:world"], "drawers": ["world"], "code": ["lab/hero/world/"] },
     "scenery":    { "label": "Box buildings (fallback)", "passes": [], "drawers": ["scenery"], "code": ["lab/hero/scenery.js", "lab/hero/trees.js", "lab/hero/data/objects.js"] },
-    "aircraft":   { "label": "Aircraft", "passes": ["aircraft-shadow"], "drawers": ["aircraft"], "code": ["lab/hero/aircraft/", "lab/hero/data/aircraft.js", "aircraft/"] },
+    "aircraft":   { "label": "Aircraft", "passes": ["aircraft-shadow"], "drawers": ["aircraft"], "code": ["lab/hero/aircraft/", "aircraft/"] },
     "lighting":   { "label": "Lighting and ambient occlusion", "passes": ["hiz", "ao", "ao-blur", "lighting"], "code": ["lab/hero/lighting.js", "lab/hero/hiz.js"] },
     "lights":     { "label": "Airport lights, glass, propeller", "passes": ["forward"], "code": ["lab/hero/lights.js"] },
     "post":       { "label": "Antialiasing, bloom, tone", "passes": ["taa", "dof-pre", "dof-gather", "dof-fill", "dof-comp", "mb", "meter", "ltm", "bloom", "lens", "final"], "code": ["lab/hero/post.js", "lab/hero/dof.js", "lab/hero/camera.js"] },

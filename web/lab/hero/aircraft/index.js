@@ -1,8 +1,7 @@
-// The aircraft module's public face. renderer.js imports these three names (they were aircraft.js's and
-// data/aircraft.js's); `?ac=old` on the page keeps the first procedural aircraft for comparison.
+// The aircraft module's public face.
 //
-//   loadC172Ao()                      -> the old model's baked occlusion (old model only), else null
-//   buildC172(opts)                   -> the model: { parts, materials, charts, lights, propDisc, eye, coreEye, pose(state), generation: 2 }
+//   loadC172Ao()                      -> the baked occlusion of a file (?acaofile=1), else null
+//   buildC172(opts)                   -> the model: { parts, materials, charts, lights, propDisc, eye, coreEye, pose(state) }
 //   createAircraft(gpu, frameBuffer, shadowFrameBuffers, model, gbufFormats, atmo) -> { update, draw, drawShadow, drawForward, ... }
 //
 // The generated aircraft: c172/build.js (generators on geom/kernel.js), drawn by render.js. `?acd=0.5` builds at a
@@ -23,18 +22,16 @@ import { FIT, FIT_NAME } from "../fit.js";
 
 const QS = typeof location !== "undefined" ? new URLSearchParams(location.search) : new Map();
 const PHONE = QS.get("acphone") === "1";
-const OLD = QS.get("ac") === "old", DETAIL = Number(QS.get("acd") ?? (PHONE ? 0.1 : FIT.airframe)), ONLY = QS.get("aconly") ?? null;
+const DETAIL = Number(QS.get("acd") ?? (PHONE ? 0.1 : FIT.airframe)), ONLY = QS.get("aconly") ?? null;
 const INTERIOR = QS.get("acint") ?? (PHONE ? "shell" : "full");
 /** The LOD chain below the top tier (desktop), and the phone's whole chain. */
 /** Set when the deploy runs bake/pack.mjs and serves data/c172-lods-*.bin (not committed). */
 export const LODS_SHIPPED = false;
 export const LOD_DESKTOP = [{ detail: 0.25, interior: "shell" }, { detail: 0.03, interior: "none" }];
 export const LOD_PHONE = [{ detail: 0.1, interior: "shell" }, { detail: 0.03, interior: "none" }];   // "shell" | "none": the far / phone LODs (build.js)
-const old = OLD ? { data: await import("../data/aircraft.js"), draw: await import("../aircraft.js") } : null;
 
 /** The baked occlusion (bake/ao.mjs), if one is published for this tessellation: { meta, bytes } or null. */
 export async function loadC172Ao() {
-  if (OLD) return old.data.loadC172Ao();
   // The file bake (bake/ao.mjs) is not shipped: render.js bakes on the GPU at load (gpu-ao.js). ?acaofile=1 reads a file.
   if (QS.get("acao") === "0" || QS.get("acaofile") !== "1" || ONLY) return null;
   try {
@@ -60,7 +57,7 @@ async function prepareTop() {
 // `lateLods`: the smaller meshes are not waited for but left as a promise, model.lodsLater, for render.js's finish(): from the seat and
 // from behind it is the full one that is seen, and they take a worker for seconds.
 export async function prepareC172({ lateLods = false } = {}) {
-  const generate = !OLD && QS.get("acbin") !== "1" && !LODS_SHIPPED;
+  const generate = QS.get("acbin") !== "1" && !LODS_SHIPPED;
   const tiers = generate && QS.get("aclod") !== "0";
   const airplane = generate && prepareTop(), smaller = tiers && prepareAsset("c172", lowerTiers.map(t => ({ ...t, only: ONLY })), "lods", { patient: true });
   const [ao, top, lower] = await Promise.all([
@@ -77,16 +74,15 @@ export async function prepareC172({ lateLods = false } = {}) {
 /** The SR-71 and its smaller meshes, made in a worker while the world loads (as prepareC172). */
 export async function prepareSR71() {
   const [top, lower] = await Promise.all([
-    prepareAsset("sr71", [DETAIL], "aircraft"),
-    QS.get("aclod") === "0" ? null : prepareAsset("sr71", SR71_LODS, "lods", { patient: true }),
+    prepareAsset("sr71", [SR71_TOP], "aircraft"),
+    QS.get("aclod") === "0" ? null : prepareAsset("sr71", SR71_LODS.map((detail) => ({ detail })), "lods", { patient: true }),
   ]);
-  const model = buildSR71({}, top?.[0]);
+  const model = buildSR71(SR71_TOP, top?.[0]);
   if (QS.get("aclod") !== "0") model.lods = SR71_LODS.map((detail, k) => buildSR71({ detail }, lower?.[k]));
   return model;
 }
 
 export function buildC172(opts = {}, prepared = null) {
-  if (OLD) return old.data.buildC172(opts);
   const t0 = performance.now();
   const b = prepared ? attachModel(prepared) : build({ detail: opts.detail ?? DETAIL, only: ONLY, interior: opts.interior ?? INTERIOR });
   for (const p of b.parts) p.liveryZone = ZONES.find(([re]) => re.test(p.name))?.[1] ?? 0;
@@ -98,7 +94,7 @@ export function buildC172(opts = {}, prepared = null) {
     baked = { ao: true };
   } else if (ao) console.warn("[aircraft] the baked occlusion is not this geometry's (re-run bake/ao.mjs); drawing without it");
   const tip = wingAt(Z(212)).le, tailEnd = [X(TAIL.rudderTe[1]), Y(72), 0], lampX = COWL.faceX + 0.02 - noseLean(COWL.faceX, COWL.lamps[0].c[1]);
-  // Lamps: the modules' own where they model them, else placed from the lines (the shape of data/aircraft.js lights()).
+  // Lamps: the modules' own where they model them, else placed from the lines (each { position, direction?, color?, candela, ... } in B).
   const lights = {
     landing: { position: [lampX, COWL.lamps[0].c[1], COWL.lamps[0].c[0]], direction: [Math.cos(0.07), -Math.sin(0.07), 0], candela: 100000, beamDeg: 14, lensRadius: 0.055 },
     taxi: { position: [lampX, COWL.lamps[1].c[1], COWL.lamps[1].c[0]], direction: [Math.cos(0.21), -Math.sin(0.21), 0], candela: 20000, beamDeg: 40, lensRadius: 0.055 },
@@ -112,7 +108,7 @@ export function buildC172(opts = {}, prepared = null) {
     ...b.lights,
   };
   const model = {
-    generation: 2, baked, frame: "B: x forward, y up, z right; metres from the centre of gravity",
+    baked, frame: "B: x forward, y up, z right; metres from the centre of gravity",
     parts: b.parts, materials: b.materials, charts: b.charts, lights, meta: b.meta, pose: b.pose,
     propDisc: b.meta.propDisc ?? { centre: PROP.hub, axis: [1, 0, 0], radius: PROP.radius, hubRadius: PROP.spinnerRadius, bladeCount: 2, bladeChordFraction: 0.16 },
     eye: EYE_B, coreEye: fromPage(CORE_EYE), stats: b.stats, triangles: b.stats.triangles, vertices: b.stats.vertices,
@@ -124,10 +120,13 @@ export function buildC172(opts = {}, prepared = null) {
 /** The SR-71A (sr71/build.js) in the hero renderer's model shape. Its lines put the origin at F.S. 900 on the wing
  *  plane; sr71/rig.js hangs the whole on the physics, its wheels level on the ground the core stands on. No propeller; two jets
  *  (render.js plumes), the gear shown or stowed by state.gear, its own surfaces (sr71/hero-shade.js). */
-const SR71_LODS = [0.25, 0.05];   // 0.34 M and 0.09 M triangles under the top tier's 1.24 M
+// A phone starts at the second of the three (`lodsFrom`, render.js): the full one is for an SR-71 that fills a computer's screen.
+const SR71_CHAIN = [DETAIL, 0.25, 0.05], SR71_FROM = FIT_NAME === "phone" ? 1 : 0;
+export const SR71_TOP = { detail: SR71_CHAIN[SR71_FROM], seat: true };   // the tier with the cockpit, however finely its airframe is meshed
+const SR71_LODS = SR71_CHAIN.slice(SR71_FROM + 1);   // 0.34 M and 0.09 M triangles under the top tier's 1.24 M
 export function buildSR71(opts = {}, prepared = null) {
   const t0 = performance.now();
-  const b = prepared ? attachSr71(prepared) : buildSr71Parts({ detail: opts.detail ?? DETAIL });
+  const b = prepared ? attachSr71(prepared) : buildSr71Parts(opts.detail ? opts : SR71_TOP);
   // Retraction [E: PHOTO, TMX2880: the mains fold inboard into the body, the nose leg forward]: each leg hinges at its
   // trunnion (its highest point, where it meets the well's roof), driven by state.gear (1 down, 0 up; renderer.js runs
   // it over 8 s). The ease keeps the start and the end gentle; past 92 deg a leg is inside the skin.
@@ -150,7 +149,7 @@ export function buildSR71(opts = {}, prepared = null) {
   }
   const at = (s, h, z) => hung([SR71_SCG - s, h, z]), nav = ([s, h, z], side) => at(s, h, side * z);
   const model = {
-    generation: 2, type: "sr71", baked: null, frame: "B: x forward, y up, z right; metres from the centre of gravity",
+    type: "sr71", lodsFrom: SR71_FROM, baked: null, frame: "B: x forward, y up, z right; metres from the centre of gravity",
     parts: b.parts, materials: b.materials, charts: b.charts, meta: b.meta, shading: QS.get("acms") === "0" ? null : SR71_SHADING,   // ?acms=0: the plain materials (cost)
     pose: (state) => { const m = b.pose(state); for (const k of Object.keys(m)) m[k] = hangPose(m[k]); return m; },
     // Nav lights at the tips and on the tail cone [E: PHOTO]; no landing lamp drawn as a beam (the SR-71's are in the
@@ -183,7 +182,6 @@ function makeLods() {
 }
 
 export async function createAircraft(gpu, frameBuffer, shadowFrameBuffers, model, gbufFormats, atmo, opts) {
-  if (model.generation !== 2) return old.draw.createAircraft(gpu, frameBuffer, shadowFrameBuffers, model, gbufFormats, atmo);
   // LOD tiers (render.js picks one per frame by the aircraft's projected size and cross-fades between them): the same
   // generators at lower tessellation, the interior reduced to what reads through the windows, then left out.
   // ?aclod=0: the top tier only. ?acphone=1: the phone chain (the top tier itself is then built at PHONE[0]).

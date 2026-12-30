@@ -256,5 +256,5 @@ export function generate(model) {
   void Y; void X; void zCap;
 }
 
-/** Lamps at the modelled lenses (frame B), in the shape of data/aircraft.js lights(). */
+/** Lamps at the modelled lenses (frame B): { position, direction?, color?, candela, ... }. */
 export function lights(model) { return model.meta.wingLights ?? {}; }

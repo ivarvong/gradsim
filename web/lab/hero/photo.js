@@ -19,7 +19,7 @@
 // Every number eases to its goal as a critically damped spring (OMEGA), stepped exactly, so moves are filmic at any
 // frame rate; set(o, { cut: true }), shots and a stopped page (loop=0 stills) jump.
 //
-// A PHOTO POSE IS NOT PHYSICS. The lab's flight (data/aircraft.js createFlight) can only start on the published final,
+// A PHOTO POSE IS NOT PHYSICS. The lab's flight (data/flight.js createFlight) can only start on the published final,
 // so a shot elsewhere carries `pose`: a frozen kinematic placement (position in W, heading, pitch, bank; the propeller
 // turning, flaps up, controls neutral) that replaces the flight's state for DRAWING only while photo mode is on. With
 // time running it slides along its heading at its speed, level; nothing is flown, the cockpit's instruments still show

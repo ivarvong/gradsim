@@ -22,6 +22,7 @@ export const FITS = {
     maxPixels: 2560 * 1600,
     shadow: 2048,                    // each sun cascade, texels a side
     art: 1,                          // the instruments' artwork: 1 = 4096 wide
+    artSr71: 1,                      // the SR-71's, in eighths: 1 = 2048 x 6400, 4 pixels a millimetre of a dial
     registration: 4096,              // the painted registration, texels wide
     voxels: 96,                      // a cloud's shape, voxels a side (32 shapes)
     cloudMap: [1024, 1024, 512],     // the clouds' weather map, three nested levels
@@ -29,6 +30,7 @@ export const FITS = {
     workers: 4,                      // startup jobs at once (gfx/jobs.js): each holds a copy of what it works on
     water: 4096,                     // the region's water field (4 m a texel)
     far: 1,                          // the far ground's tiers: 1 = as baked, 2 = every second post
+    farTravel: { heights: 1, slopes: 1, colour: 1 },   // the same for an aircraft that leaves them (globe.js travel), which holds three
     skyVisibility: 2048,
     photo: 320, materials: 224,      // tiles of the ground's photograph and its material map held at once
     cityPhoto: 512,                  // the same in a region with a city's photograph (0.6 m near its middle): a view down Manhattan asks for 500
@@ -48,9 +50,9 @@ export const FITS = {
     // still on the screen, so its dials and letters come out at the screen's own sharpness.
     scale: 0.5,
     maxPixels: 1.6e6,
-    shadow: 1280, art: 0.4, registration: 1024,
+    shadow: 1280, art: 0.4, artSr71: 0.625, registration: 1024,
     voxels: 64, cloudMap: [512, 512, 256], cloudShadow: 512,
-    workers: 3, water: 2048, far: 2, skyVisibility: 1024, photo: 144, cityPhoto: 176, materials: 128, canopyMask: 8, vegmap: 2, paint: 0.5,
+    workers: 3, water: 2048, far: 2, farTravel: { heights: 2, slopes: 2, colour: 2 }, skyVisibility: 1024, photo: 144, cityPhoto: 176, materials: 128, canopyMask: 8, vegmap: 2, paint: 0.5,
     // A crown is 0.4 as many pixels tall as on a 1,600-line screen (the window is taller and the scene half its size): the levels change
     // nearer by a little less than that, and past 1,650 m, where a crown is 3 pixels, the canopy sheet stands for the trees.
     trees: { levels: 0.6, reach: 0.75, under: 0.67, lists: 0.5 },

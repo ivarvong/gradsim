@@ -1,8 +1,8 @@
 // The forest: lidar-measured trees drawn as branch-structured meshes with leaf cards, into the G-buffer and the
 // shadow cascades.
 //
-// Form: the Weber and Penn generator and species table of the shipping WebGL2 page (web/gfx/trees.js: generateTree,
-// SPECIES, assignForm, cardAtlas), imported as they are. Each measured tree gets the species form nearest its measured
+// Form: the Weber and Penn generator and species table of web/gfx/trees.js (generateTree, SPECIES, assignForm,
+// cardAtlas), imported as they are. Each measured tree gets the species form nearest its measured
 // proportions (assignForm), stands as tall as measured, and is as wide as measured within 0.7 to 1.45 of the form.
 //
 // Levels of detail, chosen PER TREE in the vertex shader from its distance to the eye (each tree has its own switch

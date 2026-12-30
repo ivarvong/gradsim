@@ -11,7 +11,10 @@ import { straight, zOf } from "../web/lab/hero/aircraft/sr71/body.js";
 import { skinAt } from "../web/lab/hero/aircraft/sr71/shape.js";
 import { SR71_PANEL, GAUGES, PANEL_976 } from "../web/aircraft/sr71-faces.js";
 import { cockpitReadings, readSr71 } from "../web/aircraft/sr71-state.js";
-import { boxAbout, covers, albedoOf, HALF } from "../web/lab/hero/data/fartravel.js";
+import { boxAbout, covers, albedoOf, fewerPosts, HALF } from "../web/lab/hero/data/fartravel.js";
+import { SR71_TOP } from "../web/lab/hero/aircraft/index.js";
+import { FITS } from "../web/lab/hero/fit.js";
+import { LIVE_CELLS } from "../web/lab/hero/aircraft/sr71/cockpit-art.js";
 
 const cockpit = buildData({ only: "cockpit" }), part = (name) => cockpit.parts.find((p) => p.name === name);
 const apply = (m, p) => [0, 1, 2].map((k) => m[k] * p[0] + m[4 + k] * p[1] + m[8 + k] * p[2] + m[12 + k]);
@@ -66,10 +69,37 @@ test("every instrument has its own place in the atlas, clear of the markings", (
   }
 });
 
+test("the airplane you sit in has its cockpit on every device, however finely its airframe is meshed", () => {
+  const whole = cockpit.parts.map((p) => [p.name, p.indices.length]);
+  for (const [name, fit] of Object.entries(FITS)) {
+    const seat = buildData({ detail: fit.airframe, seat: true, only: "cockpit" }).parts;
+    assert.deepEqual(seat.map((p) => [p.name, p.indices.length]), whole, name);
+  }
+  assert.equal(SR71_TOP.seat, true, "and it is the one the page asks for (index.js)");
+});
+
+test("a phone's smaller atlas keeps every dial on whole pixels, the counters it redraws in flight included", () => {
+  for (const [name, fit] of Object.entries(FITS)) {
+    const k = fit.artSr71, cells = artLayout(), whole = (v) => Number.isInteger(v * k);
+    assert.ok(whole(ATLAS.W) && whole(ATLAS.H), name);
+    for (const id of [...SR71_PANEL.map((r) => r[0]), ...LIVE_CELLS]) { const c = cells[id]; assert.ok([c.x, c.y, c.w, c.h].every(whole), `${name}: ${id}`); }
+  }
+});
+
+test("the far ground kept by a phone is the baked one's own, by averages, in new arrays the page can let the rest go of", () => {
+  const n = 8, w = 8, h = 4, tier = { size: n, heights: Float32Array.from({ length: n * n }, (_, i) => i), slopes: Float32Array.from({ length: n * n * 2 }, (_, i) => (i & 1 ? -1 : 1) * 0.25), colour: { width: w, height: h, data: Uint8Array.from({ length: w * h * 4 }, (_, i) => (i & 3) * 60) } };
+  const half = fewerPosts(tier, FITS.phone.farTravel);
+  assert.equal(half.heights.length, 16); assert.equal(half.heights[0], (0 + 1 + 8 + 9) / 4); assert.equal(half.heights[15], (54 + 55 + 62 + 63) / 4);
+  assert.deepEqual([...half.slopes.slice(0, 4)], [0.25, -0.25, 0.25, -0.25]);
+  assert.equal(half.colour.data.length, 4 * 2 * 4); assert.deepEqual([...half.colour.data.slice(0, 4)], [0, 60, 120, 180]);
+  const all = fewerPosts(tier, FITS.full.farTravel);
+  assert.equal(all.heights, tier.heights, "a computer keeps every post, and no second copy");
+});
+
 const snapshot = { altitude: 24384, true_airspeed: 940, alpha: 0.1, specific_force_z: -9.80665, throttle: 1 }, sr = readSr71(snapshot);
 const readings = cockpitReadings(snapshot, { airspeed: 420, altitude: 34567, vsi: 3000, pitch: 10, bank: 30, heading: 90, trim: 0, setting: 29.92 }, sr, new Date("2026-12-23T15:30:00Z"));
 
-test("needles stand where WebGL draws them, and turn clockwise for the pilot", () => {
+test("needles stand where the faces have their marks, and turn clockwise for the pilot", () => {
   const dial = dialAngles(readings), pose = poseMatrices(cockpit.parts, { dial });
   for (const [id] of SR71_PANEL) for (const n of GAUGES[id]?.needles ?? []) {
     const key = needleKey(id, n), p = part("ckN_" + key); assert.ok(p, key);

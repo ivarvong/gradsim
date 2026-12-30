@@ -8,7 +8,7 @@
 // photogrammetry/solids.py says by what rule) and wrong ones would show only from another eye point. IN NO PHOTOGRAPH, so
 // ILLUSTRATIVE here: the seat, the floor, the rudder pedals, the wall behind the pilot, the canopy's inside.
 //
-// Instruments: the faces are printed once into the aircraft's art atlas (cockpit-art.js) by the same functions as WebGL's;
+// Instruments: the faces are printed once into the aircraft's art atlas (cockpit-art.js) by web/aircraft/sr71-faces.js;
 // the needles, the balls and the compass card are modelled and moved by a matrix (state.dial, dialAngles). In a frame of
 // flight nothing is redrawn but the counters, at most ten times a second.
 import { add, sub, mul, unit, cross, dot, linspace, merge, lerp, circle, roundRect, earclip, DEG } from "../geom/kernel.js";
@@ -81,7 +81,8 @@ const on = (f, x, y, z = 0) => ({ ...f, o: add(f.o, add(add(mul(f.x, x), mul(f.y
 const FLOOR = VIEWPOINT[1] - 0.80;
 
 export function generate(model) {
-  if (model.detail < 1) return;   // the airframe's lower tiers ride with the top tier's cockpit (render.js)
+  if (!model.seat) return;   // one tier carries the cockpit and the others ride with it (render.js): asked for, not told from the detail,
+                             // which is half on a phone: from 24 to 30 December 2026 a phone's SR-71 had no cockpit at all
   const M = (n) => model.mat(n), cells = artLayout(), ONLY = { group: "interior", only: "cockpit" };
   const P = (name, o = {}) => model.part(name, { ...ONLY, ...o });
   const mm = (q) => q / 1000;

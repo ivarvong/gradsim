@@ -135,14 +135,14 @@ struct Inst { a: vec4f, b: vec4f, c: vec4f }
 @group(0) @binding(1) var<storage, read> inst: array<Inst>;
 @group(0) @binding(2) var<uniform> FM: array<Form, ${STRIDE}>;
 @group(0) @binding(3) var<storage, read> standF: array<u32>;
-@group(0) @binding(4) var<storage, read_write> standI: array<vec4f>;
+@group(0) @binding(4) var<storage, read_write> standI: array<vec4u>;
 struct StandUP { l0: vec4f, l1: vec4f, misc: vec4f, sun: vec4f }
 ` + STAND_WGSL.replace("struct StandU { l0: vec4f, l1: vec4f, misc: vec4f }   // per level: x0, z0 (cell 0's corner), cell (m), 1 if built", "") + /* wgsl */`
 @compute @workgroup_size(64) fn probe(@builtin(global_invocation_id) id: vec3u) {
   let i = id.x;
   if (i >= u32(SU.misc.x)) { return; }
   let I = inst[i];
-  if (I.a.w <= 0.0) { standI[2u * i] = vec4f(1.0); standI[2u * i + 1u] = vec4f(1.0); return; }
+  if (I.a.w <= 0.0) { standI[i] = vec4u(0xffffffffu); return; }
   let Fm = FM[u32(I.b.w + 0.5)];
   let sy = I.a.w / Fm.a.x;
   let sxz = sy * clamp(I.b.x * 1.25 / (Fm.a.z * sy), 0.72, 1.6);
@@ -150,16 +150,16 @@ struct StandUP { l0: vec4f, l1: vec4f, misc: vec4f, sun: vec4f }
   let sun = SU.sun.xyz;
   let edge = I.a.xz + normalize(sun.xz + vec2f(1e-5, 0.0)) * R * 0.8;
   let heights = mix(vec4f(base), vec4f(top), vec4f(0.125, 0.375, 0.625, 0.875));
-  standI[2u * i] = standSky(I.a.xz, heights, R, fract(f32(i) * 0.618));
-  standI[2u * i + 1u] = standSun(edge, heights, R * 0.2, sun);
+  let a = standSky(I.a.xz, heights, R, fract(f32(i) * 0.618)); let b = standSun(edge, heights, R * 0.2, sun);
+  standI[i] = vec4u(pack2x16unorm(a.xy), pack2x16unorm(a.zw), pack2x16unorm(b.xy), pack2x16unorm(b.zw));
 }`;
 
 export async function createStand(ctx, { shader, instB, fmB, NF, count }) {
   const { gpu } = ctx, { device } = gpu;
   const N = STAND_N, field = device.createBuffer({ label: "veg stand field", size: 2 * N * N * 4, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
-  // Per instance: sky share at four heights, sun share at four heights. Starts at 1 (open sky, full sun).
-  const per = device.createBuffer({ label: "veg stand per instance", size: Math.max(1, count) * 32, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
-  device.queue.writeBuffer(per, 0, new Float32Array(Math.max(1, count) * 8).fill(1));
+  // Per instance: sky share at four heights, sun share at four heights, 16 bits each (10 MB less at Westchester than as floats). Starts at 1 (open sky, full sun).
+  const per = device.createBuffer({ label: "veg stand per instance", size: Math.max(1, count) * 16, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
+  device.queue.writeBuffer(per, 0, new Uint32Array(Math.max(1, count) * 4).fill(0xffffffff));
   const sU = new Float32Array(16), sB = device.createBuffer({ size: 64, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
   const mS = await shader(gpu, "veg stand splat", splatWGSL(NF)), mP = await shader(gpu, "veg stand probe", probeWGSL(NF));
   const pS = await computePipeline(device, { label: "veg stand splat", layout: "auto", compute: { module: mS, entryPoint: "splat" } });

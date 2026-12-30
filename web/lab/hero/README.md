@@ -268,7 +268,7 @@ the reference, where the crown itself shades its leaves).
   shadow at a 6.6 deg sun (rounds/L03-veg/cmp.jpg); ~7 ms over scenery.js's trees. Implement `trace()` (above) and
   measure against `?pt=1`. Not yet registered on the flight page.
 - **world**: lookdev-world @91dc366 is not merged: reservoirs draw flat grey, `world/data/ground.json`,
-  `world/baked/roofs.bin`, `world/life.js` are missing (404), and on `?r=2` the solar field and shorelines degrade.
+  `world/baked/roofs.bin`, `world/life.js` are missing (404), and on the flight page the solar field and shorelines degrade.
   The texture-array limit is raised on the lead's side (gpu.js). Water: reservoirs mirror the bright horizon as a
   flat white slab with no wave roughness at range and no clouds in the reflection (rounds/H01/after.jpg).
 - **aircraft**: `aircraft/data/c172p-ao-d1.bin` is fetched but not in the tree (404 on every load). The aircraft no
@@ -388,8 +388,8 @@ Device limits a module depends on (the lead's `gpu.js` requests them; a module m
 the cache shrinks with a console warning on a device that grants fewer). Ask here, by editing this list, before
 depending on any other raised limit.
 
-Ownership (branches cut from `lookdev-hero`, merged back by the lead): `aircraft/` (C172 exterior, cabin, panel;
-today `aircraft.js`, `data/aircraft.js`), `veg/` (trees, forest, grass; today `trees.js` and the tree half of
+Ownership (branches cut from `lookdev-hero`, merged back by the lead): `aircraft/` (both airplanes, exterior
+and cockpit), `veg/` (trees, forest, grass; today `trees.js` and the tree half of
 `scenery.js`), `world/` (water body data, terrain materials and displacement, buildings, roads, airport; today
 `terrain.js`, the building half of `scenery.js`, `lights.js`, `data/world.js`, `data/objects.js`), `clouds/`. The lead
 owns `renderer.js`, `lighting.js`, `post.js`, `dof.js`, `photo.js`, `atmosphere.js`, `shaders/common.js`, `gpu.js`
@@ -564,7 +564,7 @@ lights.
 
 - **Ground beyond the outer tier** (`data/fartravel.js`, `globe.js` `travel`): when the horizon comes within 60 km of the
   outer tier's edge, a worker builds the next 20 x 15 degree box from what the repository already serves
-  (`web/world/conus`: Blue Marble at 650 m, ETOPO at 2.4 km posts), writes it to a third texture layer (48 MB, only when
+  (`web/world/conus`: Blue Marble at 650 m, ETOPO at 2.4 km posts), writes it to a third texture layer (48 MB, 12 on a phone: fit.js farTravel; only when
   the page starts with the SR-71) 128 rows a frame, and cross-fades over 3 s. After a jump it goes in whole. The colour
   goes from the north-eastern calibration to the continental one between 500 and 1,300 km from the airport.
 - **Haze at altitude**: the froxels' far plane is 120 km up to 3 km of altitude and grows by 23.5 km per km above
@@ -577,7 +577,7 @@ lights.
 ## High-altitude far field: the plan for the SR-71's view (lead, 2026-12-12; for the owner's call)
 
 At 85,000 ft (25.9 km) the horizon is 575 km out and the ground fills the lower half of every view. Measured on the
-flight page (`?r=2&vehicle=sr71`, lead notebook rounds/H03-H07): a pixel of a 1600 px, 70-degree view covers about
+flight page (`?vehicle=sr71`, lead notebook rounds/H03-H07): a pixel of a 1600 px, 70-degree view covers about
 30 m at nadir (25 km), 120 m at 100 km and 600 m at 400 km. Today the far field has Blue Marble at 500 m (one texel is
 18 pixels at nadir: the soft look in fl850) in two tiers centred on the region, 4 x 3 and 16 x 12 degrees, and a 5 km
 continental base past them. At Mach 3.2 (about 1 km/s) the outer tier is left in about 10 minutes. There are no
