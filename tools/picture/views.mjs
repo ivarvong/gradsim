@@ -33,7 +33,9 @@ export async function facts(sim, W, H) {
     if (!b.width || css.visibility === "hidden" || b.x >= W || b.y >= H || b.right <= 0 || b.bottom <= 0) continue;
     if (!Object.values(rects).some((r) => r.x - 1 <= b.x && r.y - 1 <= b.y && r.x + r.w + 1 >= b.right && r.y + r.h + 1 >= b.bottom)) rects[`button ${el.id || el.textContent.trim()}`] = { x: b.x, y: b.y, w: b.width, h: b.height };
   }
-  return { hands, overlays: { ...rects, indicatorSquare: square(indicatorRect(layout, W, H, hands)) }, crowded: crowded(rects), sill: layout.sill, quick: layout.quick, state: { agl: s.agl / FT, roll: s.roll / D, heading: s.heading / D, kias: s.indicated_airspeed / KT } };
+  // Where the dials stand on the screen with the pilot's head where this picture has it: a turn moves it a few pixels.
+  const { describe } = await import("./page.js"), head = sim.feel().head, { faces, glare, compass } = describe(globalThis.OffscreenCanvas ? (w, h) => new OffscreenCanvas(w, h) : null, { W, H, head });
+  return { head, geometry: { faces, glare, compass }, hands, overlays: { ...rects, indicatorSquare: square(indicatorRect(layout, W, H, hands)) }, crowded: crowded(rects), sill: layout.sill, quick: layout.quick, state: { agl: s.agl / FT, roll: s.roll / D, heading: s.heading / D, kias: s.indicated_airspeed / KT } };
 }
 const square = (r) => ({ x: r.x, y: r.y, w: r.size, h: r.size });
 /** Which of them lie over each other, by name: two controls in one place, or one over a figure. */

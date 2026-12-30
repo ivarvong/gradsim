@@ -22,7 +22,7 @@ now, where each limit comes from, and what only a real phone can say.
 | `test/hero-fit.test.mjs` | node | a phone's sizes, the packed arrays, the steps down |
 | `picture_check.py` | Chrome and a graphics chip | five views (one drawn in flight), at every step on a phone, on its side, and at a laptop's size, by the limits below; graphics and page memory |
 | `tools/picture/selftest.py` | any folder of pictures | the judge itself: a drawing made at sixteen samples a pixel must pass, and the same drawing with one fault put in must fail by that fault |
-| `tools/picture/shoot.mjs` | node with Dawn (no browser) | nothing: it draws the real page's pictures for `verdict.py`, on a software GPU |
+| `tools/picture/shoot.mjs` | node with Dawn (no browser) | nothing: it draws the real page's pictures for `verdict.py`, on a software GPU, with the pilot's head moving and the pause's own frame, as Chrome draws them |
 
 `check.sh --browser` runs all but the last. `tools/picture/verdict.py` also judges a screenshot from a real phone (`--screenshot`).
 
@@ -41,6 +41,8 @@ now, where each limit comes from, and what only a real phone can say.
 | covered | share of an instrument under a control | none; 10 % for the radios' dials | 14 CFR 23.1321: plainly visible to the pilot |
 | crowded | two controls, or a control and a figure, in one place; in a browser every button on the page counts, listed or not | none | the Weather button was in no list: it covered the throttle of a phone on its side |
 | missing, empty, errors | dials that can't be found, a window with nothing in it, errors while drawing | none | a black picture has no dots and no stair-steps: without these it passed |
+
+In the view drawn in flight the pilot's head has moved the panel, so each picture carries where its dials stand (`views.mjs` facts).
 
 Proof that they tell good from bad: all four of the iPhone's screenshots and all 20 pictures drawn from the live build (four views at
 five steps) fail; the seventeen drawings of `selftest.py` come out as they should.
@@ -75,6 +77,14 @@ five steps) fail; the seventeen drawings of `selftest.py` come out as they shoul
 - **The SR-71 under a thumb** (`web/pilot.js` YOKES.sr71 `lift`): rolling at take-off power the pull is the key's (README, "Rotating with a thumb").
 - **Edges at rest** (`post.js`): at half size a pixel's own sample comes every fourth to eighth frame. The history now counts the samples it
   holds and weighs a new one against them, where a fixed share left the last two or three, a row of teeth.
+- **Edges in a turn** (`post.js`): the pilot's head moves the dials by about a pixel a frame, and at any speed over a twentieth of a pixel the
+  counting above gave way to the fixed share: rims wandered 0.15 to 0.30 pixel in flight, on the Mac and here. The panel now counts up to half
+  a round of the jitter (16 samples at half size, 31 at the lowest step) while it moves by less than 2 to 4 pixels a frame: 0.11 to 0.13 in the same view. Where the attitude's card slides under its pointer and ring it counts
+  four: with all of them the card's lines left a ghost there.
+- **A pause in a turn** (`web/feel.js`): a pause took the pilot's head back to rest in the one frame it draws, about 20 pixels. A laptop
+  smeared the whole picture by that and kept it on screen; a phone showed raw edges. The head and the chase camera now stay where they are.
+- **The grain of bare wood** (`impostor.js` wood()): its noise shifts from frame to frame, and at some speeds it moved with the trees, so the
+  average kept it as dots. It is turned and mirrored from frame to frame at every size now, not only the smaller two.
 - **High thin cloud** (`clouds/index.js`): its streaks are read at the size a ray covers on the sheet. They came out as rows of dashes.
 - **What is drawn** (counts, not times): the airplane's mesh at half a computer's detail; the outlined buildings' 71,000 rooftop boxes
   only where they can be seen (on every device: they were all drawn, every frame).

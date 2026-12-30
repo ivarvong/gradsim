@@ -147,3 +147,18 @@ test("the sound's voices follow the flight: the engine its speed and load, the w
   assert.equal(s.volume(), 0.4); assert.equal(s.mute(), true); assert.equal(s.levels(), null); assert.deepEqual(s.events(), []);
   assert.equal(s.volume(0.9), 0.9); assert.equal(s.mute(false), false);
 });
+
+test("a pause leaves the head and the chase camera where they are: no jump in the frame it draws, and none on resuming", () => {
+  const turning = { ax: 1, ay: 0.5, az: -14, pitchRate: 0.2, rollRate: 0.4, onGround: false, groundSpeed: 45 }, h = createHead();
+  const flown = { ...run(h, turning, 1) };
+  assert.ok(Math.abs(flown.z) > 1e-3 && Math.abs(flown.pitch) > 1e-3, "the turn moves the head");
+  for (let k = 0; k < 3; k++) assert.deepEqual({ ...stepHead(h, turning, 0) }, flown, "paused");
+  const next = stepHead(h, turning, 1 / 60);
+  for (const k of ["x", "y", "z", "pitch", "roll"]) near(next[k], flown[k], 5e-4, `${k} goes on from there`);
+  assert.deepEqual({ ...stepHead(h, turning, 0, 0) }, { x: 0, y: 0, z: 0, pitch: 0, roll: 0 }, "motion turned off under a pause is off at once");
+  const c = createChase(), banked = { heading: 1, roll: 0.7, ax: 2, fpa: 0.1 };
+  let o; for (let k = 0; k < 60; k++) o = { ...stepChase(c, banked, 1 / 60) };
+  assert.ok(Math.abs(o.bank) > 0.05);
+  assert.deepEqual({ ...stepChase(c, banked, 0) }, o, "the chase camera too");
+  assert.equal(stepChase(createChase(), banked, 0).heading, 1, "one that has not seen the aircraft yet starts behind it");
+});

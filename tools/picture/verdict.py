@@ -20,7 +20,7 @@ RIMS = ("asi", "attitude", "alt", "tc", "dg", "vsi"); NAMED = ("asi", "alt", "tc
 
 def one(job):
     path, crop, meta, folder = job
-    geo = json.load(open(os.path.join(folder, "geometry.json")))
+    geo = {**json.load(open(os.path.join(folder, "geometry.json"))), **meta.get("geometry", {})}      # (this picture's own, with the head where it was)
     bare = path[:-4] + "-treeless.png"
     return judge(J.load(path, crop), meta, geo, J.load_art(folder, geo), os.path.basename(path), J.load(bare) if os.path.exists(bare) else None)
 

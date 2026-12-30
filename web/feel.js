@@ -55,7 +55,10 @@ export function headCrash(h) {
  */
 export function stepHead(h, s, dt, scale = 1) {
   const o = h.out;
-  if (!(scale > 0) || !(dt > 0)) { o.x = o.y = o.z = o.pitch = o.roll = 0; return o; }
+  if (!(scale > 0)) { o.x = o.y = o.z = o.pitch = o.roll = 0; return o; }
+  // No time has passed (a paused flight): the head stays where it is. Sent back to rest it jumped by pixels in the one frame a pause draws,
+  // and that frame stood there smeared, and jumped back on resuming.
+  if (!(dt > 0)) return o;
   const w = 2 * Math.PI * HEAD.hz, k = w * w, c = 2 * HEAD.zeta * w;
   // What moves the head relative to its seat is the specific force's departure from 1 g straight down, limited: an
   // impact's spike is the touchdown's and the crash's own event, not a sample of it.
@@ -125,6 +128,7 @@ export const createChase = () => ({ heading: null, bank: 0, surge: 0, climb: 0, 
  */
 export function stepChase(c, s, dt, scale = 1) {
   const o = c.out;
+  if (c.heading !== null && dt === 0 && scale > 0) return o;      // paused: as the head, it stays
   if (c.heading === null || !(dt > 0) || dt > 0.5 || !(scale > 0)) { c.heading = s.heading; c.bank = 0; c.surge = 0; c.climb = 0; o.heading = s.heading; o.bank = o.back = o.up = 0; return o; }
   let d = s.heading - c.heading; d = Math.atan2(Math.sin(d), Math.cos(d));
   c.heading += d * (1 - Math.exp(-dt / CHASE.turn));

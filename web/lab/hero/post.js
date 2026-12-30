@@ -127,16 +127,21 @@ fn histCR(uv: vec2f) -> vec4f {   // a: the most any of them holds there (whose 
   // sampled this output pixel. Keep moving needles responsive and cuts exact.
   var held = 1.0;
   let near = clamp(wsum * kernel / PI, 0.18, 2.5);
-  let still = select(0.0, 1.0, panel) * (1.0 - smoothstep(0.05, 0.8, length(mv * F.outRes.xy)));
+  let speed = length(mv * F.outRes.xy); let still = select(0.0, 1.0, panel) * (1.0 - smoothstep(0.05, 0.8, speed)); let slow = select(0.0, 1.0, panel) * (1.0 - smoothstep(2.0, 4.0, speed));
   // Below two thirds of the size (a phone) a pixel's own sample comes every fourth to eighth frame: blended by a fixed share, the last two
   // or three are all it holds, and an edge at rest comes out as a row of teeth. There the history's alpha counts the samples it holds, each
-  // by how near it fell, up to one whole round of the jitter (renderer.js), and a new one is weighed against them.
-  let low = still * (1.0 - smoothstep(0.55, 0.75, F.proj.z));
+  // by how near it fell, up to one whole round of the jitter (renderer.js), and a new one is weighed against them. The pilot's head moves the panel by a
+  // pixel or so a frame in a turn: there it counts half a round (16 at half size), since each move softens what is held a little. (A model of this filter on a
+  // dial's rim: 0.18 to 0.20 pixels of stair-steps by a fixed share, as measured in Chrome, 0.06 to 0.12 counted.)
+  // Where what moves meets what stands (the attitude's card at its pointer and its ring) the history came from the other one: counted in full, it stood there as
+  // a ghost of the card's lines. There it counts four.
+  let low = slow * (1.0 - smoothstep(0.55, 0.75, F.proj.z));
   if (blend < 1.0) {
     blend *= mix(1.0, near, still * (1.0 - smoothstep(0.6, 1.0, F.proj.z)));
     if (low > 0.0) {
       let fresh = clamp(wsum * kernel / PI, 0.02, 4.0);
-      let before = min(max(textureSampleLevel(histT, lin, huv, 0.0).a - PANEL, 1.0), min(64.0, 8.0 / (F.proj.z * F.proj.z)));
+      var before = min(max(textureSampleLevel(histT, lin, huv, 0.0).a - PANEL, 1.0), mix(min(64.0, 8.0 / (F.proj.z * F.proj.z)), 4.0 / (F.proj.z * F.proj.z), smoothstep(0.05, 0.8, speed)));
+      let apart = smoothstep(0.03, 0.2, length((textureLoad(motionT, c0, 0).xy - mv) * F.outRes.xy)); before = min(before, mix(64.0, 4.0, apart));
       blend = mix(blend, fresh / (before + fresh), low);
       held = mix(1.0, before + fresh, low);
     }

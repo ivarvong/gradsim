@@ -294,11 +294,11 @@ fn pigments(i: IOut, Fm: Form, at: vec3f, sky: f32, lr: f32) -> Pig {
 // Two draws of the same corners. The first writes depth where the crowns are (fsDepth: the cut-out alone); the second
 // shades what is left at exactly that depth (fs, compare equal, no discard), so each pixel is shaded once whatever
 // stands behind it, and a tile-based GPU can drop hidden fragments before shading.
-// Where the cut falls for wood, this frame at this pixel. ign is made of rows. At a phone's half scale they fall between the screen's
-// pixels and it is the smoothest there is; on a laptop's full scale they show as dots and at a phone's lowest step as slanted stripes, so
-// there it is turned or mirrored from one frame to the next, which halves them. Plain random numbers left dark specks at every step.
+// Where the cut falls for wood, this frame at this pixel. ign is made of rows, and it moves with the frame: where the picture moves along
+// with it, the rows stand still on the trees and show as dots (a phone in a turn, December 2026). Turned or mirrored from one frame to
+// the next, no movement follows all four: the strongest pattern left over 20 speeds is 2 %, from 4 (a model of post.js's filter on a flat
+// crown, at a phone's and a laptop's scale). Plain random numbers left dark specks.
 fn wood(p: vec2f, f: f32) -> f32 {
-  if (F.res.x > 0.45 * F.outRes.x && F.res.x < 0.9 * F.outRes.x) { return ign(p.yx + vec2f(37.0, 17.0), f); }
   let k = u32(f) & 3u; let q = select(p.yx, p, k > 1u) + vec2f(37.0, 17.0);
   return ign(vec2f(select(q.x, 8192.0 - q.x, (k & 1u) == 1u), q.y), floor(f * 0.25));
 }
