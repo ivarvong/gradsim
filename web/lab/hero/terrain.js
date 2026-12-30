@@ -757,7 +757,7 @@ struct VOut {
         let n2 = (fbm(xz / 13.0 + 7.7) - 0.47) * (1.0 - smoothstep(4.0, 12.0, fpMax)); let n3 = (fbm(xz / 43.0 + 1.9) - 0.47) * (1.0 - smoothstep(12.0, 40.0, fpMax));
         let rel = xz - F.camPos.xz;
         let t1 = viewGrain(xz, rel, gx, gy, 0.05); let t2 = viewGrain(xz + 311.0, rel, gx, gy, 0.6);
-        let tuft = 0.32 * pow(t1.y, -0.10) * t1.x * (1.0 - under); let clump = 0.15 * pow(t2.y, -0.10) * t2.x;
+        let tuft = 0.24 * pow(t1.y, -0.10) * t1.x * (1.0 - under); let clump = 0.12 * pow(t2.y, -0.10) * t2.x;
         let dry = n2 * 0.9 + n3 * 1.1 + 0.45 * clump + 0.2 * tuft;
         // Where the sward is thin or the ground drains it is straw, in the hollows and where it was fed it is dark and green: more so out of season,
         // when only part of it is dormant (cool-season turf: fescue stays a dull green, crabgrass and bent go to straw).
@@ -766,7 +766,7 @@ struct VOut {
         base = mix(base, straw, fM * sat(0.50 * T.seas.y + smoothstep(0.02, 0.26, dry) * 0.40 * far1));
         base = mix(base, lush, fM * sat(smoothstep(-0.02, -0.26, dry) * 0.50 * far1));
         // In leaf the sward is deep: seen at a slant its shaded sides show, darker and greener than the photograph's straight look down.
-        base = mix(base, luma(base) * vec3f(0.80, 1.08, 0.46) * 0.72, 0.75 * fM * (1.0 - T.seas.y));
+        base = mix(base, luma(base) * vec3f(0.80, 1.08, 0.46) * 0.72, 0.60 * fM * (1.0 - T.seas.y));
         base *= exp2(1.2 * fM * (0.30 * dry + tuft + clump));
       }
     }
