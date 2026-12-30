@@ -572,7 +572,7 @@ struct VOut {
         let ga = max(length(gx), 1e-3); let gb = max(length(gy), 1e-3); let fp = pow(min(ga, gb), 0.7) * pow(max(ga, gb), 0.3); var m = 0.0; var s = 60.0;
         for (var k = 0; k < 5; k++) { m += (1.0 - smoothstep(0.35, 1.3, fp / s)) * (vnoise(xz / s + f32(k) * 17.3) - 0.5); s *= 2.7; }
         let open = smoothstep(0.30, 0.62, m);
-        let trees = mix(farS.albedo, vec3f(l) * vec3f(0.92, 1.02, 0.98), 0.45) * 0.36 * exp2(0.9 * m);
+        let trees = mix(farS.albedo, vec3f(l) * mix(vec3f(0.62, 1.08, 1.05), vec3f(0.98, 1.00, 1.02), T.seas.y), 0.75) * 0.33 * exp2(0.9 * m);
         farS.albedo = mix(farS.albedo, mix(trees, farS.albedo * 0.9, open), wood);
       }
     }
@@ -735,11 +735,11 @@ struct VOut {
       base = mix(base, green, live * T.seas.x * 0.65);
       base = mix(base, row3.rgb * (0.7 + 0.6 * luma(base) / max(luma(own), 1e-3) * 0.5), live * T.seas.y);
       // Mowing stripes on mown turf: the lay of the grass alternates with each pass of the mower (the direction per field).
-      if (a == 1u && !high) {
+      if ((a == 1u || a == 3u) && !high) {
         let cell = floor(xz / 96.0); let ang = hash21(cell) * 3.14159;
         let stripe = sin(dot(xz, vec2f(cos(ang), sin(ang))) * (6.2832 / 3.4));
         let edge = min(min(fract(xz.x / 96.0), 1.0 - fract(xz.x / 96.0)), min(fract(xz.y / 96.0), 1.0 - fract(xz.y / 96.0)));
-        base *= 1.0 + 0.075 * smoothstep(-0.3, 0.3, stripe / max(fpMax * 1.2, 0.3)) * (1.0 - w) * smoothstep(0.0, 0.08, edge) * sat(2.0 - fpMax * 0.5);
+        base *= 1.0 + 0.075 * smoothstep(-0.3, 0.3, stripe / max(fpMax * 1.2, 0.3)) * (1.0 - w) * smoothstep(0.0, 0.08, edge) * sat(2.0 - fpMax * 0.5) * select(0.6, 1.0, a == 1u);
       }
     }
     // Living cover between the photograph's 0.6 m and the detail tile's metre: clumps (2 m) and the wetter and drier
@@ -748,12 +748,13 @@ struct VOut {
     if (live > 0.0) {
       // The patches are wide enough to be seen at a slant long after a pixel is longer than a metre; what is finer than the pixel is the grain's
       // (ground-detail.js viewGrain): tufts a hand wide and clumps two feet wide, as streaks no longer than the pixel is.
-      let fM = live * (1.0 - smoothstep(1.2, 4.0, fpMin));
+      // (All of it on any sward: an airfield's infield is mapped dry grass over soil, a third alive, and was a flat wash.)
+      let fM = smoothstep(0.0, 0.3, live) * (1.0 - smoothstep(1.2, 4.0, fpMin));
       if (fM > 0.0) {
         let n2 = (fbm(xz / 13.0 + 7.7) - 0.47) * (1.0 - smoothstep(4.0, 12.0, fpMax)); let n3 = (fbm(xz / 43.0 + 1.9) - 0.47) * (1.0 - smoothstep(12.0, 40.0, fpMax));
         let rel = xz - F.camPos.xz;
         let t1 = viewGrain(xz, rel, gx, gy, 0.05); let t2 = viewGrain(xz + 311.0, rel, gx, gy, 0.6);
-        let tuft = 0.36 * pow(t1.y, -0.10) * t1.x * (1.0 - under); let clump = 0.20 * pow(t2.y, -0.10) * t2.x;
+        let tuft = 0.32 * pow(t1.y, -0.10) * t1.x * (1.0 - under); let clump = 0.15 * pow(t2.y, -0.10) * t2.x;
         let dry = n2 * 0.9 + n3 * 1.1 + 0.45 * clump + 0.2 * tuft;
         // Where the sward is thin or the ground drains it is straw, in the hollows and where it was fed it is dark and green: more so out of season,
         // when only part of it is dormant (cool-season turf: fescue stays a dull green, crabgrass and bent go to straw).
@@ -761,6 +762,8 @@ struct VOut {
         let straw = l * vec3f(1.30, 0.99, 0.62) * 1.12; let lush = l * mix(vec3f(0.70, 1.12, 0.42), vec3f(0.84, 1.06, 0.55), T.seas.y) * 0.80;
         base = mix(base, straw, fM * sat(0.50 * T.seas.y + smoothstep(0.02, 0.26, dry) * 0.40 * far1));
         base = mix(base, lush, fM * sat(smoothstep(-0.02, -0.26, dry) * 0.50 * far1));
+        // In leaf the sward is deep: seen at a slant its shaded sides show, darker and greener than the photograph's straight look down.
+        base = mix(base, luma(base) * vec3f(0.80, 1.08, 0.46) * 0.72, 0.75 * fM * (1.0 - T.seas.y));
         base *= exp2(1.2 * fM * (0.30 * dry + tuft + clump));
       }
     }

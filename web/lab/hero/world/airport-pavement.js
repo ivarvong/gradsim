@@ -151,7 +151,8 @@ fn pavement(world: vec3f, gx: vec2f, gy: vec2f) -> Surf {
 
   // ---- the ravelled edge ----
   let dOut = (A.r - 0.5) * 2.0 * P.field.w;
-  let en = (vnoise(xz * 0.55) - 0.5) * 0.55 + (vnoise(xz * 3.1) - 0.5) * 0.20 + (vnoise(xz * 17.0) - 0.5) * 0.05;
+  // (Each scale goes to its mean before it is finer than the pixel: a taxiway's far edge drew as a row of dashes.)
+  let en = (vnoise(xz * 0.55) - 0.5) * 0.55 * (1.0 - smoothstep(0.5, 1.6, fpMax)) + (vnoise(xz * 3.1) - 0.5) * 0.20 * (1.0 - smoothstep(0.1, 0.3, fpMax)) + (vnoise(xz * 17.0) - 0.5) * 0.05 * (1.0 - smoothstep(0.02, 0.06, fpMax));
   s.edge = dOut + 0.30 + en;
   let ravel = smoothstep(-0.45, 0.0, s.edge);         // 0 sound pavement, 1 the broken rim
 

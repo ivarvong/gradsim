@@ -19,7 +19,8 @@ export const SLOPE_RANGE = 48;
  * Grain as fine as the pixel can hold: what stones, tufts and litter leave when a pixel averages hundreds of them. Seen from a
  * seat a pixel of ground is a sliver ten to fifty times longer than wide, so a noise fine enough for its width aliases along
  * its length, and one coarse enough for its length is a smear across it (which is what the ground was). Here the lattice
- * is as anisotropic as the pixel: its axes are one of 16 fixed bearings (the two nearest cross-fade), its cell a power of two of
+ * is as anisotropic as the pixel: its axes are one of 40 fixed bearings (the two nearest cross-fade; with 16 a sliver 40 times longer than wide
+ * lay up to 5.6 degrees off its lattice and the grain came out five times too wide), its cell a power of two of
  * `finest` along and across, at least 1.6 pixels each way, cross-faded between powers. Everything is anchored to the
  * world, so nothing swims as the eye moves; no texture is read. Rows are slid by a hash each, or a value noise's
  * lattice shows as a weave. Answers noise of mean 0 and standard deviation about 1, and how many `finest` cells it averages.
@@ -32,7 +33,7 @@ fn slidRows(p: vec2f) -> f32 {
   return mix(mix(hash21(vec2f(ia, i)), hash21(vec2f(ia + 1.0, i)), ua * ua * (3.0 - 2.0 * ua)), mix(hash21(vec2f(ib, i + 1.0)), hash21(vec2f(ib + 1.0, i + 1.0)), ub * ub * (3.0 - 2.0 * ub)), w) - 0.5;
 }
 fn grainOn(xz: vec2f, gx: vec2f, gy: vec2f, k: f32, finest: f32) -> f32 {
-  let a = k * 0.19634954; let d = vec2f(cos(a), sin(a)); let c = vec2f(-d.y, d.x);
+  let a = k * 0.07853982; let d = vec2f(cos(a), sin(a)); let c = vec2f(-d.y, d.x);
   let la = max(log2(1.6 * (abs(dot(gx, d)) + abs(dot(gy, d))) / finest), 0.0); let lc = max(log2(1.6 * (abs(dot(gx, c)) + abs(dot(gy, c))) / finest), 0.0);
   let ia = floor(la); let ic = floor(lc); let ta = smoothstep(0.2, 0.8, la - ia); let tc = smoothstep(0.2, 0.8, lc - ic);
   let q = vec2f(dot(xz, d), dot(xz, c)) / finest + k * 37.0;
@@ -43,10 +44,10 @@ fn grainOn(xz: vec2f, gx: vec2f, gy: vec2f, k: f32, finest: f32) -> f32 {
 }
 /** rel: from the eye to the point, on the ground (m). x: the grain; y: the finest cells in a pixel (1 or more). */
 fn viewGrain(xz: vec2f, rel: vec2f, gx: vec2f, gy: vec2f, finest: f32) -> vec2f {
-  let b = fract(atan2(rel.y, rel.x) / 3.14159265 + 1.0) * 16.0; let k = floor(b); let t = smoothstep(0.35, 0.65, b - k);
+  let b = fract(atan2(rel.y, rel.x) / 3.14159265 + 1.0) * 40.0; let k = floor(b); let t = smoothstep(0.35, 0.65, b - k);
   var n = 0.0;
   if (t < 1.0) { n += (1.0 - t) * grainOn(xz, gx, gy, k, finest); }
-  if (t > 0.0) { n += t * grainOn(xz, gx, gy, (k + 1.0) % 16.0, finest); }
+  if (t > 0.0) { n += t * grainOn(xz, gx, gy, (k + 1.0) % 40.0, finest); }
   return vec2f(n / sqrt((1.0 - t) * (1.0 - t) + t * t), max(1.0, abs(gx.x * gy.y - gx.y * gy.x) / (finest * finest)));
 }
 `;
