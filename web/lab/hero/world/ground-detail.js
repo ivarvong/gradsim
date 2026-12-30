@@ -15,6 +15,52 @@ import { fullscreenPipeline } from "../gpu.js";
 export const DETAIL = ["turf", "meadow", "asphalt", "concrete", "gravel", "soil", "litter", "sand", "rock", "furrow", "cracks"];
 export const SLOPE_RANGE = 48;
 
+/**
+ * Grain as fine as the pixel can hold: what stones, tufts and litter leave when a pixel averages hundreds of them. Seen from a
+ * seat a pixel of ground is a sliver ten to fifty times longer than wide, so a noise fine enough for its width aliases along
+ * its length, and one coarse enough for its length is a smear across it (which is what the ground was). Here the lattice
+ * is as anisotropic as the pixel: its axes are one of 40 fixed bearings (the two nearest cross-fade; with 16 a sliver 40 times longer than wide
+ * lay up to 5.6 degrees off its lattice and the grain came out five times too wide), its cell a power of two of
+ * `finest` along and across, at least 1.6 pixels each way, cross-faded between powers. Everything is anchored to the
+ * world, so nothing swims as the eye moves; no texture is read. Rows are slid by a hash each, or a value noise's
+ * lattice shows as a weave. Answers noise of mean 0 and standard deviation about 1, and how many `finest` cells it averages.
+ */
+export const GRAIN_WGSL = /* wgsl */`
+fn slidRows(p: vec2f) -> f32 {
+  let i = floor(p.y); let v = p.y - i; let w = v * v * (3.0 - 2.0 * v);
+  let xa = p.x + 7.0 * hash21(vec2f(i, 3.7)); let xb = p.x + 7.0 * hash21(vec2f(i + 1.0, 3.7));
+  let ia = floor(xa); let ib = floor(xb); let ua = xa - ia; let ub = xb - ib;
+  return mix(mix(hash21(vec2f(ia, i)), hash21(vec2f(ia + 1.0, i)), ua * ua * (3.0 - 2.0 * ua)), mix(hash21(vec2f(ib, i + 1.0)), hash21(vec2f(ib + 1.0, i + 1.0)), ub * ub * (3.0 - 2.0 * ub)), w) - 0.5;
+}
+fn grainOn(xz: vec2f, gx: vec2f, gy: vec2f, k: f32, finest: f32) -> f32 {
+  let a = k * 0.07853982; let d = vec2f(cos(a), sin(a)); let c = vec2f(-d.y, d.x);
+  let la = max(log2(1.6 * (abs(dot(gx, d)) + abs(dot(gy, d))) / finest), 0.0); let lc = max(log2(1.6 * (abs(dot(gx, c)) + abs(dot(gy, c))) / finest), 0.0);
+  let ia = floor(la); let ic = floor(lc); let ta = smoothstep(0.2, 0.8, la - ia); let tc = smoothstep(0.2, 0.8, lc - ic);
+  let q = vec2f(dot(xz, d), dot(xz, c)) / finest + k * 37.0;
+  // Each octave has an offset of its own, the same whether it is fading in or out: or the pattern would jump at every power of two.
+  let sa = exp2(-ia); let sc = exp2(-ic); let o = vec2f(ia, ic) * vec2f(5.3, 9.1);
+  var n = 0.0;   // (a cross-fade is under way over three fifths of each octave: elsewhere one lattice is all there is)
+  if (ta < 1.0 && tc < 1.0) { n += slidRows(q * vec2f(sa, sc) + o) * (1.0 - ta) * (1.0 - tc); }
+  if (ta > 0.0 && tc < 1.0) { n += slidRows(q * vec2f(sa * 0.5, sc) + o + vec2f(5.3, 0.0)) * ta * (1.0 - tc); }
+  if (ta < 1.0 && tc > 0.0) { n += slidRows(q * vec2f(sa, sc * 0.5) + o + vec2f(0.0, 9.1)) * (1.0 - ta) * tc; }
+  if (ta > 0.0 && tc > 0.0) { n += slidRows(q * vec2f(sa * 0.5, sc * 0.5) + o + vec2f(5.3, 9.1)) * ta * tc; }
+  return n * 4.9 / sqrt(((1.0 - ta) * (1.0 - ta) + ta * ta) * ((1.0 - tc) * (1.0 - tc) + tc * tc));
+}
+/** rel: from the eye to the point, on the ground (m). x: the grain; y: the finest cells in a pixel (1 or more). */
+fn viewGrain(xz: vec2f, rel: vec2f, gx: vec2f, gy: vec2f, finest: f32) -> vec2f {
+  let area = max(abs(gx.x * gy.y - gx.y * gy.x), 1e-9); let long = max(length(gx), length(gy));
+  // A pixel under three times longer than wide needs no bearing: one fixed lattice, which no movement of the eye changes (from the air, and
+  // underfoot). A longer one takes its bearing's, faded over the whole step to the next, so that a tuft passed at speed changes slowly.
+  let slant = smoothstep(2.5, 5.0, long * long / area);
+  let b = fract(atan2(rel.y, rel.x) / 3.14159265 + 1.0) * 40.0; let k = floor(b); let t = smoothstep(0.1, 0.9, b - k);
+  let w = vec3f(1.0 - slant, slant * (1.0 - t), slant * t); var n = 0.0;
+  if (w.x > 0.0) { n += w.x * grainOn(xz, gx, gy, 7.0, finest); }
+  if (w.y > 0.0) { n += w.y * grainOn(xz, gx, gy, k, finest); }
+  if (w.z > 0.0) { n += w.z * grainOn(xz, gx, gy, (k + 1.0) % 40.0, finest); }
+  return vec2f(n / length(w), max(1.0, area / (finest * finest)));
+}
+`;
+
 const GEN_FS = /* wgsl */`
 struct U { kind: f32, size: f32, pad0: f32, pad1: f32 }
 @group(0) @binding(0) var<uniform> u: U;

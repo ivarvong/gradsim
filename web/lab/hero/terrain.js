@@ -24,7 +24,7 @@ import { shader, tex, fullscreenPipeline } from "./gpu.js";
 import { FRAME_WGSL } from "./shaders/common.js";
 import { MAT, CITY_L } from "./lighting.js";
 import { createTileCache, createPageTable, webpSource, wantedTiles } from "./world/ground-tiles.js";
-import { SLOPE_RANGE } from "./world/ground-detail.js";
+import { GRAIN_WGSL, SLOPE_RANGE } from "./world/ground-detail.js";
 import { clipGrid, drawGrid, groundFootprint } from "./clip-grid.js";
 import { FIT } from "./fit.js";
 import { GEO_BLEND, GLOBE_UNIFORM_FIELDS, farHeightWGSL, GEO_WGSL, FAR_FRAG_WGSL, createFarField } from "./globe.js";
@@ -478,7 +478,7 @@ fn lotFrame(xz: vec2f) -> vec4f {
 fn undulation(xz: vec2f) -> f32 { return fbm(xz / 3.3) * 0.030 + vnoise(xz / 0.61 + 7.0) * 0.006; }
 `;
 
-const TERRAIN_WGSL = FRAME_WGSL + GBUF_WGSL + TERRAIN_UNIFORM_WGSL + /* wgsl */`
+const TERRAIN_WGSL = FRAME_WGSL + GRAIN_WGSL + GBUF_WGSL + TERRAIN_UNIFORM_WGSL + /* wgsl */`
 @group(0) @binding(0) var<uniform> F: Frame;
 fn shellClear(xz: vec2f) -> f32 { return select(1.0, smoothstep(F.craft.z * 0.45, F.craft.z, distance(xz, F.craft.xy)), F.craft.z > 0.0); }
 ` + HEIGHT_BINDINGS + HEIGHT_WGSL + GEO_WGSL + /* wgsl */`
@@ -561,6 +561,20 @@ struct VOut {
       let g1 = vnoise(eyeAt * vec2f(1.0, 1.5) + 400.0) - 0.5; let g2 = vnoise(eyeAt * vec2f(0.7, 0.9) + 900.0) - 0.5;
       m = mix(m, 0.12 * m + 0.85 * g1 + 0.45 * g2, near) + 0.3 * near * smoothstep(0.26, 0.45, g1);
       farS.albedo = mix(town * exp2(1.7 * m) * mix(vec3f(0.92, 1.0, 0.95), vec3f(1.02, 1.0, 1.02), smoothstep(-0.35, 0.35, m)), min(farS.albedo, vec3f(0.07, 0.08, 0.09)), farS.water);
+    } else {
+      // The same of wooded country: inside the region the trees stand up and shade each other and themselves, so a wood is about a third as light as its
+      // colour (the drawn woods against this ground at their border, 2,600 ft, June: 0.38); beyond, the flat colour drew a band of
+      // bright tan or olive to the horizon with a hard edge. Dark, as Blue Marble is over the
+      // Northeast (0.09 to 0.15 in December, less in June) and is not over desert (0.25 and more) or snow, it is taken for woods, broken by the
+      // clearings, fields and towns of a mixed country. CHOSEN.
+      let l = luma(farS.albedo); let wood = (1.0 - smoothstep(0.15, 0.21, l)) * (1.0 - farS.water);
+      if (wood > 0.0) {
+        let ga = max(length(gx), 1e-3); let gb = max(length(gy), 1e-3); let fp = pow(min(ga, gb), 0.7) * pow(max(ga, gb), 0.3); var m = 0.0; var s = 60.0;
+        for (var k = 0; k < 5; k++) { m += (1.0 - smoothstep(0.35, 1.3, fp / s)) * (vnoise(xz / s + f32(k) * 17.3) - 0.5); s *= 2.7; }
+        let open = smoothstep(0.30, 0.62, m);
+        let trees = mix(farS.albedo, vec3f(l) * mix(vec3f(0.62, 1.08, 1.05), vec3f(0.98, 1.00, 1.02), T.seas.y), 0.75) * 0.33 * exp2(0.9 * m);
+        farS.albedo = mix(farS.albedo, mix(trees, farS.albedo * 0.9, open), wood);
+      }
     }
   }
   var slope = farS.slope;
@@ -721,22 +735,40 @@ struct VOut {
       base = mix(base, green, live * T.seas.x * 0.65);
       base = mix(base, row3.rgb * (0.7 + 0.6 * luma(base) / max(luma(own), 1e-3) * 0.5), live * T.seas.y);
       // Mowing stripes on mown turf: the lay of the grass alternates with each pass of the mower (the direction per field).
-      if (a == 1u && !high) {
+      if ((a == 1u || a == 3u) && !high) {
         let cell = floor(xz / 96.0); let ang = hash21(cell) * 3.14159;
         let stripe = sin(dot(xz, vec2f(cos(ang), sin(ang))) * (6.2832 / 3.4));
         let edge = min(min(fract(xz.x / 96.0), 1.0 - fract(xz.x / 96.0)), min(fract(xz.y / 96.0), 1.0 - fract(xz.y / 96.0)));
-        base *= 1.0 + 0.045 * smoothstep(-0.3, 0.3, stripe / max(fpMax * 1.2, 0.3)) * (1.0 - w) * smoothstep(0.0, 0.08, edge) * sat(2.0 - fpMax * 0.5);
+        base *= 1.0 + 0.075 * smoothstep(-0.3, 0.3, stripe / max(fpMax * 1.2, 0.3)) * (1.0 - w) * smoothstep(0.0, 0.08, edge) * sat(2.0 - fpMax * 0.5) * select(0.6, 1.0, a == 1u);
       }
     }
     // Living cover between the photograph's 0.6 m and the detail tile's metre: clumps (2 m) and the wetter and drier
     // patches of a field (10-30 m), darker and greener or paler and yellower together, as a sward is from 100 ft. Faded
     // in as the pixel shrinks below a metre (beyond, the photograph carries it). (Round m01 final: an even green felt.)
-    if (live > 0.0) {
-      let fadeM = sat(1.6 - fpMax / 0.7) * live;
-      let n1 = fbm(xz / 2.1 + 3.1) - 0.47; let n2 = fbm(xz / 13.0 + 7.7) - 0.47; let n3 = fbm(xz / 37.0 + 1.9) - 0.47;
-      let dry = n2 * 0.6 + n3 * 0.8;
-      base *= 1.0 + fadeM * (0.30 * n1 + 0.35 * dry);
-      base = mix(base, base * vec3f(1.22, 1.04, 0.62), fadeM * smoothstep(0.05, 0.3, dry) * 0.6);
+    // (Turf the map calls soil or gravel, as it does along an airfield's edges, is known by the photograph's own hue: green over blue, and as green as red.)
+    let turfy = havePhoto * (1.0 - inWater) * smoothstep(0.15, 0.28, 1.0 - albedo.b / max(albedo.g, 1e-3)) * smoothstep(0.90, 0.99, albedo.g / max(albedo.r, 1e-3));
+    let sod = max(smoothstep(0.0, 0.3, live), turfy);
+    if (sod > 0.0) {
+      // The patches are wide enough to be seen at a slant long after a pixel is longer than a metre; what is finer than the pixel is the grain's
+      // (ground-detail.js viewGrain): tufts a hand wide and clumps two feet wide, as streaks no longer than the pixel is.
+      // (All of it on any sward: an airfield's infield is mapped dry grass over soil, a third alive, and was a flat wash.)
+      let fM = sod * (1.0 - smoothstep(1.2, 4.0, fpMin));
+      if (fM > 0.0) {
+        let n2 = (fbm(xz / 13.0 + 7.7) - 0.47) * (1.0 - smoothstep(4.0, 12.0, fpMax)); let n3 = (fbm(xz / 43.0 + 1.9) - 0.47) * (1.0 - smoothstep(12.0, 40.0, fpMax));
+        let rel = xz - F.camPos.xz;
+        let t1 = viewGrain(xz, rel, gx, gy, 0.05); let t2 = viewGrain(xz + 311.0, rel, gx, gy, 0.6);
+        let tuft = 0.24 * pow(t1.y, -0.10) * t1.x * (1.0 - under); let clump = 0.12 * pow(t2.y, -0.10) * t2.x;
+        let dry = n2 * 0.9 + n3 * 1.1 + 0.45 * clump + 0.2 * tuft;
+        // Where the sward is thin or the ground drains it is straw, in the hollows and where it was fed it is dark and green: more so out of season,
+        // when only part of it is dormant (cool-season turf: fescue stays a dull green, crabgrass and bent go to straw).
+        let l = luma(base); let far1 = mix(1.0, 1.6, T.seas.y);
+        let straw = l * vec3f(1.25, 1.00, 0.60) * 1.08; let lush = l * mix(vec3f(0.70, 1.12, 0.42), vec3f(0.84, 1.06, 0.55), T.seas.y) * 0.80;
+        base = mix(base, straw, fM * sat(0.50 * T.seas.y + smoothstep(0.02, 0.26, dry) * 0.40 * far1));
+        base = mix(base, lush, fM * sat(smoothstep(-0.02, -0.26, dry) * 0.50 * far1));
+        // In leaf the sward is deep: seen at a slant its shaded sides show, darker and greener than the photograph's straight look down.
+        base = mix(base, luma(base) * vec3f(0.80, 1.08, 0.46) * 0.72, 0.60 * fM * (1.0 - T.seas.y));
+        base *= exp2(1.2 * fM * (0.30 * dry + tuft + clump));
+      }
     }
     base = mix(base, vec3f(0.86, 0.87, 0.90), T.seas.w * (1.0 - inWater) * smoothstep(0.35, 0.6, fbm(xz / 7.0) + T.seas.w - 0.5));
     // Detail takes over from the photograph: a modulation about the local colour, so the two agree in the mean.

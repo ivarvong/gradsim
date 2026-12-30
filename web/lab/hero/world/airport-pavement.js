@@ -23,6 +23,7 @@ import { GBUF_WGSL } from "../terrain.js";
 import { signedDistance } from "../../../airport.js";
 import { MAX_RUNWAYS, PAINT_SPEC, drawnRunways, pavementHeights, pavementNumbers, sdfOf } from "./airport-pavement-made.js";
 import { rnd } from "./airport-data.js";
+import { GRAIN_WGSL } from "./ground-detail.js";
 
 const FT = 0.3048;
 export { pavementHeights };
@@ -30,7 +31,7 @@ export const MAX_POLY = 254;
 /** Paint colours by id (linear albedo, weathered): white, yellow (FED-STD-595 33538), black, red, green, blue. */
 export const PAINT = { white: 0, yellow: 1, black: 2, red: 3, green: 4, blue: 5 };
 
-const PAVE_WGSL = FRAME_WGSL + GBUF_WGSL + /* wgsl */`
+const PAVE_WGSL = FRAME_WGSL + GBUF_WGSL + GRAIN_WGSL + /* wgsl */`
 struct Rwy {
   a: vec4f,   // origin x, z; axis x, z
   b: vec4f,   // length m, half width m, W metres per runway metre, paint layer
@@ -112,6 +113,8 @@ fn cellP(p: vec2f, per: f32) -> Cell {
 }
 /** Coverage of a pixel of footprint fp by a line of width w whose centre is e away (all metres). */
 fn lineCov(e: f32, w: f32, fp: f32) -> f32 { return sat((w * 0.5 + fp * 0.5 - e) / max(fp, 1e-5)) * min(1.0, w / max(fp, 1e-5) + 0.0) ; }
+/** The share of a pixel, f metres across the line, that a line w wide covers when its centre is e away: exact for a box. */
+fn boxLine(e: f32, w: f32, f: f32) -> f32 { let g = max(f, 1e-5); return max(0.0, min(e + 0.5 * g, 0.5 * w) - max(e - 0.5 * g, -0.5 * w)) / g; }
 /** Box-filtered pulse train: fraction of [x - f/2, x + f/2] inside pulses of 'width' every 'period'. */
 fn pulseInt(t: f32, period: f32, width: f32) -> f32 { let k = floor(t / period); return k * width + clamp(t - k * period, 0.0, width); }
 fn pulseCover(x: f32, f: f32, period: f32, width: f32) -> f32 {
@@ -131,6 +134,8 @@ struct Surf {
   edge: f32,           // signed metres to the ravelled edge (negative on pavement)
   micro: f32,          // how much of the micro detail is resolved 0..1
   concrete: f32,
+  tar: f32,            // sealant over a runway's joints and cracks (paint older than it is under it)
+  grain: vec2f,        // the finest grain a pixel holds (viewGrain), its amplitude for pavement
 }
 
 fn pavement(world: vec3f, gx: vec2f, gy: vec2f) -> Surf {
@@ -146,11 +151,13 @@ fn pavement(world: vec3f, gx: vec2f, gy: vec2f) -> Surf {
 
   // ---- the ravelled edge ----
   let dOut = (A.r - 0.5) * 2.0 * P.field.w;
-  let en = (vnoise(xz * 0.55) - 0.5) * 0.55 + (vnoise(xz * 3.1) - 0.5) * 0.20 + (vnoise(xz * 17.0) - 0.5) * 0.05;
+  // (Each scale goes to its mean before it is finer than the pixel: a taxiway's far edge drew as a row of dashes.)
+  let en = (vnoise(xz * 0.55) - 0.5) * 0.55 * (1.0 - smoothstep(0.5, 1.6, fpMax)) + (vnoise(xz * 3.1) - 0.5) * 0.20 * (1.0 - smoothstep(0.1, 0.3, fpMax)) + (vnoise(xz * 17.0) - 0.5) * 0.05 * (1.0 - smoothstep(0.02, 0.06, fpMax));
   s.edge = dOut + 0.30 + en;
   let ravel = smoothstep(-0.45, 0.0, s.edge);         // 0 sound pavement, 1 the broken rim
 
   // ---- which pavement ----
+  s.tar = 0.0;
   var onRwy = -1; var rs = 0.0; var rc = 0.0;
   let nR = i32(P.size.z);
   for (var k = 0; k < nR; k++) {
@@ -189,6 +196,9 @@ fn pavement(world: vec3f, gx: vec2f, gy: vec2f) -> Surf {
   var R0: Rwy;
   if (onRwy >= 0) { R0 = P.rwy[onRwy]; concrete = R0.c.w > 0.5; distress = R0.c.z; grooved = R0.e.z > 0.5 && abs(rc) < R0.b.y - 3.05; }
   s.concrete = select(0.0, 1.0, concrete);
+  // The pixel's reach along the runway and across it: from the seat ten to fifty times apart, so each line is filtered by its own.
+  var fs = fpMax; var fc = fpMax;
+  if (onRwy >= 0) { let rt = vec2f(-R0.a.w, R0.a.z); fs = abs(dot(gx, R0.a.zw)) + abs(dot(gy, R0.a.zw)); fc = abs(dot(gx, rt)) + abs(dot(gy, rt)); }
 
   // Age: the polygon's own (tone), drifting over tens of metres.
   let big = vnoise(xz / 31.0) * 0.6 + vnoise(xz / 7.3) * 0.4;
@@ -197,8 +207,12 @@ fn pavement(world: vec3f, gx: vec2f, gy: vec2f) -> Surf {
   let wheel = A.b;
 
   var albedo: vec3f; var rough: f32; var slope = vec2f(0.0); var h = 0.5; var ao = 1.0;
-  let kMicro = 1.0 - smoothstep(0.35, 1.6, fp * 85.0);
+  let kMicro = 1.0 - smoothstep(0.35, 1.3, fp * 120.0);
   s.micro = kMicro;
+  // Beyond the stones, their sum. n stones in a pixel leave 1/sqrt(n) of one stone's contrast if they lie at random; they clump, and pits and
+  // stains with them, so it falls slower: n^-0.22 (CHOSEN against photographs of runways from 3 to 60 m, tools/realism).
+  let gr = viewGrain(xz, xz - F.camPos.xz, gx, gy, 0.008);
+  s.grain = vec2f(gr.x, 0.15 * pow(gr.y, -0.22) * (1.0 - 0.7 * kMicro));
 
   if (!concrete) {
     // ---- asphalt: stones in binder ----
@@ -208,20 +222,25 @@ fn pavement(world: vec3f, gx: vec2f, gy: vec2f) -> Surf {
     albedo = mix(binder, meanStone, 0.60 * expose);
     rough = mix(0.62, 0.80, age);
     if (kMicro > 0.0) {
-      let c = cellP(m * 85.0, 680.0);
-      let stone = smoothstep(0.04, 0.30, c.f2 - c.f1) * 0.8;
+      // Stones of 6-10 mm: a mix's coarsest (3/4 in, FAA P-401) lie mostly under the mat, and four cells in ten show only binder and fines (CHOSEN by
+      // eye against photographs: with a stone in every cell the mat read as cobbles).
+      let c = cellP(m * 120.0, 960.0);
+      let bare = smoothstep(0.30, 0.45, fract(c.id * 3.77));
+      let stone = smoothstep(0.02, 0.35, c.f2 - c.f1) * bare * (0.55 + 0.45 * fract(c.id * 19.1));
       let dome = stone * sat(1.0 - 1.5 * c.f1 * c.f1);
       var sc = vec3f(0.13 + 0.26 * c.id * c.id + 0.07 * c.id) * mix(vec3f(1.0), vec3f(1.10, 1.0, 0.84), sat(fract(c.id * 7.31) * 2.0 - 1.0));
       sc = mix(meanStone, sc, 0.5);                                                       // mostly still coated in binder
       if (fract(c.id * 13.7) > 0.93) { sc = vec3f(0.50, 0.49, 0.45); }                    // a quartz chip
       if (fract(c.id * 5.3) < 0.10) { sc = vec3f(0.055, 0.055, 0.06); }                   // trap rock
       let grit = vnP(m * 410.0, 3280.0);
-      let am = mix(binder * (0.75 + 0.5 * grit), sc * (0.9 + 0.2 * grit), stone * mix(expose * 0.55, expose, sat(dome * 1.6)));
-      albedo = mix(albedo, am, kMicro);
+      let am = mix(binder * (0.9 + 0.8 * grit) + 0.02 * expose, sc * (0.9 + 0.2 * grit), stone * mix(expose * 0.55, expose, sat(dome * 1.6)));
+      // The mat's mean is the far tone's, so that no ring shows where the stones fade out.
+      albedo = mix(albedo, am * 1.18, kMicro);
       slope += 0.5 * stone * c.dv * kMicro * mix(0.6, 1.0, age);
       h = mix(0.5, dome, kMicro);
       ao = mix(1.0, 0.72 + 0.28 * sat(dome * 1.5), kMicro);
     }
+    albedo *= 1.0 + s.grain.x * s.grain.y;
     albedo *= 0.72 + 0.56 * mott;
     rough += (mott - 0.5) * 0.16;
     // The photograph's tone (seal-coated and patched areas, wheel lanes): its contrast, stretched a little (NAIP's
@@ -238,10 +257,25 @@ fn pavement(world: vec3f, gx: vec2f, gy: vec2f) -> Surf {
       albedo *= 0.86 + 0.28 * streakP;
       let centre = exp(-rc * rc / 30.0);
       albedo *= 1.0 - 0.14 * centre; rough -= 0.08 * centre;
-      let ej = abs(fract(lane) - 0.5) * 2.0 * ${(12.5 * FT).toFixed(3)};
-      let jw = 0.5 * ${(25 * FT).toFixed(3)} - ej;                // metres to the joint
-      let j = lineCov(jw, 0.014 + 0.01 * vnoise(vec2f(rs * 0.7, floor(lane))), fp) * smoothstep(0.25, 0.6, distress + 0.5 * vnoise(vec2f(rs * 0.02, floor(lane) * 3.7)));
-      albedo = mix(albedo, vec3f(0.022), j * 0.9); h = mix(h, 0.0, j);
+      // The joint between two lanes opens first (it was the cold edge of the mat) and is sealed: a band of bitumen 5-13 cm wide,
+      // poured by hand, so it wanders and swells, breaks off where the joint still holds, and shines a little.
+      let ln = floor(lane + 0.5); let run = vnoise(vec2f(rs / 23.0, ln * 5.3)); let hand = vnoise(vec2f(rs * 0.8, ln * 3.1)); let hand2 = vnoise(vec2f(rs * 4.3, ln * 7.7));
+      let ej = (lane - ln) * ${(25 * FT).toFixed(3)} + 0.10 * (vnoise(vec2f(rs * 0.21, ln)) - 0.5) + 0.03 * (hand2 - 0.5);
+      let tar = smoothstep(0.70 - 0.5 * distress, 0.78 - 0.5 * distress, run);
+      let j = max(boxLine(ej, 0.012 + 0.012 * hand, fc) * (1.0 - tar), 0.0);
+      let jt = boxLine(ej, 0.045 + 0.085 * hand * (0.6 + 0.8 * hand2), fc) * tar;
+      albedo = mix(albedo, vec3f(0.022), j * 0.85); h = mix(h, 0.0, j);
+      // Cracks across the runway, every 14-30 m, where the mat shrank in the cold: wandering, part sealed the same way, some short of the edge.
+      let P1 = 22.0; let n1 = floor(rs / P1); let hc = hash22(vec2f(n1, f32(onRwy) + 5.0));
+      let wan = 1.6 * (vnoise(vec2f(rc * 0.16, n1 * 3.3)) - 0.5) + 0.34 * (vnoise(vec2f(rc * 0.9, n1 * 7.1)) - 0.5) + 0.07 * (vnoise(vec2f(rc * 5.0, n1)) - 0.5);
+      let e1 = rs - (n1 + 0.2 + 0.6 * hc.x) * P1 - wan;
+      let got = step(hc.y, 0.45 + 0.8 * distress) * smoothstep(0.30, 0.36, vnoise(vec2f(rc * 0.11, n1 * 9.7)) + 0.25 * distress);
+      let tar1 = smoothstep(0.45, 0.5, vnoise(vec2f(rc * 0.13 + 40.0, n1 * 2.3)) + 0.5 * distress - 0.1);
+      let k1 = boxLine(e1, 0.007 + 0.012 * vnoise(vec2f(rc * 2.0, n1)), fs) * got * (1.0 - tar1);
+      let kt = boxLine(e1, 0.05 + 0.07 * vnoise(vec2f(rc * 1.1, n1 * 4.0)), fs) * got * tar1;
+      albedo = mix(albedo, vec3f(0.02), k1 * 0.85); h = mix(h, 0.0, k1);
+      s.tar = max(jt, kt);
+      albedo = mix(albedo, vec3f(0.030, 0.030, 0.032), s.tar * 0.9); rough = mix(rough, 0.55, s.tar); slope *= 1.0 - 0.6 * s.tar; h = mix(h, 0.75, s.tar);
     }
 
     // Cracks (block cracking follows large cells; the old ones are sealed with rubberised bitumen: tar snakes).
@@ -367,7 +401,7 @@ fn pavement(world: vec3f, gx: vec2f, gy: vec2f) -> Surf {
       albedo = mix(albedo, pc, inP); rough = mix(rough, select(0.75, 0.88, mortar), inP);
       albedo = mix(albedo, vec3f(0.03), lineCov(abs(d), 0.012, fp) * 0.8);
     }
-    albedo *= 1.0 - 0.05 * wheel;
+    albedo *= (1.0 - 0.05 * wheel) * (1.0 + 0.6 * s.grain.x * s.grain.y);
   }
 
   // ---- tyre rubber along the wheel tracks: streaks along the track's own direction (mapC.a, set where the tracks
@@ -425,29 +459,39 @@ fn pavement(world: vec3f, gx: vec2f, gy: vec2f) -> Surf {
       let wgt = select(R0.e.x, R0.e.y, e == 1);
       if (wgt <= 0.0) { continue; }
       let x = select(rs - R0.c.x, (L - rs) - R0.c.y, e == 1);
-      let along = smoothstep(40.0, 290.0, x) * (1.0 - smoothstep(380.0, 980.0, x));
+      // (Light airplanes and short landings leave theirs from the numbers on, and wheels lining up turn on the bars: a fifth from the threshold. CHOSEN.)
+      let along = max(smoothstep(40.0, 290.0, x), 0.22 * smoothstep(-25.0, 15.0, x)) * (1.0 - smoothstep(380.0, 980.0, x));
       if (along <= 0.0) { continue; }
       let ac = abs(rc);
       let lat = 0.50 * exp(-rc * rc / 60.0) + 0.50 * (exp(-(ac - 2.7) * (ac - 2.7) / 2.2) + 0.7 * exp(-(ac - 5.0) * (ac - 5.0) / 4.0));
       let streak = vnoise(vec2f(rs / 38.0, rc / 0.21)) * 0.6 + vnoise(vec2f(rs / 9.0, rc / 0.55 + 7.0)) * 0.4;
-      // Single skid marks: one per cell of 30 m x 0.5 m, with its own start and length.
-      let cell = floor(vec2f(x / 30.0, rc / 0.5));
-      let hh = hash22(cell + f32(e) * 57.0 + 11.0);
-      let fx = fract(x / 30.0); let fc = fract(rc / 0.5);
-      let mark = step(hh.x, 0.55 * along * lat + 0.05) * smoothstep(0.0, 0.03, fx - hh.y * 0.5) * (1.0 - smoothstep(0.15, 0.5 + 0.4 * hh.x, fx - hh.y * 0.5)) * smoothstep(0.5, 0.3, abs(fc - 0.5) + 0.12 * hh.y);
-      rubber = max(rubber, sat(wgt * along * lat * (0.25 + 1.5 * streak * streak) + 0.55 * mark * wgt));
+      // Single skid marks: at most one per cell of 34 m x 0.7 m, with its own start, length, weight and a slight slant; the tread's edge (a jet's tyre
+      // is 0.3-0.45 m wide, a light airplane's 0.15) carries more than its middle, and it fades in and out as the wheel spins up.
+      let slant = rc + 0.004 * (hash21(vec2f(floor(x / 34.0), f32(e))) - 0.5) * x;
+      let cell = floor(vec2f(x / 34.0, slant / 0.7));
+      let hh = hash22(cell + f32(e) * 57.0 + 11.0); let h3 = hash21(cell * 1.7 + 5.0);
+      let fx = fract(x / 34.0); let wide = 0.10 + 0.13 * hh.y; let cx = (fract(slant / 0.7) - 0.5) * 0.7 + 0.2 * (h3 - 0.5);
+      let from1 = 0.45 * hh.y; let to1 = min(from1 + 0.15 + 0.45 * h3, 1.0);
+      let shape = smoothstep(from1, from1 + 0.10, fx) * (1.0 - smoothstep(from1 + 0.5 * (to1 - from1), to1, fx));
+      let mark = step(hh.x, 0.55 * along * lat + 0.05) * shape * boxLine(cx, 2.0 * wide, fc) * (0.45 + 0.55 * h3) * (0.8 + 0.4 * streak);
+      rubber = max(rubber, sat(wgt * along * lat * (0.25 + 1.5 * streak * streak) + 0.75 * mark * wgt));
     }
     if (grooved) {
-      let fs = abs(dot(gx, R0.a.zw)) + abs(dot(gy, R0.a.zw));
-      groove = pulseCover(rs, fs, 0.0381, 0.00635) * (1.0 - 0.75 * rubber);
-      albedo *= 1.0 - 0.55 * groove;
-      h = mix(h, 0.0, sat(groove));
+      // Cut six feet at a pass by a gang of blades: each pass starts its own comb, a groove is half full of dust and rubber, its lips chipped, and no
+      // two metres are cut as deep. 38 mm apart they are a pattern only within a few metres of the eye. A box one pixel wide still passes a
+      // third of a comb two pixels fine, and the picture's own filter then beats against it: that was the weave. So the
+      // comb goes over to its mean (a sixth of the ground, a little darker) as its teeth close from 7 pixels to 3.
+      let pass6 = floor(rc / 1.83); let ph0 = rs + 0.0381 * hash21(vec2f(pass6, 71.0)) + 0.002 * (vnoise(xz * 11.0) - 0.5);
+      let deep = (0.35 + 0.65 * smoothstep(0.25, 0.7, vnoise(xz * 0.8 + 3.0) * 0.6 + vnoise(xz * vec2f(9.0) + 8.0) * 0.4)) * (1.0 - 0.75 * rubber);
+      let seen = 1.0 - smoothstep(0.0381 / 7.0, 0.0381 / 3.0, max(fs, 0.5 * fc));
+      groove = mix(0.1667 * 0.68, pulseCover(ph0, fs, 0.0381, 0.00635) * deep, seen);
+      albedo *= 1.0 - 0.42 * groove;
+      h = mix(h, 0.0, sat(groove) * seen);
       // The slot's walls where they are resolved.
       if (fs < 0.012) {
-        let ph = fract(rs / 0.0381) * 0.0381;
-        let wall = (smoothstep(0.0, 0.0015, ph) - smoothstep(0.00635 - 0.0015, 0.00635, ph)) ;
-        let dwall = (step(ph, 0.0015) - step(0.00635 - 0.0015, ph) * step(ph, 0.00635)) * 1.1;
-        slope += R0.a.zw * dwall * (1.0 - smoothstep(0.004, 0.012, fs)) * (1.0 - rubber) + 0.0 * wall;
+        let ph = fract(ph0 / 0.0381) * 0.0381;
+        let dwall = (step(ph, 0.0015) - step(0.00635 - 0.0015, ph) * step(ph, 0.00635)) * 0.8;
+        slope += R0.a.zw * dwall * deep * (1.0 - smoothstep(0.004, 0.012, fs));
       }
     }
     albedo = mix(albedo, vec3f(0.028, 0.028, 0.03) * (0.8 + 0.4 * mott), rubber * 0.93);
@@ -468,15 +512,23 @@ fn pavement(world: vec3f, gx: vec2f, gy: vec2f) -> Surf {
   var paintCov = 0.0;
   s.wearP = sat(0.08 + 0.3 * wheel + 0.9 * rubber + 0.25 * distress);
   if (onRwy >= 0) {
-    let uvp = vec2f((rs - (-2.0)) * 1.0, rc);   // placeholder to keep the expression tree simple
     let u = rs * R0.d.x + R0.d.z; let v = rc * R0.d.y + R0.d.w;
     let layer = i32(R0.b.w);
-    let ax = R0.a.zw; let rt = vec2f(-R0.a.w, R0.a.z);
-    let ux = vec2f(dot(gx, ax) / R0.b.z * R0.d.x, dot(gx, rt) * R0.d.y); let uy = vec2f(dot(gy, ax) / R0.b.z * R0.d.x, dot(gy, rt) * R0.d.y);
-    let far = textureSampleGrad(paintT, anisoS, vec2f(u, v), layer, ux, uy).g;
-    let dn = (textureSampleLevel(paintT, linS, vec2f(u, v), layer, 0.0).r - 0.5) * 2.0 * P.paint.z;
-    let near = sat(0.5 - dn / max(fpMax, 1e-4));
-    paintCov = mix(near, far, smoothstep(0.03, 0.12, fpMax)) + 0.0 * uvp.x;
+    // The pixel's reach across the paint's edge, by the distance's own gradient (two more taps, a texel along and across): with the pixel's longest
+    // side for every edge, a stripe seen along its length was blurred twenty times wider than it had to be.
+    let t0 = textureSampleLevel(paintT, linS, vec2f(u, v), layer, 0.0).rg;
+    let ts = textureSampleLevel(paintT, linS, vec2f(u + 0.25 * R0.d.x, v), layer, 0.0).r; let tc = textureSampleLevel(paintT, linS, vec2f(u, v + 0.125 * R0.d.y), layer, 0.0).r;
+    let ds = abs(ts - t0.r) / 0.25; let dc = abs(tc - t0.r) / 0.125; let gl = max(length(vec2f(ds, dc)), 1e-4);
+    let across = (ds * fs + dc * fc) / gl;
+    // The edge a crew sprays along a string line: true to a centimetre or two, ragged at the stones' scale.
+    let rag = 0.030 * (vnoise(xz * 5.0) - 0.5) + 0.022 * (vnoise(xz * 37.0) - 0.5) * (1.0 - smoothstep(0.01, 0.03, fc));
+    let dn = (t0.r - 0.5) * 2.0 * P.paint.z + rag;
+    paintCov = sat(0.5 - dn / max(across, 1e-4));
+    if (fpMax > 0.35) {
+      let ax = R0.a.zw; let rt = vec2f(-R0.a.w, R0.a.z);
+      let ux = vec2f(dot(gx, ax) / R0.b.z * R0.d.x, dot(gx, rt) * R0.d.y); let uy = vec2f(dot(gy, ax) / R0.b.z * R0.d.x, dot(gy, rt) * R0.d.y);
+      paintCov = mix(paintCov, textureSampleGrad(paintT, anisoS, vec2f(u, v), layer, ux, uy).g, max(smoothstep(0.15, 0.4, across), smoothstep(1.0, 2.0, fpMax)));
+    }
     s.wearP = sat(R0.e.w + 0.9 * rubber + 0.25 * distress);
   }
   s.albedo = albedo; s.rough = rough; s.slope = slope; s.h = h; s.ao = ao; s.bead = 0.0; s.film = 0.0;
@@ -496,12 +548,18 @@ fn paintColour(id: f32) -> vec3f {
 /** Lay paint of colour 'id' with coverage cov on a surface: it wears off the stone tops first, where wheels and rubber are. */
 fn painted(s0: Surf, cov: f32, id: f32, xz: vec2f, m: vec2f, fp: f32) -> Surf {
   var s = s0;
-  let chip = vnoise(xz * 7.0) * 0.45 + vnoise(xz * 31.0) * 0.25 + (1.0 - s.h) * 0.30 * s.micro + 0.15 * (1.0 - s.micro);
-  let kept = smoothstep(s.wearP * 0.95 - 0.12, s.wearP * 0.95 + 0.10, chip);
-  let dirty = 0.80 + 0.20 * vnoise(xz * 2.2) - 0.25 * s.wearP;
-  var col = paintColour(id) * dirty;
+  // Worn off in patches a hand wide and off the tops of the stones; where neither is resolved, the pixel's share of it.
+  let g = s.grain.x * s.grain.y;
+  let patchy = vnoise(xz * 0.7 + 11.0) * 0.5 + vnoise(xz * 2.9 + 4.0) * 0.5;
+  let chip = 0.5 * vnoise(xz * 7.0) + 0.2 * vnoise(xz * 31.0) + (1.0 - s.h) * 0.30 * s.micro + 0.15 * (1.0 - s.micro) + 0.5 * g;
+  let wear = s.wearP * 0.85 + 0.24 * (patchy - 0.5);
+  let kept = smoothstep(wear - 0.22, wear + 0.14, chip);
+  // Traffic film: in clouds a metre or two wide, and drawn out the way the wheels go.
+  let film = 0.45 * vnoise(xz * 2.2) + 0.35 * vnoise(xz * 0.45 + 9.0) + 0.20 * vnoise(xz * 9.0);
+  let dirty = (0.72 + 0.34 * film - 0.25 * s.wearP) * (1.0 + 0.9 * g);
+  var col = paintColour(id) * dirty * mix(vec3f(1.0), vec3f(0.97, 0.94, 0.86), sat(1.6 * film - 0.4));
   col = mix(col, col * 0.12, s.rubber * 0.9);
-  let k = cov * kept;
+  let k = cov * kept * (1.0 - 0.8 * s.tar);
   s.albedo = mix(s.albedo, col, k);
   s.rough = mix(s.rough, 0.62, k);
   s.slope = s.slope * (1.0 - 0.55 * k);
