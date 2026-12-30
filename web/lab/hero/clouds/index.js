@@ -747,10 +747,9 @@ struct RayQueue { count: atomic<u32>, rays: array<vec4u> }
   let Eup = textureSampleLevel(irrT, linW, vec2f(0.5, 0.03), 0.0).rgb;
   // (The ground's light, less its colour: brown fields' light comes up through a kilometre and a half of blue air and off
   // clouds' shadows as well. As it was, every base was tan, where photographs have them grey.)
-  let Eg = textureSampleLevel(irrT, linW, vec2f(0.5, 0.97), 0.0).rgb; let Edn = mix(vec3f(luma(Eg)), Eg, 0.3);
+  let Eg = textureSampleLevel(irrT, linW, vec2f(0.5, 0.97), 0.0).rgb; let Edn = mix(vec3f(luma(Eg)), Eg, select(1.0, 0.3, standard));
   let pSun = phaseCloud(cosVS);
   let p1 = hgP(cosVS, 0.5);
-  let msK = CU.light.x;
   let rim = 0.8 * smoothstep(0.86, 0.985, cosVS);
 
   // ---- cirrus: one thin sheet on its own sphere, in front of the shell or behind it ----
@@ -972,6 +971,7 @@ struct RayQueue { count: atomic<u32>, rays: array<vec4u> }
       // (Not below the smallest cloud the fit saw, tR 25: production's humilis go down to tR 8, and extrapolated there
       // the term took most of their light, r45.)
       let gS = select(sizeG(max(sig0 * max(instV.a.z, instV.b.z), 25.0)), 1.0, bodyV > 0.5 || max(instV.a.z, instV.b.z) <= 0.0);
+      let msK = mix(CU.light.x, 1.0, bodyV);           // (CU.light.xy are the modelled clouds')
       let sig = d * min(sig0, CU.misc.w / dt);
       let Tstep = exp(-sig * dt);
       let hKm = max(h * 0.001, 0.0005);
@@ -990,8 +990,11 @@ struct RayQueue { count: atomic<u32>, rays: array<vec4u> }
         // (Wrenninge's octaves; the weights sum to the fluence a conservative medium holds near its lit surface).
         // (Light that has gone deep has lost the low sun's colour to the eye: it is mixed with the sky's that came in all
         // round. CHOSEN: with the sun's own colour the shaded flanks of a winter afternoon were dark tan, where photographs have grey.)
-        let deep = 0.75 * (1.0 - exp(-0.15 * tau));
-        S += Esun * pSun * exp(-tau) + mix(Esun, luma(Esun) * vec3f(0.94, 1.0, 1.1), deep) * msK * msFit(tau, p1, 0.4 + 0.6 * vis.x, gS);
+        // The deepest octave falls as the two-stream limit of a cloud that absorbs nothing, 1 / (1 + 3/4 (1 - 0.85) tau), and
+        // not as the fit's exponential, too bright a hundred metres in and black behind a tower. (A deck keeps the fit.)
+        let deep = 0.75 * (1.0 - exp(-0.15 * tau)) * (1.0 - bodyV); let open = 0.4 + 0.6 * vis.x;
+        let tail = open * (1.0 - bodyV) * MS_FIT[11] * gS * (1.0 / (1.0 + 0.1125 * tau) - exp(-0.03 * tau)) / (4.0 * PI);
+        S += Esun * pSun * exp(-tau) + mix(Esun, luma(Esun) * vec3f(0.94, 1.0, 1.1), deep) * msK * (msFit(tau, p1, open, gS) + tail);
         // The forward rim (the lab's term 15): HG 0.8 through the cloud still ahead of this point along the ray.
         // (The phase held at its value 20 degrees off the sun, the closest the fit saw: nearer the sun it drew every
         // cloud with a neon outline, r45 among3.)
@@ -1024,7 +1027,7 @@ struct RayQueue { count: atomic<u32>, rays: array<vec4u> }
       // (In a modelled cloud the baked visibility says how much of each reaches the point through the cloud itself.)
       // (Mean radiance = irradiance / pi; the fitted weights are the lab's terms 5 and 6. Where no modelled cloud is,
       // vis is 1 and the column above and below the point stands in for it.)
-      S += (Eup * (MS_FIT[4] + MS_FIT[13] * gS) * (0.75 * exp(-0.09 * tauUp) + 0.25 * exp(-0.6 * tauUp)) * vis.x + Edn * (MS_FIT[5] + MS_FIT[13] * gS) * exp(-0.12 * tauDn) * vis.y) * (CU.light.y / PI);
+      S += (Eup * (MS_FIT[4] + MS_FIT[13] * gS) * (0.75 * exp(-0.09 * tauUp) + 0.25 * exp(-0.6 * tauUp)) * vis.x + Edn * (MS_FIT[5] + MS_FIT[13] * gS) * exp(-0.12 * tauDn) * vis.y) * (mix(CU.light.y, 1.0, bodyV) / PI);
       // Energy-conserving integration of the step; the air between the eye and the step dims it and adds its own light
       // in proportion to the opacity gained here (integration by parts of the air's in-scatter behind the cloud).
       if (debug > 3.5 && debug < 4.5) { S = S - S; }
@@ -1058,15 +1061,15 @@ struct RayQueue { count: atomic<u32>, rays: array<vec4u> }
   // Distances in km, weighted by opacity so they filter correctly.
   // Crepuscular rays: how much of the air's in-scattered light along this ray comes from air in a cloud's shadow,
   // within 4 km and within 40 km (the composite takes that share back out of what the scene's aerial perspective
-  // put in). Eight looks at the shadow maps, spaced geometrically, weighted by the froxel volume's own increments.
+  // put in). Ten looks at the shadow maps, spaced geometrically, weighted by the froxel volume's own increments.
   var gN = 0.0; var gF = 0.0;
   if (CU.pad.w > 0.0 && CSU.on.x > 0.5) {
     var tMaxG = 40000.0;
     if (alt > 0.0 && tGnd.x > 0.0) { tMaxG = min(tMaxG, tGnd.x); }
     var prevL = 0.0; var acc = 0.0; var accN = 0.0; var lN = 0.0; var ta = 0.0;
-    for (var k = 0; k < 8; k++) {
-      let tb = 60.0 * pow(tMaxG / 60.0, (f32(k) + 1.0) / 8.0);
-      let pg = dir * mix(ta, tb, jit);
+    for (var k = 0; k < 10; k++) {
+      let tb = 60.0 * pow(tMaxG / 60.0, (f32(k) + 1.0) / 10.0);
+      let pg = dir * mix(ta, tb, 0.25 + 0.5 * jit);   // (half a step's jitter: the whole of it showed as grain on a clear sky)
       let V = exp(-cloudShadowTau(F.camPos.xz + pg.xz, heightOf(pg, alt)));
       let lb = luma(apLut(apT, linC, uv, tb).rgb);
       acc += max(lb - prevL, 0.0) * (1.0 - V);
@@ -1334,7 +1337,7 @@ export async function createClouds(gpu, frameBuffer, atmo, { depthView, hdrView 
   // "high" marches at quarter resolution with a third of the steps (the frame-budget tier, to be earned back).
   // "medium" and "low" march fewer steps and reuse the light, on a render scale of 0.8 and 0.55 (renderer.js tierScale):
   // half and a seventh of high's work. (A sixteenth of the pixels a frame, hf 4, smeared the edges at these sizes.)
-  const Qd = { lwc: [0, 0.667, 0.4, 3.0], thin: 1, tEnd: 0.004, nrmEvery: 1, lightEvery: 1, lightSkin: 1e9, rimFine: 0, vol: 0, volLight: 0, volFrom: 0, volRim: 0, lightLod: 0, otherCap: 1, volTexel: 96, coarseFirst: 0, fineMargin: 120, lightFine: 4, minStep: 36, growth: 0.014, tauCap: 3.0, ramp: 4, billow: 0.28, soft: 12, ms: 1.1, ambient: 1.5, farShadow: 1.0, sigma: 0.05, blend: 0.22, rays: 0.55, on: true,
+  const Qd = { lwc: [0, 0.667, 0.4, 3.0], thin: 1, tEnd: 0.004, nrmEvery: 1, lightEvery: 1, lightSkin: 1e9, rimFine: 0, vol: 0, volLight: 0, volFrom: 0, volRim: 0, lightLod: 0, otherCap: 1, volTexel: 96, coarseFirst: 0, fineMargin: 120, lightFine: 4, minStep: 36, growth: 0.014, tauCap: 3.0, ramp: 4, billow: 0.28, soft: 12, ms: 1.25, ambient: 2.0, farShadow: 1.0, sigma: 0.05, blend: 0.22, rays: 0.55, on: true,
     ...CLOUD_TIERS[quality.tier ?? "ultra"], ...quality };
 
   // The core's thermals (web/wx/thermals.js), when the air has them: the humilis sit on its living updrafts, the
