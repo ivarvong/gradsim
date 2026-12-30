@@ -23,7 +23,7 @@ export { DEFAULT_TEXT, radioText, radioWindows, radioFurniture } from "../../../
 
 const RAD = Math.PI / 180, TAU = 2 * Math.PI;
 const FONT = "'Helvetica Neue', Helvetica, Arial, sans-serif";
-export const INK = "#e8e5db", FACE_BLACK = "#0a0a0b", OVERLAY = "#252629", GREEN = "#1d9a3a", YELLOW = "#e3b512", RED = "#c8161d", LIT = "#ff892e", SKY = "#2c6fb8", EARTH = "#5a3b20", CARD = "#cfc9b4";
+export const INK = "#e8e5db", FACE_BLACK = "#0a0a0b", OVERLAY = "#252629", GREEN = "#1d9a3a", YELLOW = "#e3b512", RED = "#c8161d", LIT = "#ff892e", SKY = "#4a7384", EARTH = "#33281e", CARD = "#cfc9b4";
 /** A dial's tools: unit radius R about the cell's centre; clock angles in degrees; y up. */
 function dial(c, w) {
   const R = w / 2 * FACE_MARGIN;
@@ -231,9 +231,11 @@ const DRAW = {
     }
   },
   compassFace(c, w, h) {
-    // The compass's front plate round its window (the window is cut in the geometry): only a legend.
+    // The compass's front plate round its window (the window is cut in the geometry): the two compensating screws' names beside them, and what it
+    // is. (Its old legend ran under the screws' heads.) Letters 2 mm: 4 pixels from the seat.
     c.fillStyle = "#0b0b0c"; c.fillRect(-w / 2, -h / 2, w, h);
-    lines(c, "STEER BY COMPASS CARD", 0, h * 0.40, h * 0.07, "#8f8c84", "center", 500);
+    lines(c, "N-S", -w * 0.33, h * 0.395, h * 0.095, "#b9b6ab", "center", 600); lines(c, "E-W", w * 0.33, h * 0.395, h * 0.095, "#b9b6ab", "center", 600);
+    lines(c, "SEE CARD", 0, -h * 0.385, h * 0.085, "#8f8c84", "center", 600);
   },
   amps(c, w, h) {
     // Three breaker caps side by side: 5, 10, 15 (white on black, a white ring).

@@ -17,11 +17,12 @@ import { GBUF_WGSL } from "../terrain.js";
 import { MAT } from "../lighting.js";
 import { LIVERY_WGSL, drawRegistration } from "./c172/livery.js";
 import { REFLECTION_WGSL } from "./c172/reflection.js";
+import { X, Y } from "./c172/lines.js";
 import { bakeOcclusion } from "./gpu-ao.js";
 import { packVertices, VERT_BYTES } from "./geom/pack.js";
 
 const MAX_MATERIALS = 160, MAX_CHARTS = 64;
-export const KIND = { plain: 0, paint: 1, metal: 2, glass: 3, emissive: 4, art: 5, cavity: 6 };
+export const KIND = { plain: 0, paint: 1, metal: 2, glass: 3, emissive: 4, art: 5, cavity: 6, trim: 7 };
 export const GRAIN = { none: 0, orangepeel: 1, brushed: 2, cast: 3, leather: 4, vinyl: 5, fabric: 6, carpet: 7, pebble: 8, rubber: 9, tread: 10, anodised: 11, wrinkle: 12, heat: 13, grip: 14 };
 export const LINE = { none: 0, butt: 1, lap: 2, rivets: 3, double: 4, screws: 5, hinge: 6 };
 
@@ -29,7 +30,7 @@ const PART_WGSL = /* wgsl */`
 // model: part -> the world's axes about the CAMERA (this frame's; prevModel the last frame's), its translation taken in
 // double precision by update(). World coordinates in f32 step by 6 cm 1,000 km from the origin: the SR-71's panel shook.
 struct Part { model: mat4x4f, prevModel: mat4x4f, flags: vec4f, extra: vec4f }   // flags: x interior, y ambient share, z livery zone, w glass mode or prop angle. extra: prop disc sweep (rad per exposure)
-// base: rgb + metallic; surf: roughness, coat, kind, emissive (cd/m^2); fx: grain, f0cut, spare, spare
+// base: rgb + metallic; surf: roughness, coat, kind, emissive (cd/m^2); fx: grain, f0cut, printed (panelLit), and for art inkOnly, for trim its sort: 0 moulded, 1 perforated, 2 the glareshield's vinyl
 struct Material { base: vec4f, surf: vec4f, fx: vec4f }
 struct Materials { m: array<Material, ${MAX_MATERIALS}> }
 struct Line { a: vec4f, b: vec4f }          // a: pos, lo, hi, kind;  b: pitch, off, side, strength
@@ -46,7 +47,11 @@ struct MS { n: vec3f, albedo: vec3f, metal: f32, rough: f32, coat: f32, occ: f32
 const MS_STUB = /* wgsl */`
 fn modelSurface(ids: vec4u, p: vec3f, uv: vec2f, nb: vec3f, fw: f32) -> MS { var o: MS; o.on = 0.0; return o; }
 `;
-const acWgsl = (shading) => FRAME_WGSL + GBUF_WGSL + PART_WGSL + /* wgsl */`
+// Where hands go in the 172's cabin, x forward and y up (cabin.js: the inner handle at FS 36.5, WL 4.6; the window's latch at FS 47, WL 12.6;
+// the post beside the windscreen, held on the way in: FS 29, WL 20), and the doors' window sill.
+const V2 = (fs, wl) => `vec2f(${X(fs).toFixed(4)}, ${Y(wl).toFixed(4)})`;
+const HANDS_WGSL = `const HAND_A = ${V2(36.5, 4.6)}; const HAND_B = ${V2(47, 12.6)}; const HAND_C = ${V2(29, 20)}; const SILL_Y = ${Y(13).toFixed(4)};\n`;
+const acWgsl = (shading) => FRAME_WGSL + GBUF_WGSL + PART_WGSL + HANDS_WGSL + /* wgsl */`
 @group(0) @binding(0) var<uniform> F: Frame;
 @group(1) @binding(0) var<uniform> P: Part;
 @group(1) @binding(1) var<uniform> M: Materials;
@@ -273,6 +278,58 @@ fn grain(kind: i32, p: vec3f, n: vec3f, fg: f32) -> vec4f {
   }
   return o;
 }
+// The cabin's mouldings, headliner and glareshield as they are after forty years of hands and sun (kind "trim"): what a blind viewer missed on
+// ours was that every panel was one even colour. All by position in the body, no texture: 14 value noises where the vinyl grain it replaces took
+// 12. sort: 0 a moulding, 1 the perforated headliner, 2 the glareshield's vinyl. contact: the baked nearness of other parts, where grime stays.
+struct Trim { n: vec3f, tint: vec3f, rough: f32, dust: f32 }
+fn trimDetail(p: vec3f, nb: vec3f, contact: f32, sort: f32, fw: f32, fg: f32) -> Trim {
+  var o: Trim;
+  let shelf = sort > 1.5;
+  // A sheet formed over a buck is nowhere flat: it wanders a millimetre or two in 15 cm (slope 0.02 to 0.04).
+  let q = p * 6.5;
+  let sag = vec3f(vnoise(q.yz + 3.0), vnoise(q.zx + 11.0), vnoise(q.xy + 23.0)) - 0.5;
+  // The pressed grain: rounded cells 1.5 mm across with creases between them (haircell ABS; a coarser hide on the shelf). Gone, to its mean, below 2 pixels a cell.
+  let fr = select(850.0, 700.0, shelf);
+  let f = sat(1.7 - fg * fr * 1.1);
+  let cell = noise3(p * fr); let cell2 = noise3(p * fr + 17.0);
+  let wide = max(0.035, fg * fr * 0.16);
+  let crease = exp(-(cell - 0.5) * (cell - 0.5) / (wide * wide));
+  o.n = sag * select(0.075, 0.05, shelf) + (vec3f(cell, cell2, cell + cell2 * 0.7 - 0.35) - 0.5) * select(0.30, 0.30, shelf) * f;
+  // Colour: broad fading, blotches a hand wide, and the creases' own dirt.
+  let broad = vnoise(q.xy * 0.42 + q.z * 0.3) - 0.5; let blot = noise3(p * 19.0) - 0.5;
+  var k = 1.0 + broad * 0.10 + blot * 0.15 - (crease - 0.32) * select(0.10, 0.25, shelf) * f;
+  // The sun yellows ABS and vinyl unevenly.
+  let yellow = sat(0.45 + broad * 1.3 + blot * 0.8);
+  o.tint = mix(vec3f(1.0), vec3f(1.0, 0.965, 0.87), select(yellow, 0.0, shelf));
+  // Grime gathers where another part stands over the surface, and where hands go: the pull, the latch, the post beside the windscreen.
+  let hand = exp(-dot(p.xy - HAND_A, p.xy - HAND_A) * 95.0) + exp(-dot(p.xy - HAND_B, p.xy - HAND_B) * 130.0) + 0.8 * exp(-dot(p.xy - HAND_C, p.xy - HAND_C) * 60.0);
+  let grime = sat(contact * 1.5 * (0.6 + 0.8 * cell2) + select(hand * (0.55 + blot * 2.2), 0.0, shelf));
+  o.tint *= mix(vec3f(1.0), vec3f(0.66, 0.60, 0.51), grime * 0.55);
+  o.rough = (blot * 0.5 + grime * 0.1 - select(hand * 0.10, 0.0, shelf));
+  // Scuffs: hairs a millimetre wide and a few centimetres long, in patches, most of them below the sill.
+  let low = mix(0.35, 1.0, smoothstep(SILL_Y + 0.12, SILL_Y - 0.05, p.y));
+  let patches = smoothstep(0.52, 0.72, vnoise(q.xy * 1.3 + 41.0)) * low * sat(1.7 - fw * 420.0);
+  if (patches > 0.0) {
+    let a = p.x * 0.88 + p.y * 0.47; let b = p.y * 0.88 - p.x * 0.47;
+    let line = smoothstep(0.80, 0.93, vnoise(vec2f(b * 420.0, a * 15.0))) + smoothstep(0.84, 0.95, vnoise(vec2f(a * 380.0 + 7.0, b * 19.0 + p.z * 30.0)));
+    k *= 1.0 - 0.34 * sat(line) * patches;
+  }
+  // Specks and small knocks: one place in eight of a 22 mm grid, 0.3 to 1.2 mm, no two alike.
+  let g = select(p.xy, p.xz, abs(nb.y) > 0.7) / 0.022; let id = floor(g); let h = hash21(id + 5.0);
+  if (h > 0.875) {
+    let c = vec2f(hash21(id + 19.0), hash21(id + 37.0)) * 0.7 + 0.15; let r = mix(0.0003, 0.0012, pow(fract(h * 37.0), 2.0));
+    k *= 1.0 - select(0.15 + 0.3 * fract(h * 77.0), -0.9, shelf) * smoothstep(r + fw * 0.6, r * 0.4, length((fract(g) - c) * vec2f(1.0, 0.5 + fract(h * 113.0))) * 0.022) * sat(r * 2.2 / fw);
+  }
+  // The headliner is perforated vinyl: 1.4 mm holes a quarter of an inch apart.
+  if (sort > 0.5 && !shelf && abs(nb.y) > 0.75) {
+    let e = length(fract(p.zx / 0.00635) - 0.5) * 0.00635;
+    k *= 1.0 - 0.62 * smoothstep(0.0007 + fw * 0.5, 0.0007 - fw * 0.5, e) * sat(2.2 - fw * 1500.0);
+  }
+  // Dust lies on what faces up.
+  o.dust = select(0.0, smoothstep(0.55, 0.95, nb.y) * (0.6 + 1.6 * sat(blot + 0.35) + 0.6 * crease * f), shelf);
+  o.tint *= k;
+  return o;
+}
 // The cross-fade's discard only in the pipeline that draws a fading tier (a shader that may discard loses the tiler's
 // hidden-surface removal: every layer of the airframe was shaded, r budget-sr71).
 override LOD_FADE: bool = false;
@@ -347,6 +404,12 @@ override LOD_FADE: bool = false;
   } else {
     albedo *= 1.0 - 0.5 * sat(dirt);
   }
+  if (kind == ${KIND.trim}) {
+    let t = trimDetail(i.local, nb, i.ao.y, m.fx.w, max(fw, 1e-5), fg);
+    albedo = albedo * t.tint + vec3f(0.017, 0.0165, 0.0155) * t.dust; gB += t.n; rough = sat(rough + t.rough);
+  } else if (kind == ${KIND.art} && P.flags.x > 0.5) {
+    albedo *= 1.0 - 0.6 * i.ao.y;      // the bezel's shade on a recessed face (panel.js artDisc)
+  }
   // ---- Grain.
   let gk = i32(m.fx.x + 0.5);
   if (gk > 0 && !(ms.on > 0.5 && gk == ${GRAIN.heat})) {
@@ -354,9 +417,14 @@ override LOD_FADE: bool = false;
     // coordinate is arc length in metres, independent of the wheel's pose.
     var g = grain(select(gk, ${GRAIN.pebble}, gk == ${GRAIN.grip}), i.local, nb, fg);
     if (gk == ${GRAIN.grip}) {
-      let wear = smoothstep(0.095, 0.155, i.uv.x) * (0.72 + 0.28 * noise3(i.local * 84.0));
+      let wear = smoothstep(0.095, 0.155, i.uv.x) * (0.45 + 0.75 * noise3(i.local * 60.0));
       g *= 1.0 - 0.65 * wear;
-      rough -= 0.15 * wear;
+      rough -= 0.17 * wear;
+      // Skin grease and dust: paler where nobody holds it, and in the mould's parting line, a 0.7 mm flash down each side.
+      albedo += vec3f(0.016, 0.015, 0.014) * (1.0 - wear) * sat(noise3(i.local * 34.0) * 2.4 - 0.7);
+      let part = abs(wrapd(i.uv.y, PI)) * i.uv.w;
+      let flash = exp(-part * part / (0.00035 * 0.00035 + fw * fw * 0.25)) * sat(0.0007 / max(fw, 1e-5));
+      albedo += vec3f(0.020) * flash; rough = sat(rough + 0.12 * flash); occ *= 1.0 - 0.35 * exp(-pow((part - 0.0011) / (0.0006 + fw * 0.5), 2.0)) * sat(0.0012 / max(fw, 1e-5));
     }
     gB += g.xyz;
     if (gk == ${GRAIN.heat}) {
@@ -427,6 +495,13 @@ fn sunAt(rel: vec3f) -> vec3f {
   let h = max((F.camPos.y + rel.y - F.camPos.w) * 0.001, 0.0005);
   return F.sunE.rgb * sunTrans(transT, lin, h, F.sunDir.y);
 }
+// What of the cabin a pane shows is drawn beside the cabin's own surfaces, which lighting.js lifts by day (an eye's adaptation, or a camera's
+// shadows opened): the same lift for the pane's reflection, or it reads as a hole. Then a soft shoulder: a reading never drowns.
+fn cabinSheen(L: vec3f, most: f32) -> vec3f {
+  let level = luma(L) * F.sunE.w;
+  let c = L * F.sunE.w * (1.0 + smoothstep(100.0, 5000.0, F.sunE.g) * 4.0 / (1.0 + level * 12.0));
+  return c / (1.0 + luma(c) / most);
+}
 fn noise3g(p: vec3f) -> f32 { return (vnoise(p.xy + p.z * vec2f(0.37, 0.71)) + vnoise(p.yz * 1.03 + p.x * vec2f(0.53, 0.29) + 7.0) + vnoise(p.zx * 0.97 + p.y * vec2f(0.61, 0.43) + 3.0)) / 3.0; }
 /** A second aircraft shown through (setGhost): its paint in the sun and the sky, blended by P.flags.x, brighter at its outline so that it reads against ground and cloud alike. */
 @fragment fn fsGhost(i: VOut) -> @location(0) vec4f {
@@ -448,16 +523,29 @@ fn noise3g(p: vec3f) -> f32 { return (vnoise(p.xy + p.z * vec2f(0.37, 0.71)) + v
   var N = normalize(i.normal);
   let V = normalize(-i.rel);
   if (dot(N, V) < 0.0) { N = -N; }
+  let onSheet = vec2f(i.local.z, i.local.x * 0.62 + i.local.y * 0.78);                    // along the windscreen: across, and up it (m)
+  let sx = dpdx(onSheet); let sy = dpdy(onSheet);
   // Instrument covers are flat, sheltered glass. The forward-scattering
   // film, distortion and tint of a full windscreen do not belong on a dial.
   let toLocal = transpose(mat3x3f(P.model[0].xyz, P.model[1].xyz, P.model[2].xyz));
   if (P.flags.w == 1.0) {
-    let r = reflect(-V, N);
-    let open = dialReflection(i.local, toLocal * r);
+    // No two covers stand quite alike, and none is quite flat: a degree or two, turning slowly across the panel. So each dial has a sheen of its
+    // own, with a curved edge, as in every photograph of a panel.
+    let u = i.local.zy * 10.0;
+    let r = reflect(-V, normalize(N + (P.model * vec4f(0.0, vnoise(u) - 0.5, vnoise(u + 31.0) - 0.5, 0.0)).xyz * 0.11));
+    let rl = toLocal * r;
+    let open = dialReflection(i.local, rl);
     let fr = 0.039 + 0.961 * pow(1.0 - sat(dot(N, V)), 5.0);
+    let both = 2.0 * fr / (1.0 + fr);          // the cover's two faces
     let env = textureSampleLevel(envT, linWrap, envUv(r), 1.0).rgb * F.sunE.rgb;
-    let reflected = env * fr * mix(0.035, 0.92, open);
-    return vec4f(min(reflected * F.sunE.w, vec3f(300.0)), fr);
+    // Where no window stands in the glass, the lit cabin does: a pilot's shirt, the seats, the pale trim, by the light that comes in to them
+    // (a seventh of the sky's and a thirtieth of the sun's: CHOSEN, a pale shirt at 1,500 cd/m^2 at noon).
+    let up = P.model[1].xyz;
+    let lit = (textureSampleLevel(irrT, linWrap, envUv(up), 0.0).rgb * 0.15 + sunTrans(transT, lin, 0.2, F.sunDir.y) * sat(F.sunDir.y) * 0.035) * F.sunE.rgb / PI;
+    let room = lit * vec3f(1.0, 0.97, 0.92) * mix(0.12, 1.9, smoothstep(0.28, 0.72, vnoise(rl.zy * 2.6 + vec2f(3.1, 7.7)))) * smoothstep(-1.0, 0.1, rl.y + 0.35);
+    // And a breath of dust, more of it low on the glass.
+    let film = lit * 0.014 * (0.5 + vnoise(i.local.zy * 60.0));
+    return vec4f(cabinSheen(mix(room, env * 0.6, open) * both + film, 0.17), both);
   }
   // Blown acrylic is never optically flat: a slow waviness of a few milliradians.
   let pl = i.local;
@@ -477,31 +565,65 @@ fn noise3g(p: vec3f) -> f32 { return (vnoise(p.xy + p.z * vec2f(0.37, 0.71)) + v
     let dash = dashReflection(i.local, toLocal * R);
     let up = P.model[1].xyz;
     let irradiance = textureSampleLevel(irrT, linWrap, envUv(up), 0.0).rgb * F.sunE.rgb;
-    L = Fr / PI * (irradiance * mix(0.018, 0.009, dash) +
-        dash * 0.018 * sunAt(i.rel) * sat(dot(up, F.sunDir.xyz)));
+    // Black vinyl under forty years of dust and sun is a 6 % grey; the acrylic has two faces.
+    L = 2.0 * Fr / (1.0 + Fr) / PI * (irradiance * mix(0.030, 0.050, dash) +
+        dash * 0.060 * sunAt(i.rel) * sat(dot(up, F.sunDir.xyz)));
   }
   let H = normalize(V + F.sunDir.xyz);
-  let nl = sat(dot(N, F.sunDir.xyz));
+  // N looks at the eye: from the seat the sun that reaches a pane falls on its other face, and what it lights there comes through.
+  let nl = sat(dot(N, F.sunDir.xyz) * select(1.0, -1.0, inside));
   let a = 0.05 * 0.05;
   let Es = sunAt(i.rel);
-  L += (0.04 + 0.96 * pow(1.0 - sat(dot(V, H)), 5.0)) * dGGX(sat(dot(N, H)), a) * vSmith(nv, nl, a) * Es * nl;
+  if (!inside) { L += (0.04 + 0.96 * pow(1.0 - sat(dot(V, H)), 5.0)) * dGGX(sat(dot(N, H)), a) * vSmith(nv, nl, a) * Es * nl; }
   let Ei = textureSampleLevel(irrT, linWrap, envUv(N), 0.0).rgb * F.sunE.rgb;
-  let haze = 0.010 + 0.028 * pow(1.0 - nv, 2.0);
+  var haze = 0.010 + 0.028 * pow(1.0 - nv, 2.0);
+  var film = 1.0; var bug = 0.0;
+  if (inside) {
+    // The film on an airplane's acrylic, as photographs from the seat show it: thin where a cloth went last (broad arcs), thicker towards the
+    // frame, with smears. The camera looks far through it, so nothing on it is sharp: no detail under a centimetre.
+    let q = onSheet;
+    let arc = length(q - vec2f(-0.35, -0.55));
+    film = 0.35 + 0.75 * fbm(q * 5.0 + 3.0) + 0.55 * (vnoise(vec2f(arc * 34.0, atan2(q.y + 0.55, q.x + 0.35) * 3.0)) - 0.5);
+    film = max(film + 0.5 * smoothstep(0.55, 0.85, vnoise(q * 9.0 + 17.0)), 0.1);
+    haze = 0.007 + 0.021 * film + 0.020 * pow(1.0 - nv, 2.0);
+    // Specks of dust and what is left of insects: out of focus each is a disc as the aperture is, round and 6 to 15 pixels wide on a picture 870
+    // high whatever the slope of the sheet it is on. One place in three of a 60 mm grid, one in four of a 30 mm one.
+    let det = sx.x * sy.y - sx.y * sy.x;
+    if (abs(det) > 1e-14) {
+      for (var s = 0.0; s < 2.0; s += 1.0) {
+        let size = select(0.060, 0.030, s > 0.5); let g = q / size + s * 13.7; let id = floor(g); let h = hash21(id + s * 71.0);
+        if (h > 0.68 + 0.07 * s) {
+          let e = (fract(g) - vec2f(hash21(id + 3.0), hash21(id + 9.0)) * 0.5 - 0.25) * size;
+          let r = mix(select(4.0, 2.8, s > 0.5), select(7.5, 4.5, s > 0.5), fract(h * 53.0)) * F.res.y / 870.0;
+          bug += smoothstep(r, r * 0.5, length(vec2f(e.x * sy.y - e.y * sy.x, e.y * sx.x - e.x * sx.y) / det)) * mix(0.3, 1.0, fract(h * 91.0));
+        }
+      }
+    }
+    haze += 0.055 * bug;
+  }
   // The sheet's own body colour through the longer path of an oblique look (Beer-Lambert through 3 mm at the refracted angle).
   let path = 1.0 / sqrt(max(1.0 - (1.0 - nv * nv) / 2.22, 0.05));
   let absorb = vec3f(1.0) - exp(-vec3f(0.050, 0.022, 0.034) * path * 1.6);
   L += (Es * nl + Ei) / PI * haze * vec3f(0.8, 0.85, 0.9);
   let vs = dot(-V, F.sunDir.xyz);
   if (vs > 0.0) {
-    let film = 0.55 + 0.9 * fbm(pl.zy * 7.0 + pl.x * 3.0);
+    let sheet = select(0.55 + 0.9 * fbm(pl.zy * 7.0 + pl.x * 3.0), 0.7 + film + 2.0 * bug, inside);
     let a1 = dot(pl, vec3f(0.31, 0.83, 0.46)); let b1 = dot(pl, vec3f(0.62, -0.52, 0.59));
     let a2 = dot(pl, vec3f(-0.44, 0.35, 0.83)); let b2 = dot(pl, vec3f(0.55, 0.80, -0.24));
     let hair = pow(vnoise(vec2f(a1 * 1400.0, b1 * 18.0)), 9.0) + pow(vnoise(vec2f(a2 * 1100.0, b2 * 14.0 + 3.0)), 9.0);
     let lit = sat(abs(dot(N, F.sunDir.xyz)) * 5.0);
-    let veil = 0.0045 * film * (phaseHG(vs, 0.82) + 0.25 * phaseHG(vs, 0.45)) + 0.9 * hair * pow(vs, 28.0) * 0.02;
+    var veil = 0.0045 * sheet * (phaseHG(vs, 0.82) + 0.25 * phaseHG(vs, 0.45)) + 0.9 * hair * pow(vs, 28.0) * 0.02;
+    if (vs > 0.82) {
+      // Years of polishing leave fine scratches every way; only those square to the line towards the sun send it on, so they show as short arcs
+      // round it. Taken in the sun's own polar coordinates, a scratch 0.5 to 1 mrad wide.
+      let e1 = normalize(cross(F.sunDir.xyz, vec3f(0.13, 0.99, 0.05))); let e2 = cross(F.sunDir.xyz, e1);
+      let d = vec2f(dot(-V, e1), dot(-V, e2)); let rr = length(d);
+      let arcs = pow(vnoise(vec2f(rr * 620.0, atan2(d.y, d.x) * (5.0 + floor(rr * 18.0)))), 7.0);
+      veil += arcs * 0.05 * pow(vs, 22.0);
+    }
     L += Es * lit * veil / max(nv, 0.25) * vec3f(1.0, 0.97, 0.92);
   }
-  var alpha = sat(0.02 + max(absorb.r, max(absorb.g, absorb.b)) + Fr + haze);
+  var alpha = sat(0.02 + max(absorb.r, max(absorb.g, absorb.b)) + Fr + haze + 0.09 * bug);
   if (clear < 0.6) {
     // A coloured lens: what is behind it is seen through the dye; the lens itself glows with the light inside it.
     L += tint * (Es * (0.25 + 0.75 * nl) + Ei) / PI * 0.55;
@@ -805,7 +927,7 @@ struct S { vp: mat4x4f, toBody: mat4x4f }
   const writeMaterials = () => {
     model.materials.slice(0, MAX_MATERIALS).forEach((m, k) => {
       const em = (Array.isArray(m.emissive) ? Math.max(...m.emissive) : (m.emissive ?? 0)) * (m.lamp ? (lampLevels[m.lamp] ?? 0) : 1);
-      MU.set([...m.baseColor, m.metallic ?? 0, m.roughness ?? 0.5, m.coat ?? 0, KIND[m.kind ?? "plain"] ?? 0, em, GRAIN[m.grain ?? "none"] ?? 0, m.f0cut ?? 0, m.panelLit ? 1 : 0, m.inkOnly ? 1 : 0], k * 12);
+      MU.set([...m.baseColor, m.metallic ?? 0, m.roughness ?? 0.5, m.coat ?? 0, KIND[m.kind ?? "plain"] ?? 0, em, GRAIN[m.grain ?? "none"] ?? 0, m.f0cut ?? 0, m.panelLit ? 1 : 0, m.sort ?? (m.inkOnly ? 1 : 0)], k * 12);
     });
     device.queue.writeBuffer(mbuf, 0, MU);
   };
