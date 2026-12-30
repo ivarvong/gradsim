@@ -55,10 +55,10 @@ fn puff(D: f32, dc: f32, s: f32, reach: f32, wgt: f32) -> f32 {
   return mix(D, smin(n, D, 0.1 * s), wgt);
 }
 /** Billows as a displacement of the surface, for the modelled clouds' finer texture: dc (the Worley distance to the
- *  nearest feature point, mean 0.65) pushes the surface out near a feature point and in between them, by up to amp
- *  cells. Continuous, unlike puff(): a part-grown puff is a sphere cap on a smooth face, which lights as a dot
+ *  nearest feature point, mean 0.65) pushes the surface out near a feature point and further in between them, by up to amp
+ *  cells (out by 0.45 of it at the most, which is what a march in clear air has to keep clear of). Continuous, unlike puff(): a part-grown puff is a sphere cap on a smooth face, which lights as a dot
  *  (polka dots on the lab's tower, F02). */
-fn billow(D: f32, dc: f32, s: f32, amp: f32, wgt: f32) -> f32 { return D + wgt * amp * s * (dc - 0.65); }
+fn billow(D: f32, dc: f32, s: f32, amp: f32, wgt: f32) -> f32 { return D + wgt * amp * s * (dc - 0.45); }
 /** The orders of scattering after the first, per unit of sun illuminance, at optical depth tau toward the sun, for
  *  a view at cosine c to the sun; o: the baked openness (0.4 + 0.6 sky visibility). Terms 1-4 and 7-8 of the lab's
  *  source (lab.js term(): octaves after Wrenninge et al. 2013, each slower through the cloud and broader in angle),
@@ -74,7 +74,7 @@ const MS_FIT = array<f32, 14>(0.0, 0.0, 0.022, 0.0, 0.186, 0.186, 0.0, 0.600, 0.
 fn sizeG(tR: f32) -> f32 { return tR / (tR + 60.0); }
 fn msFit(tau: f32, hg: f32, o: f32, g: f32) -> f32 {
   let iso = 1.0 / (4.0 * 3.14159265);
-  return o * (MS_FIT[0] * iso * exp(-tau) + MS_FIT[1] * hg * exp(-0.3 * tau) + MS_FIT[2] * iso * exp(-0.1 * tau) + (MS_FIT[3] + MS_FIT[11] * g) * iso * exp(-0.03 * tau))
+  return o * (MS_FIT[0] * iso * exp(-tau) + MS_FIT[1] * hg * exp(-0.3 * tau) + MS_FIT[2] * iso * exp(-0.1 * tau) + (MS_FIT[3] + MS_FIT[11] * g) * iso * exp(-0.05 * tau))
        + MS_FIT[6] * iso * exp(-tau) + MS_FIT[7] * hg * exp(-0.3 * tau);
 }
 `;
@@ -82,12 +82,13 @@ fn msFit(tau: f32, hg: f32, o: f32, g: f32) -> f32 {
 function rng(seed) { let a = seed >>> 0; return () => { a = (a + 0x6d2b79f5) >>> 0; let t = a; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
 
 /** The kinds of cumulus, by vertical development. H: height in column radii; plumes: the thermals that build it;
- *  r0: their radius; lobes: cauliflower lobes a bubble carries (first and second generation). */
+ *  r0: their radius; mounds: the low heaps its base is spread by (a fair-weather cumulus is 2 to 4 times as wide as
+ *  it is tall: the diagonal is 1.8 radii, so H 0.42 is 4:1, 0.68 about 2.6:1, 1.05 about 1.7:1); lobes: cauliflower lobes a bubble carries (first and second generation). */
 export const KINDS = {
-  humilis:   { H: 0.55, plumes: 7, r0: [0.24, 0.34], lobes: [7, 4] },
-  mediocris: { H: 1.0, plumes: 8, r0: [0.26, 0.36], lobes: [7, 4] },
-  congestus: { H: 1.5, plumes: 9, r0: [0.28, 0.38], lobes: [7, 4] },
-  tower:     { H: 2.3, plumes: 10, r0: [0.3, 0.4], lobes: [7, 4] },
+  humilis:   { H: 0.42, plumes: 5, mounds: 16, r0: [0.24, 0.34], lobes: [5, 3] },
+  mediocris: { H: 0.68, plumes: 6, mounds: 16, r0: [0.22, 0.34], lobes: [5, 3] },
+  congestus: { H: 1.05, plumes: 8, mounds: 14, r0: [0.24, 0.36], lobes: [6, 3] },
+  tower:     { H: 2.3, plumes: 10, mounds: 8, r0: [0.3, 0.4], lobes: [7, 4] },
 };
 /** The atlas: which kind each slot holds (weather.js picks slots by population). */
 const COUNTS = { humilis: 10, mediocris: 10, congestus: 6, tower: 6 };   // the common clouds get the most shapes
@@ -108,16 +109,18 @@ export const SLOT_BASE = [0, 10, 20, 26], SLOT_COUNT = [10, 10, 6, 6];
 export function growSkeleton(kind, seed) {
   const K = KINDS[kind], rnd = rng(seed * 7919 + 13), R = (a, b) => a + (b - a) * rnd();
   const spheres = [], lean = [R(-0.06, 0.06), R(-0.06, 0.06)], LIM = 0.74;
+  // The plan is a ragged oval, no disc: the plumes and heaps stand along it (towers stay round).
+  const oval = K.H > 2 ? 1 : R(0.45, 0.95);
   const scale = Math.min(1, 0.45 + 0.35 * K.H);
   const CEIL = K.H * 1.3 + 0.2 - 0.12;   // the volume's top, less room for the march's billows: nothing may be cut flat by it   // low clouds: smaller plumes (a humilis is a heap of small mounds)
   for (let i = 0; i < K.plumes; i++) {
     const nSh = K.H > 1.2 ? 4 : 2;   // tall clouds: more shoulders, so the crown is broad (a congestus is wide at the top, not a cone)
     const main = i === 0, shoulder = i > 0 && i <= nSh;
-    const d = main ? R(0, 0.12) : shoulder ? R(0.22, 0.4) : R(0.3, 0.52);
+    const d = K.H > 2 ? (main ? R(0, 0.12) : shoulder ? R(0.22, 0.4) : R(0.3, 0.52)) : main ? R(0, 0.4) : R(0.15, 0.6);
     const a = main ? R(0, 6.2832) : i * 2.39996 + R(-0.4, 0.4);
     const top = K.H * (main ? R(0.9, 0.97) : shoulder ? (K.H > 1.2 ? R(0.68, 0.9) : R(0.55, 0.85)) : R(0.25, 0.55));
     const r0 = R(...K.r0) * scale * (main ? 1.12 : shoulder ? 1.0 : 0.85);
-    let x = d * Math.cos(a), z = d * Math.sin(a), y = r0 * 0.6;
+    let x = d * Math.cos(a), z = d * Math.sin(a) * oval, y = r0 * 0.6;
     const yHead = Math.max(Math.min(top - r0 * 1.2, CEIL - r0 * 1.2 - 0.25), y);
     while (spheres.length < MAX_SPHERES * 0.12) {
       const f = Math.min(1, y / Math.max(top, 1e-3));
@@ -130,6 +133,11 @@ export function growSkeleton(kind, seed) {
       const step = 0.65 * r;
       y = Math.min(y + step, yHead); x += R(-1, 1) * 0.15 * r + lean[0] * step * 2.5; z += R(-1, 1) * 0.15 * r + lean[1] * step * 2.5;
     }
+  }
+  // The heaps: low, wide, cut by the condensation level near their widest, so the cloud is broadest at its base.
+  for (let i = 0; i < K.mounds; i++) {
+    const d = 0.72 * Math.sqrt((i + 0.5) / K.mounds), a = i * 2.39996 + R(-0.5, 0.5), r = Math.min(0.3, K.H * 0.42) * R(0.5, 1.05) * (1.15 - 0.6 * d);
+    spheres.push([d * Math.cos(a), r * R(0, 0.45), d * Math.sin(a) * oval, r]);
   }
   const n0 = spheres.length;
   // Distance from p to the union of spheres [0, n): a lobe is kept only where it stands out of what is there.
@@ -151,7 +159,7 @@ export function growSkeleton(kind, seed) {
         if (c[1] - rc * 0.3 < 0.03) continue;                                // not under the base
         if (c[1] + rc > CEIL) continue;                                       // nor through the volume's top
         const ch = Math.hypot(c[0], c[2]);
-        if (ch + rc > 0.97) continue;                                         // inside the specimen's box
+        if (ch + rc > 0.9) continue;                                         // inside the specimen's box
         if (dist([c[0] + dx * rc, c[1] + dy * rc, c[2] + dz * rc], spheres.length) < rc * 0.2) continue;   // buried: its crown must stand out
         spheres.push([...c, rc]); j++;
       }
@@ -186,8 +194,18 @@ struct Spec { n: vec4f, s: array<vec4f, ${MAX_SPHERES}> }   // n: sphere count, 
     if (d > D + 0.1) { continue; }
     D = smin(D, d, select(0.15 * b.w, 0.08, i < n0));
   }
+  // What no pile of spheres has: turrets within turrets, and margins torn by the dry air mixed in. Three octaves of
+  // billow a third, a sixth and a twelfth of the radius across (a voxel is a fiftieth), and an erosion by smooth noise,
+  // drawn out level, that takes the most from the low flanks. Baked, so the march pays nothing for it.
+  let o = vec3f(0.37, 0.11, 0.59) * (S.n.z + 1.0);
+  let bl = textureSampleLevel(noiseT, linR, p * 0.735 + o, 0.0);
+  let er = textureSampleLevel(noiseT, linR, p * vec3f(0.42, 0.8, 0.42) + o.zxy, 0.0);
+  let low = 1.0 - smoothstep(0.1, 0.75, p.y * 1.3 / (S.n.y - 0.2));
+  D += 0.16 * (bl.r - 0.5) + 0.1 * (bl.g - 0.5) + 0.055 * (bl.a - 0.5);
+  D += mix(0.22, 0.6, low) * max(er.b - 0.49, -0.09);
+  D = smax(D, length(p.xz) - 0.96, 0.06);                      // nothing reaches the volume's sides
   // The condensation level: a flat base.
-  D = smax(D, 0.03 - p.y, 0.06);
+  D = smax(D, 0.03 - p.y, 0.04);
   textureStore(outT, id, vec4f(D, 1.0, 1.0, 1.0));   // one slot at a time into a VOX^3 scratch volume
 }`;
 

@@ -22,7 +22,7 @@ export const PRESETS = {
   clear:     { cover: 0.00, growth: 0.8, towers: 0.00, deck: 0.00, cirrus: 0.00 },
   cirrus:    { cover: 0.00, growth: 0.8, towers: 0.00, deck: 0.00, cirrus: 0.55 },
   few:       { cover: 0.12, growth: 0.8, towers: 0.00, deck: 0.00, cirrus: 0.20 },
-  scattered: { cover: 0.30, growth: 1.15, towers: 0.04, deck: 0.00, cirrus: 0.25 },
+  scattered: { cover: 0.30, growth: 0.8, towers: 0.00, deck: 0.00, cirrus: 0.18 },
   broken:    { cover: 0.62, growth: 1.0, towers: 0.08, deck: 0.25, cirrus: 0.15 },
   overcast:  { cover: 0.30, growth: 0.8, towers: 0.00, deck: 1.00, cirrus: 0.00 },
   deck:      { cover: 0.10, growth: 0.9, towers: 0.03, deck: 0.72, cirrus: 0.20 },
@@ -125,22 +125,23 @@ fn cand(s: i32, id: vec2i) -> vec3f {
   if (amount <= 0.001) { return vec3f(0.0); }
   let r = h2(id, seed + u32(s) * 977u);
   // Wide jitter for the small clouds, so no lattice shows; the big ones stay nearer their cell centres.
-  let off = (r.xy - 0.5) * select(0.6, 0.85, s <= 1);
+  let off = (r.xy - 0.5) * select(select(0.6, 0.7, s == 1), 0.85, s == 0);
   let c = (vec2f(id) + 0.5 + off) * cell;
   let reg = mix(1.0, regional(c, seed), G.b.z);
   let local = amount * reg;
   var th = 0.0;
   if (s <= 1) { th = thermals(c, seed); }
-  var p = local * (0.2 + 7.0 * th) + 0.006;                                     // humilis: on the thermals
-  if (s == 1) { p = local * (0.12 + 3.0 * th); }                                // mediocris: fewer (r27: a wall), at the strongest
-  if (s == 2) { p = (local - 0.12) * 0.75 * clamp(growth - 0.35, 0.0, 1.3); }   // congestus: only an active sky grows them
+  var p = local * (0.4 + 2.8 * th) + 0.006;                                    // humilis: on the thermals, with gaps
+  if (s == 1) { p = local * (0.5 + 3.4 * th); }                                 // mediocris: the body of a fair-weather sky
+  if (s == 2) { p = (local - 0.12) * 1.1 * clamp(growth - 0.35, 0.0, 1.3); }   // congestus: only an active sky grows them
   if (s == 3) { p = local * 0.75; }
   if (r.z >= p) { return vec3f(0.0); }
   // Sizes skewed small within each population (many small, few large: r.w cubed), and the populations kept apart
   // in size so the sky has a hierarchy, not one scale of cloud (r27).
-  var R = cell * mix(0.26, 0.62, r.w * r.w * r.w) * (0.8 + 0.4 * min(local, 1.0));
-  if (s == 1) { R = cell * mix(0.17, 0.4, r.w * r.w); }
-  if (s <= 1) { R *= 0.7 + 0.5 * th; }                // bigger at a thermal's core, smaller at its fringe
+  // (The smallest are fractus: shreds of 100 m that the octaves tear to nothing solid.)
+  var R = cell * mix(0.13, 0.62, r.w * r.w) * (0.8 + 0.4 * min(local, 1.0));
+  if (s == 1) { R = cell * mix(0.2, 0.62, r.w * r.w); }
+  if (s <= 1) { R *= 0.8 + 0.5 * th; }                // bigger at a thermal's core, smaller at its fringe
   if (s == 2) { R = cell * mix(0.16, 0.3, r.w); }
   if (s == 3) { R = cell * mix(0.15, 0.3, r.w); }
   R = min(R, cell * (0.62 - max(abs(off.x), abs(off.y))));
@@ -194,7 +195,7 @@ fn scan(q: vec2f) -> Scan {
       var hit = false;
       for (var s2 = s + 1; s2 < 4; s2++) {
         let o = cand(s2, vec2i(floor(c / cellOf(s2))));
-        if (o.z > 0.0 && length(c - o.xy) < R + o.z) { hit = true; }
+        if (o.z > 0.0 && length(c - o.xy) < 0.85 * (R + o.z)) { hit = true; }
       }
       if (hit) { continue; }
       let r2 = h2(id, seed + u32(s) * 977u + 331u);
