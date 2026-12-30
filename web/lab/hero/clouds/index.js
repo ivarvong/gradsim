@@ -258,7 +258,8 @@ fn cloudDensity(q: vec2f, h: f32, w: vec4f, spacing: f32, fine: bool) -> f32 {
   if (inDeck) {
     // The deck: a slab whose top the weather map sets; open where the map says so.
     let Dd = max(CU.layer.z - h, h - dTop) + (1.0 - smoothstep(0.0, 0.12, w.b)) * 200.0;
-    if (Dd < D) { dens = max(dens, CU.dens.z); }
+    // (Deck matter inside a cumulus's column is deck, lit and billowed as the rest of it: it used to show the column as an oval stain.)
+    if (Dd < D) { dens = max(dens, CU.dens.z); body = 1.0; gBody = 1.0; gVis = vec2f(1.0); }
     D = min(D, Dd);
     thick = max(thick, dTop - CU.layer.z);
     if (!inCu) { baseH = CU.layer.z; }
@@ -659,7 +660,10 @@ fn sunTau(q: vec2f, h: f32, s0: f32, jit: f32) -> f32 {
   // billow shadows the one behind it and its lit side is crisp; the march below sees only the coarse cloud.
   var dsf = 5.0;
   // (VU.e.z, perf: where the step is longer than that many metres the billow-scale steps are below the pixel: none.)
-  let nf = select(i32(CU.opt.w), 0, VU.e.z > 0.0 && s0 > VU.e.z);
+  // (Dithered over a fifth either way, so that no line of brightness runs through a cloud as it comes near. A deck keeps
+  // every look unless its tier says 100 m or more: its long level base shows the smallest difference as a line.)
+  let far = VU.e.z > 0.0 && s0 * (0.8 + 0.4 * jit) > VU.e.z && (standard || VU.e.z >= 100.0);
+  let nf = select(i32(CU.opt.w), 0, far);
   for (var k = 0; k < nf; k++) {
     let dm = d + dsf * jit;
     qe = q + sun.xz * dm; he = h + sun.y * dm;
@@ -669,7 +673,7 @@ fn sunTau(q: vec2f, h: f32, s0: f32, jit: f32) -> f32 {
   }
   var ds = max(s0, 40.0);
   // (Far off, where a step is longer than a billow, half the looks: the shadow map has the rest of the way.)
-  let n = select(i32(CU.march.y), 3, VU.e.z > 0.0 && s0 > VU.e.z);
+  let n = select(i32(CU.march.y), 3, far && standard);
   for (var k = 0; k < n; k++) {
     // (volLight: after VU.c.w coarse steps, the rest from the baked volume in one look.)
     if (!standard && VU.c.z > 0.5 && f32(k) >= VU.c.w) {
