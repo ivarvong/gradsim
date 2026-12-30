@@ -14,7 +14,7 @@
 // Everything here is plain arrays (it runs in node for checks); uploadWaterField makes the textures.
 import { toW, makeFrame, setOrigin } from "../data/frame.js";
 import { FIT } from "../fit.js";
-import { NEVER } from "../../../gfx/turns.js";
+import { NEVER, breathe } from "../../../gfx/turns.js";
 
 /**
  * Optical water types. Per channel (R, G, B ~ 620, 540, 460 nm), per metre:
@@ -301,7 +301,11 @@ function farField(world, sea) {
  *                 the usual reach of a windbreak's wake), MODELLED from the DEM and the lidar canopy heights;
  *   fetch   metres of open water upwind (to 60 km; beyond the region the far water mask carries on).
  */
-export function windField(field, world, dirDeg) {
+export function windField(field, world, dirDeg) { const rows = windRows(field, world, dirDeg); let r; do r = rows.next(); while (!r.done); return r.value; }
+/** The same, stopping for a frame whenever `turn` (gfx/turns.js) says so. */
+export async function windFieldBeside(turn, field, world, dirDeg) { const rows = windRows(field, world, dirDeg); for (let r = rows.next(); ; r = rows.next()) { if (r.done) return r.value; await breathe(turn); } }
+
+function* windRows(field, world, dirDeg) {
   const t0 = performance.now();
   const S = 4, n = field.size, m = n / S, a = dirDeg * Math.PI / 180;
   const ux = Math.sin(a), uz = -Math.cos(a);   // unit vector toward where the wind comes FROM (north = -z)
@@ -314,7 +318,7 @@ export function windField(field, world, dirDeg) {
     return h;
   };
   const steps = []; for (let t = 10; t < 60000; t *= 1.32) steps.push(t);
-  for (let r = 0; r < m; r++) for (let c = 0; c < m; c++) {
+  for (let r = 0; r < m; r++) { if (!(r & 15)) yield; for (let c = 0; c < m; c++) {
     const k = (r * S + (S >> 1)) * n + c * S + (S >> 1);
     if (shore.at(k) < -40) continue;
     const x = x0 + (c * S + (S >> 1)) * dx, z = z0 + (r * S + (S >> 1)) * dz, lv = level.at(k);
@@ -338,10 +342,11 @@ export function windField(field, world, dirDeg) {
       if (H > 1) sh = Math.max(sh, (1 - smooth(6, 25, t / H)) * sat(H / 4));
     }
     shelter[r * m + c] = sh; fetch[r * m + c] = ft < 0 ? 60000 : ft;
-  }
+  } }
   // Soften: the wake of a ragged treeline is not ragged.
   const one = new Float32Array(m * m).fill(1);
-  return { size: m, scale: S, shelter: boxBlur(shelter, m, m, 1, one), fetch: boxBlur(fetch, m, m, 1, one), dir: dirDeg, ms: Math.round(performance.now() - t0) };
+  const soft = boxBlur(shelter, m, m, 1, one); yield;
+  return { size: m, scale: S, shelter: soft, fetch: boxBlur(fetch, m, m, 1, one), dir: dirDeg, ms: Math.round(performance.now() - t0) };
 }
 
 const f16 = (src) => { const o = new Float16Array(src.length); o.set(src); return o; };
@@ -355,7 +360,7 @@ export async function uploadWaterField(gpu, mipper, field, wind, turn = NEVER) {
   // With `turn` (gfx/turns.js) it lets frames be drawn between its bands; without, it is done when it returns.
   const writeMain = async (w, turn = NEVER) => {
     // In bands, so the half-float copy of the field is never whole in memory.
-    const BAND = 64, buf = new Float16Array(n * BAND * 4), m = w?.size ?? 0, S = w?.scale ?? 1;
+    const BAND = 32, buf = new Float16Array(n * BAND * 4), m = w?.size ?? 0, S = w?.scale ?? 1;
     for (let r0 = 0; r0 < n; r0 += BAND) {
       for (let r = r0; r < r0 + BAND; r++) {
         const fy = Math.min(m - 1.001, Math.max(0, (r + 0.5) / S - 0.5)), i = fy | 0, ty = fy - i;
@@ -374,22 +379,22 @@ export async function uploadWaterField(gpu, mipper, field, wind, turn = NEVER) {
   await writeMain(wind, turn);
   // Private: fetch (log2 metres) and the water type per cell, on the wind grid; nearest-sampled for the type.
   const m = wind.size, aux = device.createTexture({ label: "water wind", format: "rgba16float", size: [m, m], usage: U.TEXTURE_BINDING | U.COPY_DST });
-  const writeAux = (w) => {
+  const writeAux = async (w, turn = NEVER) => {
     const buf = new Float16Array(m * m * 4), N = field.node, S = w.scale;
-    for (let r = 0; r < m; r++) for (let c = 0; c < m; c++) {
+    for (let r = 0; r < m; r++) { if (!(r & 31)) { const pause = turn(); if (pause) await pause; } for (let c = 0; c < m; c++) {
       const x = field.x0 + (c * S + S / 2) * field.dx, z = field.z0 + (r * S + S / 2) * field.dz;
       const nk = Math.round(Math.min(N.rows - 1, Math.max(0, (z - N.z0) / N.dz))) * N.cols + Math.round(Math.min(N.cols - 1, Math.max(0, (x - N.x0) / N.dx)));
       const o = (r * m + c) * 4;
       buf[o] = Math.log2(Math.max(1, w.fetch[r * m + c])); buf[o + 1] = w.shelter[r * m + c]; buf[o + 2] = N.type[nk]; buf[o + 3] = N.D[nk];
-    }
+    } }
     device.queue.writeTexture({ texture: aux }, buf, { bytesPerRow: m * 8 }, [m, m]);
   };
-  writeAux(wind);
+  await writeAux(wind, turn);
   let far = null;
   if (field.far) {
     far = device.createTexture({ label: "water far", format: "rgba16float", size: [field.far.size, field.far.size], usage: U.TEXTURE_BINDING | U.COPY_DST });
     device.queue.writeTexture({ texture: far }, field.far.half, { bytesPerRow: field.far.size * 8 }, [field.far.size, field.far.size]);
     field.far.half = null;
   }
-  return { main, view: main.createView(), aux, auxView: aux.createView(), far, farView: far?.createView() ?? null, setWind(w) { writeMain(w); writeAux(w); } };
+  return { main, view: main.createView(), aux, auxView: aux.createView(), far, farView: far?.createView() ?? null, async setWind(w, turn) { await writeMain(w, turn); await writeAux(w, turn); } };
 }

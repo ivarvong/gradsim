@@ -66,6 +66,10 @@ def visitor(browser, url):
         Object.defineProperty(Navigator.prototype, "webdriver", {get: () => false});
         window.frames_ = []; window.stalls = [];
         new PerformanceObserver(list => { for (const e of list.getEntries()) stalls.push([e.startTime, e.duration]); }).observe({type: "longtask"});
+        // Chrome's own account of a late frame: which scripts ran in it, and how long each held it.
+        window.late_ = [];
+        new PerformanceObserver(list => { for (const e of list.getEntries()) late_.push({at: e.startTime, ms: Math.round(e.duration), blockedMs: Math.round(e.blockingDuration),
+          scripts: e.scripts.map(s => [s.sourceFunctionName || s.invoker, s.sourceURL.split("/").slice(-2).join("/"), Math.round(s.duration)]).sort((a, b) => b[2] - a[2]).slice(0, 4)}); }).observe({type: "long-animation-frame"});
         const mark = performance.mark.bind(performance);
         performance.mark = (name, o) => {
           if (name === "sim:frame1") setTimeout(() => document.getElementById("briefGo").click(), 0);
@@ -77,9 +81,11 @@ def visitor(browser, url):
     page.wait_for_function("performance.getEntriesByName('sim:ready').length", timeout=90000)
     result = page.evaluate("""() => {
       const at = n => Math.round(performance.getEntriesByName(n)[0]?.startTime), fly = at("sim:fly"), spans = frames_.slice(1).map(f => f[1]).sort((a, b) => a - b);
+      const marks = performance.getEntriesByType("mark").filter(e => e.startTime >= fly);
+      const worst = late_.filter(e => e.at + e.ms > fly).sort((a, b) => b.ms - a.ms).slice(0, 3).map(e => ({...e, at: Math.round(e.at - fly), after: marks.filter(m => m.startTime <= e.at).at(-1)?.name}));
       return {pictureMs: at("sim:frame1"), flyMs: fly, worldMs: at("sim:ready"), framesMeanwhile: spans.length,
         medianFrameMs: +spans[spans.length >> 1]?.toFixed(1), worstFrameMs: +spans.at(-1)?.toFixed(1), over50: spans.filter(s => s > 50).length,
-        longestTaskMs: Math.round(Math.max(0, ...stalls.filter(([t]) => t > fly).map(s => s[1]))), tick: sim.core.get("tick")};
+        longestTaskMs: Math.round(Math.max(0, ...stalls.filter(([t]) => t > fly).map(s => s[1]))), worst, tick: sim.core.get("tick")};
     }""")
     page.close()
     assert not errors, errors

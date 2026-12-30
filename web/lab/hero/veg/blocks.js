@@ -3,7 +3,7 @@
 // can use. The CPU tests blocks of 64 neighbours by their bounds and lists the ones to look at; the compute pass runs
 // one workgroup a listed block. The measured trees keep their places in the buffer (stand.js, the impostors' noise and
 // the path tracer count on them) and are visited through `order`, sorted along a Morton curve.
-import { NEVER } from "../../../gfx/turns.js";
+import { NEVER, breathe } from "../../../gfx/turns.js";
 import { newBounds, clearBounds, growBounds } from "./live.js";
 
 const B = 64;
@@ -24,6 +24,7 @@ export function mortonOrder(inst, stride, n) {
 export async function createBlocks(device, { instData, stride, nLidar, count, turn = NEVER }) {
   const n = Math.ceil(count / B), S = GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST;
   const order = mortonOrder(instData, stride, nLidar);
+  await breathe(turn);
   // Bounds of a block: x, y, z of the middle, radius (of the trees whole, about their middles).
   const bounds = new Float32Array(n * 4), picked = new Uint32Array(n);
   // Where instance k is read: the caller's array, or after keepFrom() the pools' part of it and the few measured trees that share a

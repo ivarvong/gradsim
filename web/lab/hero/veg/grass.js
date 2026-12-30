@@ -319,15 +319,15 @@ export async function createGrass(ctx, { vegB, vegmap }) {
     centre = [cx, cz]; stats.rebuilds++; stats.rebuildMs = performance.now() - t0;
   }
   const MAXD = Number(Q.get("grassR") ?? S0 * 2 ** (LEVELS - 1) * SIDE / 2 * 0.98);
-  let draw = false;
+  let draw = false, first = !!ctx.late;   // arriving beside a flight, the first window is made over a few frames and not in one
   const LVd = new Float32Array(4 * LEVELS);
   return {
     stats,
     update(eye) {
       const agl = eye[1] - groundAt(eye[0], eye[2]);
       // Start warming during descent before the blades become visible.
-      if (agl < 300) cover.warm(eye[0] / TEXEL, eye[2] / TEXEL);
-      draw = agl < 220;
+      const warm = agl < 300 && cover.warm(eye[0] / TEXEL, eye[2] / TEXEL, first ? 24 : 6);
+      draw = agl < 220 && !(first &&= !warm);
       stats.drawn = draw;
       if (!draw) return;
       if (!centre || Math.max(Math.abs(eye[0] - centre[0]), Math.abs(eye[2] - centre[1])) > WIN * TEXEL / 4) rebuild(Math.round(eye[0] / 8) * 8, Math.round(eye[2] / 8) * 8);

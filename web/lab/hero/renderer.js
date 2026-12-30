@@ -250,7 +250,7 @@ export async function createHeroRenderer(canvas, opts = {}) {
   // Started late they wait for the workers the first picture needs (the aircraft's and the airport's): a phone has few fast cores.
   let airportPlaced; const firstWorkers = Promise.all([aircraftData, new Promise((r) => { airportPlaced = r; })]);
   const jobs = (opts.sceneryModules ?? []).map(({ name, prepare, create }) => ({
-    name, create, data: (late ? firstWorkers : Promise.resolve()).then(() => prepare({ world, frame, Q }))
+    name, create, data: (late ? firstWorkers : Promise.resolve()).then(() => prepare({ world, frame, Q, wind: opts.page?.wind }))
       .catch(e => { console.warn(name + " preparation failed:", e); return null; }),
   }));
   const groundAt = makeGroundAt(world);
@@ -318,7 +318,7 @@ export async function createHeroRenderer(canvas, opts = {}) {
   const MODULE_METHODS = ["update", "encodeCull", "encodeBeforeGeometry", "drawShadow", "drawGBuffer", "encodeAfterLighting", "drawForward", "encodeAfterClouds"];
   const recordModule = (m, feature) => m && spans(m, m.feature ?? feature ?? (m.name === "veg" ? "vegetation" : "surface"), ...MODULE_METHODS);
   let turnNow = NEVER;   // finish()'s: long work of a part that arrives while frames are drawn asks it when to stop for one
-  const sceneryCtx = { turn: () => turnNow(), own, night: N, hidden: HIDDEN, spans, prof, hiz, worldData: opts.worldData ?? null, gpu: own("surface"), frameBuffer, shadowFrames, shadowBuffer, shadowT, mipper, terrain, scenery, lights, SKIP, base, GB, atmo, world, objects, groundAt, frame, Q, canvas, observer: opts.observer ?? null };
+  const sceneryCtx = { wind: opts.page?.wind, turn: () => turnNow(), own, night: N, hidden: HIDDEN, spans, prof, hiz, worldData: opts.worldData ?? null, gpu: own("surface"), frameBuffer, shadowFrames, shadowBuffer, shadowT, mipper, terrain, scenery, lights, SKIP, base, GB, atmo, world, objects, groundAt, frame, Q, canvas, observer: opts.observer ?? null };
   async function startScenery(job) {
     try {
       const m = recordModule(await job.create({ ...sceneryCtx, gpu: own(job.name), late }, late && job.name === "surface" ? null : await job.data), job.name);   // the surface's is for its rest()
@@ -847,7 +847,7 @@ export async function createHeroRenderer(canvas, opts = {}) {
       if (finished) return;
       compileBehind(true); turnNow = turns(rest, slice);
       const stage = async (name, f) => { try { await rest(); await f(); } catch (e) { console.warn("hero renderer: " + name + " did not arrive:", e); } mark("late-" + name); };
-      const occlusion = stage("occlusion", async () => { await aircraft.finish?.(); releaseMeshes(model); });
+      const occlusion = stage("occlusion", async () => { await aircraft.finish?.(turnNow); releaseMeshes(model); });
       await stage("clouds", () => clouds.finish?.(rest));
       const more = loadPlaced(base, world, ["trees", "buildings", "roads"], objectOpts);
       more.catch(() => {});   // told below
@@ -1064,7 +1064,7 @@ function pageSide(core, canvas, opts, inner) {
     },
     jumped() { core.cut(); prop.seconds = null; srGear = srGearT = null; srChute = 0; },
     snap() { inner.snap(); },
-    unsettled: () => [["objects", core.finished()], ["imagery", inner.imageryDone()], ["far shadow", terrain.farShadowDone()], ["skyline", surface?.shared.parts.city?.settled() ?? true], ["targets", !inner.rebuilding()], ["exposure", inner.steady() && inner.sinceCut() >= 12]].filter(([, ok]) => !ok).map(([id]) => id),
+    unsettled: () => [["objects", core.finished()], ["imagery", inner.imageryDone()], ["far shadow", terrain.farShadowDone()], ["skyline", surface?.shared.parts.city?.settled() ?? true], ["water", surface?.shared.parts.water?.settled() ?? true], ["targets", !inner.rebuilding()], ["exposure", inner.steady() && inner.sinceCut() >= 12]].filter(([, ok]) => !ok).map(([id]) => id),
     settled: () => api.unsettled().length === 0,
     // Let the resize fence drain instead of filling the queue with redraws
     // at the previous resolution while a paused view settles.
