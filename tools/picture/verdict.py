@@ -56,7 +56,9 @@ def judge(a, meta, geo, art, name, treeless=None):
     small = [w for w in sized if w["arcmin"] < L["words_arcmin"]]; faint = [w for w in named if w["contrast"] < L["words_contrast"] and w["match"] >= HIDDEN]
     if small: w = min(small, key=lambda w: w["arcmin"]); bad.append(("small words", f"{len(small)} of {len(sized)} {'instrument names' if sized is named else 'flight instrument figures'} too small to read, worst {w['text']} {w['arcmin']}' (20/20 reads {L['words_arcmin']:.0f}')"))
     if faint: w = min(faint, key=lambda w: w["contrast"]); bad.append(("faint words", f"{len(faint)} of {len(named)} instrument names lose over half their contrast, worst {w['text']} {w['contrast']}"))
-    if named and (mid := float(np.median([w["match"] for w in named]))) < L["words_match"]: bad.append(("blurred", f"the instrument names are {mid:.2f} like the artwork (limit {L['words_match']}): out of focus"))
+    # A name under the yoke is not asked here either: with the coordinator's four behind it, the middle of ten was the mean of the two worst that show.
+    seen = [w for w in named if w["match"] >= HIDDEN]
+    if seen and (mid := float(np.median([w["match"] for w in seen]))) < L["words_match"]: bad.append(("blurred", f"the instrument names are {mid:.2f} like the artwork (limit {L['words_match']}): out of focus"))
     # The radios' dials are not flight instruments, and a sliver of one under a control still reads.
     hid = {k: c for k, c in cov.items() if c["share"] > (L["covered"] if c["primary"] else L["covered_other"])}
     if hid: bad.append(("covered", "controls lie over " + ", ".join(f"{k} {int(c['share'] * 100)} %" for k, c in hid.items())))
