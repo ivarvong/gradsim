@@ -4,8 +4,9 @@
 import { loadAirportData } from "./airport-data.js";
 import { createAirportLights } from "./airport-lights.js";
 import { createPavement, PAINT, WGSL as PAVE_WGSL } from "./airport-pavement.js";
+import { createProps, airfieldMeshes, WGSL as PROPS_WGSL } from "./airport-props.js";
 
-export const WGSL = { ...PAVE_WGSL };
+export const WGSL = { ...PAVE_WGSL, ...PROPS_WGSL };
 
 /** Taxiway paint of the airport product (web/airport.js taxiwayLines: AC 150/5340-1M centrelines, enhanced centrelines, holding positions) as ribbons. */
 /**
@@ -65,6 +66,12 @@ export default async function createAirport(ctx, shared) {
   if (pavement) pavement.setLines([...taxiLines(ctx), ...(pavement.apronLines ?? [])]);
   const lights = await start("lights", () => createAirportLights(ctx, shared, data, pavement));
   if (lights) ctx.SKIP.add("light sprites");   // the old sprite pass: its lamps are drawn by lamps.js now, under the same layer switch
+  if (pavement) await start("props", async () => {
+    const props = await createProps(ctx, shared), { font, meshes } = airfieldMeshes(ctx, shared, data, pavement);
+    props.setAtlas(font.w, font.h, font.data);
+    for (const [name, m] of Object.entries(meshes)) props.set(name, m.mesh, { far: m.far });
+    return props;
+  });
   const each = (m) => (...a) => { for (const p of pieces) p[m]?.(...a); };
   return {
     data, pieces,
