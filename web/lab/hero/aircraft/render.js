@@ -306,13 +306,15 @@ fn trimDetail(p: vec3f, nb: vec3f, contact: f32, sort: f32, fw: f32, fg: f32) ->
   let grime = sat(contact * 1.5 * (0.6 + 0.8 * cell2) + select(hand * (0.55 + blot * 2.2), 0.0, shelf));
   o.tint *= mix(vec3f(1.0), vec3f(0.66, 0.60, 0.51), grime * 0.55);
   o.rough = (blot * 0.5 + grime * 0.1 - select(hand * 0.10, 0.0, shelf));
-  // Scuffs: hairs a millimetre wide and a few centimetres long, in patches, most of them below the sill.
-  let low = mix(0.35, 1.0, smoothstep(SILL_Y + 0.12, SILL_Y - 0.05, p.y));
-  let patches = smoothstep(0.52, 0.72, vnoise(q.xy * 1.3 + 41.0)) * low * sat(1.7 - fw * 420.0);
+  // Scuffs: hairs a millimetre wide and 2 to 4 cm long, bent and never two alike, in patches, most of them below the sill.
+  let low = mix(0.30, 1.0, smoothstep(SILL_Y + 0.12, SILL_Y - 0.05, p.y));
+  let patches = smoothstep(0.58, 0.76, vnoise(q.xy * 1.9 + 41.0)) * low * sat(1.7 - fw * 420.0);
   if (patches > 0.0) {
-    let a = p.x * 0.88 + p.y * 0.47; let b = p.y * 0.88 - p.x * 0.47;
-    let line = smoothstep(0.80, 0.93, vnoise(vec2f(b * 420.0, a * 15.0))) + smoothstep(0.84, 0.95, vnoise(vec2f(a * 380.0 + 7.0, b * 19.0 + p.z * 30.0)));
-    k *= 1.0 - 0.34 * sat(line) * patches;
+    let turn = 0.5 + 2.2 * vnoise(q.xy * 0.8 + 9.0); let c = cos(turn); let s = sin(turn);
+    let bend = (vnoise(p.xy * 23.0) - 0.5) * 0.012;
+    let a = p.x * c + p.y * s; let b = p.y * c - p.x * s + bend;
+    let line = smoothstep(0.84, 0.97, vnoise(vec2f(b * 430.0, a * 34.0))) + 0.7 * smoothstep(0.90, 0.98, vnoise(vec2f((a + bend) * 390.0 + 7.0, b * 45.0)));
+    k *= 1.0 - 0.24 * sat(line) * patches;
   }
   // Specks and small knocks: one place in eight of a 22 mm grid, 0.3 to 1.2 mm, no two alike.
   let g = select(p.xy, p.xz, abs(nb.y) > 0.7) / 0.022; let id = floor(g); let h = hash21(id + 5.0);
