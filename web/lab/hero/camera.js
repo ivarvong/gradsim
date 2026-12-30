@@ -136,6 +136,21 @@ export function incidentExposure(E, reflectedTarget, ev = 0, N = { keyHi: 10, ke
   return x * 2 ** corr;
 }
 
+/**
+ * The daylight film: by the sun's height (degrees), stops over the incident meter, contrast about middle grey, colour, and how much warmer its white is.
+ * AgX is made flat, to hold any scene, and a grey card at 0.119 left the whites of a sunny view at L* 78 (99th percentile) where 60 photographs from cockpits
+ * have theirs at 99 (tools/realism, docs/realism.md). One stop and this much contrast put them there; the colour is a little less and the white a little
+ * cooler than the light, as every camera's automatic balance has a low sun. Nothing once the sun is down: the night has its own key (renderer.js NIGHT).
+ * Fitted on tools/realism/shoot.mjs --log pictures, on the photographs that are not held back.
+ */
+export const DAY_FILM = [[-4, 0, 1, 1, 0], [2, 0.55, 1.18, 0.98, -0.02], [12, 0.95, 1.3, 0.94, -0.05], [35, 1.1, 1.32, 0.94, -0.04], [60, 1.25, 1.34, 0.95, -0.02]];
+/** The film in use with the sun at `el` degrees; a city (world/city.js cityExposure, `N`) brings its own, and has all of the frame where N.air is 1. */
+export function filmOf(el, N = {}) {
+  const T = DAY_FILM, k = Math.max(1, T.findIndex((r) => el <= r[0])), last = el > T.at(-1)[0];
+  const a = last ? T.at(-1) : T[k - 1], b = last ? a : T[k], t = last ? 0 : Math.max(0, (el - a[0]) / (b[0] - a[0])), at = (i) => a[i] + (b[i] - a[i]) * t, w = 1 - (N.air ?? 0);
+  return { ev: (N.ev ?? 0) + w * at(1), contrast: (N.contrast ?? 1) + w * (at(2) - 1), colour: (N.colour ?? 1) + w * (at(3) - 1), warm: (N.warm ?? 0) + w * at(4), green: N.green ?? 0 };
+}
+
 /** One adaptation step in EV: exposure `cur` toward `target` over dt seconds (light and dark constants differ). */
 export function adapt(cur, target, dt) {
   const d = Math.log2(target / cur);

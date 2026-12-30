@@ -92,7 +92,7 @@ import { createPathTracer, treesAsModuleTrace } from "./pt.js";
 import { createSkyVis } from "./skyvis.js";
 import { createLighting } from "./lighting.js";
 import { createPost } from "./post.js";
-import { cameraFromQuery, incidentExposure } from "./camera.js";
+import { cameraFromQuery, incidentExposure, filmOf } from "./camera.js";
 import { groundFootprint } from "./clip-grid.js";
 import { limitWorkers, prepareAsset } from "../../gfx/jobs.js";
 import { turns, NEVER } from "../../gfx/turns.js";
@@ -589,7 +589,7 @@ export async function createHeroRenderer(canvas, opts = {}) {
     FU.set([S.time, S.frame, cam.near, S.mie], 104);
     FU.set([tanX, tanY, SCALE, S.taa && prev ? 0.1 : 1], 108);   // (the temporal filter stays on in reference mode: it antialiases the forward pass's glass and sprites, which are drawn over the mean one sample a frame)
     FU.set([OW, OH, 1 / OW, 1 / OH], 112);
-    FU.set([S.tonemap, S.ev, S.bloom, S.vignette], 116); S.film = N; N.deck = S.cloud;
+    FU.set([S.tonemap, S.ev, S.bloom, S.vignette], 116); S.film = filmOf(S.sunEl, N); N.deck = S.cloud;
     // dbg.w dims every emissive surface with the eye's adaptation (panel post lights on a rheostat): full by day,
     // down to where a lit face sits near 0.3 after exposure by night, so the world outside stays visible.
     FU[129] = N.air ?? 0;                                       // how far the air's far light is a big city's (shaders/common.js cityAir)
@@ -787,10 +787,10 @@ export async function createHeroRenderer(canvas, opts = {}) {
     if (!m || !S.autoExposure || epoch !== meterEpoch || post !== T.post) return m;
     // Scene log-average luminance in cd/m^2, then the exposure that puts it at the target (middle grey by day).
     const scene = m.logAvg / S.exposure;
-    let target = exposureFor(scene, S.ev + N.ev * (1 - 0.45 * S.cloud), N);
+    let target = exposureFor(scene, S.ev + (S.film?.ev ?? N.ev) * (1 - 0.45 * S.cloud), N);
     // Incident-light metering (camera.js incidentExposure, ISO 2720 C = 250): keyed to the illuminance at the camera,
     // the reflected target above only corrects it (+-1 EV at most), so bright cumulus stays white. ?meter=hist: reflected only.
-    if (m.incident && m.incident.lux > 0) target = incidentExposure(m.incident.lux, target, S.ev + N.ev * (1 - 0.45 * S.cloud), N);      // (an overcast fills a street's shade: less is asked for)
+    if (m.incident && m.incident.lux > 0) target = incidentExposure(m.incident.lux, target, S.ev + (S.film?.ev ?? N.ev) * (1 - 0.45 * S.cloud), N);      // (an overcast fills a street's shade: less is asked for)
     if (stars && lastCam) target = Math.min(target, stars.faceExposure({ dir: lastCam.dir, tanY: lastCam.tanY ?? Math.tan(lastCam.fov / 2), height: T.oh }));   // a telescope on the Moon
     target = Math.min(target, N.maxExposure);
     exposureSteady = Math.abs(Math.log2(target / S.exposure)) < 0.06;

@@ -30,7 +30,7 @@ for (const name of names) {
   for (; n < Math.max(frames, 60); n++) { sim.scene(true); page.frames(1, 16.7); await device().queue.onSubmittedWorkDone(); await wait(1); if (n + 1 >= frames && !unsettled().length) break; }
   host.writePng(`${out}/${name}.png`, await host.readTexture(device(), scene.gpuContext.getCurrentTexture()));
   // What the lens hands the film, 16 stops from 2^-12 (post.js look 3): film.py puts it through a film of one's choosing.
-  if (raw) { sim.tonemap(3); page.frames(1, 0.01); await device().queue.onSubmittedWorkDone(); host.writePng(`${out}/${name}.log.png`, await host.readTexture(device(), scene.gpuContext.getCurrentTexture())); sim.tonemap(0); }
+  if (raw) { sim.tonemap(3); sim.scene(true); page.frames(1, 16.7); await device().queue.onSubmittedWorkDone(); host.writePng(`${out}/${name}.log.png`, await host.readTexture(device(), scene.gpuContext.getCurrentTexture())); sim.tonemap(0); }
   log(name, "frames", n + 1, unsettled().join() || "settled");
 }
 const h = sim.inspect("hero"), mb = Object.fromEntries(Object.entries(h.bytes).map(([k, b]) => [k, +(b / 1e6).toFixed(1)]));

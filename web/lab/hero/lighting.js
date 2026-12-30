@@ -503,7 +503,7 @@ struct Out { @location(0) color: vec4f }
   if (matId == ${MAT.cabin} && dist < 2.0) {
     let daylight = smoothstep(100.0, 5000.0, E0.g);
     let level = dot(Lo, vec3f(0.2126, 0.7152, 0.0722)) * F.sunE.w;
-    Lo *= 1.0 + daylight * mix(6.5, 14.0, param) / (1.0 + level * mix(12.0, 25.0, param));
+    Lo *= 1.0 + daylight * mix(4.0, 9.0, param) / (1.0 + level * mix(12.0, 25.0, param));
   }
   // Warm reflected flood lighting on the dial ink and pointers. Limit it at
   // dark adaptation so a lit panel does not wash out the view through the glass.
