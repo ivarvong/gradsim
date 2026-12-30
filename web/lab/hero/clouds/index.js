@@ -240,7 +240,7 @@ fn cloudDensity(q: vec2f, h: f32, w: vec4f, spacing: f32, fine: bool) -> f32 {
     // in the coarse field. Most of a march is spent in this air.
     if (body <= 0.0 && !inDeck) {
       let l = 0.4 * Rm;
-      let most = select(0.0, 50.0 * under(200.0, l) + 32.0 * under(100.0, l) + 20.0 * under(50.0, l) + 45.0, fine);
+      let most = select(0.0, 50.0 * under(200.0, l) + 32.0 * under(100.0, l) + 20.0 * under(50.0, l) + 52.0, fine);
       if (D > most) { return -min(D, cap); }
     }
     if (body > 0.0) {
@@ -286,14 +286,16 @@ fn cloudDensity(q: vec2f, h: f32, w: vec4f, spacing: f32, fine: bool) -> f32 {
     // where the samples are close enough.
     let pd = TILT * vec3f(q.x - drift.x * 1.3, h - CU.wind.w * 1.2, q.y - drift.y * 1.3) / CU.shape.y
            + (vec3f(nb.b, nb.g, nb.a) - vec3f(0.5, 0.42, 0.42)) * 0.18;
-    let dn = textureSampleLevel(detailT, linR, pd, max(ls - 3.6, 0.0));  // detail voxel 6.25 m (2^2.64): a level sharp
-    D = puff(D, dn.r, 200.0, reach, body * octave(200.0, thick, spacing));
-    D = billow(D, dn.r, 200.0, 0.55, (1.0 - body) * under(200.0, lim) * octave(200.0, thick, spacing));
-    D = puff(D, dn.g, 100.0, reach, body * octave(100.0, thick, spacing));
-    D = billow(D, dn.g, 100.0, 0.7, (1.0 - body) * under(100.0, lim) * octave(100.0, thick, spacing));
-    D = puff(D, dn.b, 50.0, reach, body * octave(50.0, thick, spacing));
-    D = billow(D, dn.b, 50.0, 0.9, (1.0 - body) * under(50.0, lim) * octave(50.0, thick, spacing));
-    D += (1.0 - body) * (0.3 + 1.3 * tear) * 110.0 * max(dn.a - 0.5, -0.25) * (1.0 - smoothstep(30.0, 70.0, spacing));   // the fray: smooth noise 100, 50 and 25 m across
+    let dn = textureSampleLevel(detailT, linR, pd, max(ls - 4.6, 0.0));  // detail voxel 6.25 m (2^2.64): two levels sharp, as half the samples' spacing
+    // (Four frames' rays, half a march texel apart, fill the picture: it resolves half the spacing of one frame's.)
+    let sp = 0.5 * spacing;
+    D = puff(D, dn.r, 200.0, reach, body * octave(200.0, thick, sp));
+    D = billow(D, dn.r, 200.0, 0.55, (1.0 - body) * under(200.0, lim) * octave(200.0, thick, sp));
+    D = puff(D, dn.g, 100.0, reach, body * octave(100.0, thick, sp));
+    D = billow(D, dn.g, 100.0, 0.7, (1.0 - body) * under(100.0, lim) * octave(100.0, thick, sp));
+    D = puff(D, dn.b, 50.0, reach, body * octave(50.0, thick, sp));
+    D = billow(D, dn.b, 50.0, 0.9, (1.0 - body) * under(50.0, lim) * octave(50.0, thick, sp));
+    D += (1.0 - body) * (0.3 + 1.3 * tear) * 130.0 * max(dn.a - 0.5, -0.25) * (1.0 - smoothstep(35.0, 80.0, spacing));   // the fray: smooth noise 100, 50 and 25 m across
     if (spacing < 11.0) {
       let d2 = textureSampleLevel(detailT, linR, pd * 4.3 + 0.37, 0.0);
       D = puff(D, d2.g, 23.3, reach, body * octave(23.3, thick, spacing));
@@ -780,7 +782,7 @@ struct RayQueue { count: atomic<u32>, rays: array<vec4u> }
       let f2 = textureSampleLevel(baseT, linR, vec3f(l1 / 15000.0 + bend.y, 0.17, (a1 + (f1.b - 0.5) * 2600.0) / 1700.0), clamp(log2(wide * 128.0 / 1700.0), 0.0, 5.0));
       let patchy = textureSampleLevel(baseT, linR, vec3f(qc.x / 121000.0 + 0.4, 0.83, qc.y / 97000.0), 1.0).b - 0.5;
       let much = sat(1.2 * cirAmt - 0.2 + 1.9 * patchy + 1.3 * (f1.b - 0.5) + 1.3 * (f2.b - 0.5) * smoothstep(-0.2, 0.2, 1.2 * cirAmt - 0.2 + 1.9 * patchy));
-      let dens = 0.6 * much * much * (0.55 + 1.2 * (f2.b - 0.3));
+      let dens = 0.5 * much * much * max(0.35 + 2.2 * (f2.b - 0.35), 0.0);
       if (dens > 0.002) {
         let pr = vec3f(p.x, EARTH_R + alt + p.y, p.z); let up = normalize(pr);
         let muP = dot(up, dir);

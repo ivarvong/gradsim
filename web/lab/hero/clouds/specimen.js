@@ -72,9 +72,11 @@ fn billow(D: f32, dc: f32, s: f32, amp: f32, wgt: f32) -> f32 { return D + wgt *
 const MS_FIT = array<f32, 14>(0.0, 0.0, 0.022, 0.0, 0.186, 0.186, 0.0, 0.600, 0.0, 0.0, 2.009, 0.962, 0.742, 0.940);
 /** Optical size factor: tR = extinction x column radius (optical radius). */
 fn sizeG(tR: f32) -> f32 { return tR / (tR + 60.0); }
+// (The deep octave falls as the two-stream limit of a conservative cloud does, 1 / (1 + 3/4 (1 - 0.85) tau), and not as an
+// exponential: that left a cleft between sunlit walls near black.)
 fn msFit(tau: f32, hg: f32, o: f32, g: f32) -> f32 {
   let iso = 1.0 / (4.0 * 3.14159265);
-  return o * (MS_FIT[0] * iso * exp(-tau) + MS_FIT[1] * hg * exp(-0.3 * tau) + MS_FIT[2] * iso * exp(-0.1 * tau) + (MS_FIT[3] + MS_FIT[11] * g) * iso * exp(-0.05 * tau))
+  return o * (MS_FIT[0] * iso * exp(-tau) + MS_FIT[1] * hg * exp(-0.3 * tau) + MS_FIT[2] * iso * exp(-0.1 * tau) + (MS_FIT[3] + MS_FIT[11] * g) * iso / (1.0 + 0.1125 * tau))
        + MS_FIT[6] * iso * exp(-tau) + MS_FIT[7] * hg * exp(-0.3 * tau);
 }
 `;
