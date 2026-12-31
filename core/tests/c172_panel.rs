@@ -221,3 +221,24 @@ fn a_warm_engine_starts_again() {
         assert!(r.running && r.rpm > 500.0, "{minutes} min, {wait} s: {:.0} rpm", r.rpm);
     }
 }
+
+/// A winter morning in the mountains: a cold battery sags to 17 volts under the starter, and still turns a stopped engine through its
+/// compressions, slower, until it fires.
+#[test]
+fn a_cold_battery_still_turns_the_engine_over() {
+    let row = |mixture, key| Controls::parse([0, 0, 0, 0, 0, 1000, 1000, 0, mixture, 0, key, 2, 2992]).unwrap();
+    let hz = HZ as u64;
+    let (_, anchor) = kffa();
+    let (rawlins, calm) = (Terrain::Level { elevation: 2_078.0 }, Scenario::default());
+    let mut s = Session::c172(rawlins, anchor.at, anchor.heading, Spawn::Parked, &calm, HZ, Provenance::Integrated).unwrap();
+    s.advance(&row(1000, 3), 20 * hz).unwrap();
+    s.advance(&row(0, 3), 16 * hz).unwrap();
+    assert!(s.snapshot().c172.unwrap().rpm < 1.0);
+    s.advance(&row(1000, 4), hz / 4).unwrap();
+    let sagged = s.snapshot().c172.unwrap().bus_voltage;
+    s.advance(&row(1000, 4), 2 * hz).unwrap();
+    s.advance(&row(1000, 3), 3 * hz).unwrap();
+    let r = s.snapshot().c172.unwrap();
+    println!("RESULT start at 6,800 ft, 1.5 C: the battery at {sagged:.1} V, then {:.0} rpm", r.rpm);
+    assert!(r.running && r.rpm > 500.0, "{:.0} rpm", r.rpm);
+}

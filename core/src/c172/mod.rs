@@ -848,10 +848,12 @@ impl C172 {
         // Stores: the rotor's torque balance, the tanks feeding the engine.
         let accel = (propulsion.engine.shaft_torque() - propulsion.propeller.torque) / engine::ROTOR_INERTIA;
         let accel = if s[ENGINE] <= 0.0 && accel < 0.0 { T::ZERO } else { accel };
-        // A stopped engine's compression and friction hold the propeller until the air's torque on it beats them.
+        // A stopped engine's compression and friction hold the propeller until the air's torque on it beats them. Its starter,
+        // geared to it, turns it through them however weak a cold or tired battery makes it.
         let net = propulsion.engine.shaft_torque() - propulsion.propeller.torque;
-        let accel =
-            if s[ENGINE] < STOPPED_SPEED && net.abs() < BREAKAWAY && !propulsion.engine.running { -s[ENGINE] / 0.05 } else { accel };
+        let held =
+            s[ENGINE] < STOPPED_SPEED && net.abs() < BREAKAWAY && !propulsion.engine.running && propulsion.engine.starter_torque <= 0.0;
+        let accel = if held { -s[ENGINE] / 0.05 } else { accel };
         let (draw, _) = fuel_draw(u.fuel_selector, [s[FUEL_LEFT], s[FUEL_RIGHT]], propulsion.engine.fuel_flow, &d.fuel);
         Evaluation {
             wrench: aero.plus(thrust).plus(gear),
