@@ -2567,6 +2567,7 @@ export async function bootFlight(scene, catalog = null) {
     renderer = await hero.createHeroRenderer(sceneCanvas, {
       base: new URL(worldBase, location.href).href, root: new URL("world/", location.href).href, strict: true, aircraft: VISUAL, prepared,
       page: { world, anchor, wind: sceneryWind(sr71 ? "" : scenarioText(initialScenario)).surface, controlGlass: device === "desktop" ? () => !capturing && hands === "keys" : null },
+      begin: land ? { lat: scene.lat ?? end.lat, lon: scene.lon ?? end.lon } : null,
       country: land ? { ...COUNTRY, base: new URL(COUNTRY.base, location.href).href } : null,
       sceneryModules, vegetationModule, recorder: meter, late: params.get("late") !== "0",   // ?late=0: no picture until all of it is ready
       clouds: { weather: "scattered", quality: { tier: "high" } },

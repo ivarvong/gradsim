@@ -94,7 +94,7 @@ export async function createVegetation(ctx, prepared = null) {
   const nLidar = objects.trees?.count ?? 0, tb = objects.trees?.bounds;
   // The NAIP crown-likelihood raster (bake/vegmap.py): trees stand where the photograph shows crowns. Optional.
   let vegmap = ctx.vegmap ?? null;
-  if (!vegmap && Q.get("vegmap") !== "0" && typeof location !== "undefined") {
+  if (!vegmap && !world.made && Q.get("vegmap") !== "0" && typeof location !== "undefined") {
     try { vegmap = await loadVegMap(ctx.worldBase ?? new URL("/world/", location.href).href, { frame }); } catch (e) { console.warn("veg: no vegmap:", e.message); }
   }
   const tVegmap = performance.now();

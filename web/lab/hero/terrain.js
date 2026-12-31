@@ -1191,6 +1191,7 @@ export async function createTerrain(gpu, frameBuffer, shadowFrameBuffers, world,
     farShadowDone: () => farTile >= 64 && far.settled() && (settled() || ++waited > 1500),
     /** The photograph's pyramid: the 0.6 m KTX2 pyramid when a source was attached (world/ground.js), else the old WebP imagery. Resolves when the first view's tiles are in. */
     async loadImagery() {
+      if (I.none) return 0;      // (data/made.js: the near ground's own picture, globe.js)
       if (!S.photo) { S.photo = createTileCache(gpu, webpSource(I), { layers: photoLayers, label: "photo (webp)" }); setPyramids(); }
       const t0 = performance.now();
       while ((updates < 2 || !settled()) && performance.now() - t0 < 90000) await new Promise((r) => setTimeout(r, 50));

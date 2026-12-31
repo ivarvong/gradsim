@@ -121,6 +121,10 @@ export async function placeLidarTrees(T, forms, { world, biome, groundAt, out, t
 /** Crown radius (m) of a canopy tree of height h where it is not measured (CHOSEN allometry: 20 m -> 5 m). */
 export const crownRadiusOf = (h) => 1.2 + 0.19 * h;
 export const TILE_CELLS = 16, TILE_CAP = 1024;
+/** A made grid's cell by the globe's own number for it (data/made.js): the same trees stand there wherever the grid begins. */
+const cellId = (C, i, j) => Math.imul(C.i0 + i, 1296001) + C.j0 + j | 0;
+/** Cells along a tile's side: a made grid's are an arc second, twice as wide as the lidar's, and a tile of them would hold more trees than TILE_CAP. */
+const tileCells = (C) => (C.i0 === undefined ? TILE_CELLS : TILE_CELLS / 2);
 
 /**
  * Trees where no tree was measured one by one: derived from the lidar canopy grid (15 m cells: top height, crown
@@ -131,7 +135,7 @@ export const TILE_CELLS = 16, TILE_CAP = 1024;
 export function makeTileSource(forms, { world, biome, groundAt, skipBox = null, vegmap = null }) {
   const C = world.canopy, W = world.water, site = makeSite({ world, biome, groundAt });
   if (!C) return null;
-  const RB = world.terrain ? regionBounds(world) : null;   // edge.js: the forest thins out where the ground turns to the far field
+  const TC = () => tileCells(C);
   const everP = C.calibration?.evergreen_by_share_level ?? [0.42, 0.15, 0.06, 0.02];
   const shrub = site.understory[site.understory.length - 1], small = site.understory[0];
   const waterAt = (x, z) => {
@@ -145,16 +149,17 @@ export function makeTileSource(forms, { world, biome, groundAt, skipBox = null, 
     return i < 0 || j < 0 || i >= vegmap.rows || j >= vegmap.cols ? 0.5 : vegmap.data[(i * vegmap.cols + j) * vegmap.channels + vegmap.crown] / 255;
   };
   return {
-    size: TILE_CELLS * Math.abs(C.dx), cols: Math.ceil(C.cols / TILE_CELLS), rows: Math.ceil(C.rows / TILE_CELLS),
+    get size() { return TC() * Math.abs(C.dx); }, get cols() { return Math.ceil(C.cols / TC()); }, get rows() { return Math.ceil(C.rows / TC()); },
     /** Tile indices [row, column] of a W point. */
-    tileOf: (x, z) => [Math.floor(((z - C.z0) / C.dz + 0.5) / TILE_CELLS), Math.floor(((x - C.x0) / C.dx + 0.5) / TILE_CELLS)],
-    centre: (ti, tj) => [C.x0 + ((tj + 0.5) * TILE_CELLS - 0.5) * C.dx, C.z0 + ((ti + 0.5) * TILE_CELLS - 0.5) * C.dz],
+    tileOf: (x, z) => [Math.floor(((z - C.z0) / C.dz + 0.5) / TC()), Math.floor(((x - C.x0) / C.dx + 0.5) / TC())],
+    centre: (ti, tj) => [C.x0 + ((tj + 0.5) * TC() - 0.5) * C.dx, C.z0 + ((ti + 0.5) * TC() - 0.5) * C.dz],
     tile(ti, tj, out, offset) {
-      let n = 0;
-      for (let i = ti * TILE_CELLS; i < (ti + 1) * TILE_CELLS && i < C.rows; i++) for (let j = tj * TILE_CELLS; j < (tj + 1) * TILE_CELLS && j < C.cols; j++) {
+      let n = 0; const T = TC(), RB = world.terrain ? regionBounds(world) : null;
+      for (let i = ti * T; i < (ti + 1) * T && i < C.rows; i++) for (let j = tj * T; j < (tj + 1) * T && j < C.cols; j++) {
         if (i < 0 || j < 0) continue;
-        const k = i * C.cols + j, top = C.height[k], cover = C.cover[k];
+        let k = i * C.cols + j; const top = C.height[k], cover = C.cover[k], share = C.groundShare[k];
         if (top < 3 || cover < 0.1) continue;
+        if (C.i0 !== undefined) k = cellId(C, i, j);
         const cx = C.x0 + j * C.dx, cz = C.z0 + i * C.dz;
         if (skipBox && cx > skipBox[0] && cx < skipBox[2] && cz > skipBox[1] && cz < skipBox[3]) continue;
         const r0 = crownRadiusOf(top * 0.85), want = cover * Math.abs(C.dx * C.dz) / (Math.PI * r0 * r0 * 0.78);
@@ -173,7 +178,7 @@ export function makeTileSource(forms, { world, biome, groundAt, skipBox = null, 
           // The cell's height is its tallest return: the first tree takes it, its neighbours stand somewhat lower.
           // Crowns in a wood are 3 to 14 m wide: a few old ones and the many that fill between them. (All within 15 % of one size, a wood from the air was a stamp.)
           const lead = t === 0, H = top * (lead ? 0.97 : 0.50 + 0.46 * Math.sqrt(r1));
-          const ever = r2 < everP[C.groundShare[k]];
+          const ever = r2 < everP[share];
           const klass = ever ? "conifer" : site.classOf(x, z);
           let species = site.speciesAt(x, z, klass, r3);
           if (!ever && H < 4.2) species = shrub; else if (!ever && H < 8.5 && r4 < 0.55) species = small;
@@ -209,7 +214,7 @@ export function makeTileSource(forms, { world, biome, groundAt, skipBox = null, 
 export function makeUnderSource(forms, { world, biome, groundAt, vegmap = null }) {
   const C = world.canopy, W = world.water, site = makeSite({ world, biome, groundAt });
   if (!C) return null;
-  const RB = world.terrain ? regionBounds(world) : null;
+  const TC = () => tileCells(C);
   const shrub = site.understory[site.understory.length - 1], small = site.understory[0];
   const formFor = (sp, wide) => { const f = formOf(forms, sp, 4, wide ? 4 : 0, 0); return f < 0 ? 0 : f; };
   const waterAt = (x, z) => {
@@ -223,11 +228,11 @@ export function makeUnderSource(forms, { world, biome, groundAt, vegmap = null }
   };
   const lc = (x, z) => site.lcAt(x, z);
   return {
-    size: TILE_CELLS * Math.abs(C.dx), cols: Math.ceil(C.cols / TILE_CELLS), rows: Math.ceil(C.rows / TILE_CELLS),
-    tileOf: (x, z) => [Math.floor(((z - C.z0) / C.dz + 0.5) / TILE_CELLS), Math.floor(((x - C.x0) / C.dx + 0.5) / TILE_CELLS)],
-    centre: (ti, tj) => [C.x0 + ((tj + 0.5) * TILE_CELLS - 0.5) * C.dx, C.z0 + ((ti + 0.5) * TILE_CELLS - 0.5) * C.dz],
+    get size() { return TC() * Math.abs(C.dx); }, get cols() { return Math.ceil(C.cols / TC()); }, get rows() { return Math.ceil(C.rows / TC()); },
+    tileOf: (x, z) => [Math.floor(((z - C.z0) / C.dz + 0.5) / TC()), Math.floor(((x - C.x0) / C.dx + 0.5) / TC())],
+    centre: (ti, tj) => [C.x0 + ((tj + 0.5) * TC() - 0.5) * C.dx, C.z0 + ((ti + 0.5) * TC() - 0.5) * C.dz],
     tile(ti, tj, out, offset) {
-      let n = 0;
+      let n = 0; const T = TC(), RB = world.terrain ? regionBounds(world) : null;
       const put = (x, z, sp, H, R, wide, k, t) => {
         if (n >= TILE_CAP || waterAt(x, z) > 100) return;
         if (RB && regionEdgeW(x, z, RB) < hash(k, 390 + t)) return;
@@ -239,10 +244,11 @@ export function makeUnderSource(forms, { world, biome, groundAt, vegmap = null }
         out[o + 10] = (noise2(x / 420, z / 420, 77) - 0.5) * 14 + (hash(k, 303 + t) - 0.5) * 14; out[o + 11] = wide ? 0.8 : 0.3;
         n++;
       };
-      for (let i = ti * TILE_CELLS; i < (ti + 1) * TILE_CELLS && i < C.rows; i++) for (let j = tj * TILE_CELLS; j < (tj + 1) * TILE_CELLS && j < C.cols; j++) {
+      for (let i = ti * T; i < (ti + 1) * T && i < C.rows; i++) for (let j = tj * T; j < (tj + 1) * T && j < C.cols; j++) {
         if (i < 0 || j < 0) continue;
-        const k = i * C.cols + j, top = C.height[k], cover = C.cover[k];
+        let k = i * C.cols + j; const top = C.height[k], cover = C.cover[k];
         if (top < 5 || cover < 0.3) continue;
+        if (C.i0 !== undefined) k = cellId(C, i, j);
         const cx = C.x0 + j * C.dx, cz = C.z0 + i * C.dz;
         // Under the canopy.
         const m = Math.floor(cover * Math.abs(C.dx * C.dz) / 120 + hash(k, 200));

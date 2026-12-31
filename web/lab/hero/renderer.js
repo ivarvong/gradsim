@@ -199,6 +199,9 @@ export function exposureFor(scene, ev = 0, N = NIGHT) {
 limitWorkers(FIT.workers);
 /** The airframe's meshes, made in workers: needs neither the world nor the graphics chip, so a page may start it first (opts.prepared). */
 export const prepareAircraft = (type, { late = false } = {}) => (type === "sr71" ? prepareSR71() : prepareC172({ lateLods: late }));
+/** The objects of a place that has none baked, and an airport's lights where there are none. */
+const nothingStands = () => loadHeroObjects("", { only: ["trees", "buildings"], manifest: {}, groundAt: () => 0 });
+const NO_LIGHTS = { count: 0, lights: new Float32Array(0), aim: new Float32Array(0), papi: [] };
 /** What stands in for the airframe where nothing flies (opts.aircraft: null). */
 const NO_MODEL = { parts: [], lods: [], lights: {}, reach: 4 };
 const NO_AIRCRAFT = { update() {}, draw() {}, drawShadow() {}, drawForward() {} };
@@ -242,7 +245,7 @@ export async function createHeroRenderer(canvas, opts = {}) {
   // ---- data ----
   status("loading world");
   const base = opts.base;
-  const world = await loadHeroWorld(base, { month: opts.month, root: opts.root });
+  const world = await loadHeroWorld(base, { month: opts.month, root: opts.root, begin: opts.begin, country: opts.country });
   mark("world");
   const { frame } = world;
   const Q = new URLSearchParams(globalThis.location?.search ?? "");
@@ -263,10 +266,11 @@ export async function createHeroRenderer(canvas, opts = {}) {
   const standing = opts.observer?.hide && frame.toW(opts.observer.hide.lat, opts.observer.hide.lon), airportDetail = standing && Math.hypot(standing[0], standing[2]) > 5000 ? { maxTexels: 1024 } : {};
   const objectOpts = { groundAt: (lat, lon) => { const [x, , z] = frame.toW(lat, lon); return groundAt(x, z); }, isWater, manifest: world.manifest, ...airportDetail };
   // Late, the airport is placed, and the ground's maps are made, by workers while the terrain starts here.
-  const objects = late ? { trees: null, buildings: null, roads: null, airport: null } : await loadHeroObjects(base, objectOpts);
-  const airport = late ? loadPlaced(base, world, ["airport"], { ...objectOpts, maxTexture: Math.min(8192, device.limits.maxTextureDimension2D) }) : null;
-  airport?.catch(() => {}).then(airportPlaced);   // a failure is told where it is awaited
-  const maps = late ? (({ geoidAt, ...terrain }) => prepareAsset("terrain", { terrain, fine: world.fine, canopy: world.canopy }))(world.terrain) : null;
+  // A place made on the way (data/made.js) has none of them: its airport is the country's (world/country-airport.js).
+  const objects = world.made ? await nothingStands() : late ? { trees: null, buildings: null, roads: null, airport: null } : await loadHeroObjects(base, objectOpts);
+  const airport = late && !world.made ? loadPlaced(base, world, ["airport"], { ...objectOpts, maxTexture: Math.min(8192, device.limits.maxTextureDimension2D) }) : null;
+  Promise.resolve(airport).catch(() => {}).then(airportPlaced);   // a failure is told where it is awaited
+  const maps = world.made ? world.made.maps : late ? (({ geoidAt, ...terrain }) => prepareAsset("terrain", { terrain, fine: world.fine, canopy: world.canopy }))(world.terrain) : null;
   if (!late) mark("objects");
 
   // ---- targets that do not depend on the output's size ----
@@ -283,7 +287,7 @@ export async function createHeroRenderer(canvas, opts = {}) {
   const SKYVIS_ON = (typeof location !== "undefined" ? new URLSearchParams(location.search).get("sv") : null) !== "0";
   const SKYVIS_BOUNCE = (typeof location !== "undefined" ? new URLSearchParams(location.search).get("svb") : null) === "1";
   const terrain = await createTerrain(own("terrain"), frameBuffer, shadowFrames, world, objects, mipper, GB, status, { vegetation: !!opts.vegetationModule, prof, maps, travel: firstType === "sr71", near: opts.country ?? null });
-  if (late) { objects.airport = (await airport).airport; mark("objects"); }
+  if (late) { if (airport) objects.airport = (await airport).airport; mark("objects"); }
   const skyVis = await createSkyVis(own("terrain"), terrain, { bounce: SKYVIS_BOUNCE, prof });
   const buildScenery = () => createScenery(own("scenery"), frameBuffer, shadowFrames, objects, GB, world.imagery.albedoScale, { trees: !opts.vegetationModule });
   // Late: nothing stands there until finish() has read the buildings.
@@ -305,7 +309,7 @@ export async function createHeroRenderer(canvas, opts = {}) {
     status("aircraft");
     return { model, aircraft };
   }
-  const lights = await createLights(own("lights"), frameBuffer, objects.airport.lights, atmo);
+  const lights = await createLights(own("lights"), frameBuffer, objects.airport?.lights ?? NO_LIGHTS, atmo);
   const stars = opts.page ? await createStars(own("sky"), frameBuffer, atmo, async () => {
     const root = opts.root ?? base, { stars: file } = await (await fetch(new URL("world.json", root))).json();
     return (await fetch(new URL(file.file, root))).arrayBuffer();
@@ -854,7 +858,7 @@ export async function createHeroRenderer(canvas, opts = {}) {
       const stage = async (name, f) => { try { await rest(); await f(); } catch (e) { console.warn("hero renderer: " + name + " did not arrive:", e); } mark("late-" + name); };
       const occlusion = stage("occlusion", async () => { await aircraft.finish?.(turnNow); releaseMeshes(model); });
       await stage("clouds", () => clouds.finish?.(rest));
-      const more = loadPlaced(base, world, ["trees", "buildings", "roads"], objectOpts);
+      const more = world.made ? nothingStands() : loadPlaced(base, world, ["trees", "buildings", "roads"], objectOpts);
       more.catch(() => {});   // told below
       await stage("objects", async () => {
         const o = await more; objects.trees = o.trees; objects.buildings = o.buildings; objects.roads = o.roads;
@@ -939,7 +943,7 @@ function pageSide(core, canvas, opts, inner) {
     prop = { angle: (prop.angle + rpm * 2 * Math.PI / 60 * dt) % (2 * Math.PI), seconds };
     const agl = s.agl ?? 1e9, k = Math.min(1, Math.max(0, (LIFT.none - agl) / (LIFT.none - LIFT.full)));
     // Only inside the region: beyond it there is no drawn height field to stand on (the far relief is not in groundAt).
-    let lift = k > 0 && inRegion(cg.w) ? k * (groundAt(cg.w[0], cg.w[2]) - world.tile.ground(cg.lat, cg.lon).height) : 0;
+    let lift = k > 0 && !world.made && !core.world.made && inRegion(cg.w) ? k * (groundAt(cg.w[0], cg.w[2]) - world.tile.ground(cg.lat, cg.lon).height) : 0;
     if (!Number.isFinite(lift)) lift = 0;
     const surf = surfaceAngles(vehicle.pitch ?? 0, vehicle.roll ?? 0, vehicle.yaw ?? 0);
     return {

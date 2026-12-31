@@ -30,6 +30,8 @@ export const KINDS = {
   farbox: async (input) => (await import("../lab/hero/data/fartravel.js")).buildBox(input),
   /** The ground about an aircraft between the airports (lab/hero/data/near.js). */
   nearbox: async (input) => (await import("../lab/hero/data/near.js")).buildNear(input),
+  /** A region about an aircraft away from the baked ones (lab/hero/data/made.js). */
+  made: async (input) => (await import("../lab/hero/data/made.js")).buildMade(input),
   countryairport: async (input) => (await import("../lab/hero/world/country-airport-made.js")).airportOf(input),
   water: async (world) => { const m = await import("../lab/hero/world/water-data.js"); const field = m.packWater(m.waterData(world)); if (world.windFrom !== undefined) { field.wind = m.windField(m.attachWater(field), world, world.windFrom); field.sea0 = (await import("../lab/hero/world/water-waves.js")).seaFor(world.windSpeed); } return field; },
   sea: async (speed) => (await import("../lab/hero/world/water-waves.js")).seaFor(speed),

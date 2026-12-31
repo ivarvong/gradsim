@@ -254,7 +254,7 @@ export async function createCanopy(ctx, { cfg, biome, shared, WGSL }) {
   const cuB = device.createBuffer({ size: cu.byteLength, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
   device.queue.writeBuffer(cuB, 0, cu);
   // Road and building footprints (mask.js): ?vegMask=0 to draw the sheet over them as before.
-  const M = ctx.Q.get("vegMask") === "0" ? null : await canopyMask(ctx, C).catch((e) => { console.warn("veg mask:", e); return null; });
+  const M = ctx.Q.get("vegMask") === "0" || world.made ? null : await canopyMask(ctx, C).catch((e) => { console.warn("veg mask:", e); return null; });
   const maskT = M ? M.texture : device.createTexture({ label: "veg canopy footprints (none)", format: "r8unorm", size: [1, 1], usage: GPUTextureUsage.TEXTURE_BINDING });
   const mkB = device.createBuffer({ size: 16, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
   device.queue.writeBuffer(mkB, 0, new Float32Array(M ? [M.x0, M.z0, 1 / M.res, 1] : [0, 0, 1, 0]));

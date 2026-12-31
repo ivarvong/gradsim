@@ -35,11 +35,14 @@ const PARTS = [
 /** What the first picture stands on (ctx.late): the runway and what lights it. The rest comes with the module's rest(). */
 export const FIRST = new Set(["lamps", "airport"]);
 
+/** The parts that a place made on the way has (data/made.js); the others draw what was baked for a region. */
+const ANYWHERE = new Set(["ground", "lamps", "country"]);
+
 function enabledParts(ctx) {
   const Q = ctx.Q, only = Q.get("world"), no = new Set((Q.get("noworld") ?? "").split(","));
   if (only === "0") return [];
   const want = only ? new Set(only.split(",")) : null;
-  return PARTS.filter(([name]) => (!want || want.has(name)) && !no.has(name));
+  return PARTS.filter(([name]) => (!want || want.has(name)) && !no.has(name) && (!ctx.world.made || ANYWHERE.has(name)));
 }
 
 export function prepareWorld(ctx) {

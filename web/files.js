@@ -41,7 +41,7 @@ export const THEN = ["objects", "buildings", "streets"];
  * another host: every file is named by what is in it. An index is kept for as long as a flight flown over it should replay.
  */
 export const COUNTRY = { base: "world/country/", index: "country-096cfe579dc04142.simland", coarse: "world/conus/conus-180s-229b9c4d414e.simtile.bin",
-  picture: "picture-0e2647da75e2.json", airports: "airports-e324f66b6c70.json",   // what is drawn of it (lab/hero/data/near.js, world/country-airport.js)
+  picture: "picture-d930d2e5b5d7.json", airports: "airports-e324f66b6c70.json",   // what is drawn of it (lab/hero/data/near.js, world/country-airport.js)
   under: { "world/": "164_-295-e9d6638704eb4b0a.land.gz" } };
 const BAKED = "lab/hero/world/baked/";   // of Westchester's own photograph: only a surveyed airport reads them
 

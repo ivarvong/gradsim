@@ -11,7 +11,7 @@ export default async function createCountryAirports(ctx, shared) {
   if (!ctx.country) return null;
   const { base, index } = ctx.country, { frame, terrain } = ctx.world, all = await earlyJson(base + ctx.country.airports);
   const edge = [terrain.x0, terrain.z0 + (terrain.rows - 1) * terrain.dz, terrain.x0 + (terrain.cols - 1) * terrain.dx, terrain.z0];
-  const list = all.map((a) => ({ a, at: frame.toW(a.lat, a.lon) })).filter(({ at: [x, , z] }) => !(x > edge[0] && x < edge[2] && z > edge[1] && z < edge[3]));   // the region draws its own
+  const list = all.map((a) => ({ a, at: frame.toW(a.lat, a.lon) })).filter(({ at: [x, , z] }) => ctx.world.made || !(x > edge[0] && x < edge[2] && z > edge[1] && z < edge[3]));   // the region draws its own
   let here = null, making = null, failed = new Set(), targets = shared.targets ?? null;
   const far = (o, eye) => Math.hypot(o.at[0] - eye[0], o.at[2] - eye[2]);
   async function make(o) {

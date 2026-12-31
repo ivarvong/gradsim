@@ -11,6 +11,8 @@ import { parseVectors, parseGrid, waterMask, NLCD } from "../../../surroundings.
 import { loadFarField } from "./farfield.js";
 import { noFine, canopyFromCover, oneCover, noWater } from "./region.js";
 import { FIT } from "../fit.js";
+import { job } from "../../../gfx/jobs.js";
+import { squareAt, latticeAt, SIDE } from "./made.js";
 
 const text = (buf) => new TextDecoder().decode(buf);
 const X = (lon) => (lon - LON0) * M_EAST, Z = (lat) => -(lat - LAT0) * M_NORTH;
@@ -247,6 +249,8 @@ function imageryOf(base, entry, index, fetchBytes, match) {
  * own is drawn with data/region.js's stand-ins.
  * opts: month (1-12, Blue Marble month, default the far field's own), root (the site's web/world/, for the continental
  * base, when `base` is a region's directory), waterSize (4096), nlcdWater (true), far (true: data/farfield.js),
+ * begin ({ lat, lon }) and country (files.js COUNTRY): where the flight begins; away from the region the world is made there instead (data/made.js),
+ * W's origin is that place, and of the region only the far field is read.
  * fetchBytes(url) -> ArrayBuffer and decodeRGBA(bytes) -> { width, height, data } (tests replace these).
  */
 export async function loadHeroWorld(base, opts = {}) {
@@ -254,6 +258,8 @@ export async function loadHeroWorld(base, opts = {}) {
   const decode = opts.decodeRGBA ?? decodeRGBA;
   const manifest = JSON.parse(text(await fetchBytes(base + "world.json")));
   const file = (kind) => (manifest[kind] ? fetchBytes(base + manifest[kind].file) : null), site = manifest.airports[0];
+  const made = await madeAt(manifest, opts);
+  if (made) return { manifest, ...made, farfield: opts.far === false ? null : await loadFarField(base, { fetchBytes, decode, month: opts.month, root: opts.root }) };
   const frame = setOrigin(makeFrame(site.lat, site.lon));
   const [tileB, fineB, coverB, canopyB, waterB, indexB] = await Promise.all(["terrain", "fine_terrain", "landcover", "canopy", "water", "imagery"].map(file)), cityB = await file("citysky");
   const tile = parseTile(tileB), terrain = terrainOf(tile);
@@ -277,4 +283,22 @@ export async function loadHeroWorld(base, opts = {}) {
     imagery: imageryOf(base, manifest.imagery, JSON.parse(text(indexB)), fetchBytes, far?.manifest.photo),
     farfield: far,
   };
+}
+
+/** No water product and no photograph, in the shapes the real ones parse to. */
+const NO_WATER = { size: 1, mask: new Uint8Array(1), x0: 1e9, z0: 1e9, dx: 1, dz: -1, nodeFeature: new Uint8Array(1), features: [], nlcdNodes: 0 };
+const NO_IMAGERY = { levels: [], albedoScale: 0.766, match: { haze: [0, 0, 0], gain: [1, 1, 1], saturation: 1, earth: 0 }, none: true };
+
+/** What a square of data/made.js's worker is to the renderer: loadHeroWorld's answer but for the manifest and the far field. */
+export function madeWorld(q, frame) {
+  const lattice = latticeAt(q.lattice), { terrain: T } = q;
+  return { frame, fine: noFine(T), city: null, surveyed: false, canopy: q.canopy, water: NO_WATER, imagery: NO_IMAGERY, landcover: { ...q.landcover, table: NLCD, names: {} },
+    terrain: { ...T, geoidAt: (x, z) => lattice((z - T.z0) / T.dz / SIDE, (x - T.x0) / T.dx / SIDE) }, made: { south: q.south, west: q.west, maps: q.maps, strips: q.strips } };
+}
+async function madeAt(manifest, { begin, country }) {
+  if (!begin || !country?.picture) return null;
+  const b = manifest.terrain, near = 0.02;      // within 2 km of a region's edge it is flown in the made one: the runway may lie across it
+  if (begin.lat > b.south + near && begin.lat < b.north - near && begin.lon > b.west + near && begin.lon < b.east - near) return null;
+  const q = await job("made", [{ country, ...squareAt(begin.lat, begin.lon), origin: [begin.lat, begin.lon] }]).catch((e) => { console.warn("the ground here could not be made:", e); return null; });
+  return q && madeWorld(q, setOrigin(makeFrame(begin.lat, begin.lon)));
 }
