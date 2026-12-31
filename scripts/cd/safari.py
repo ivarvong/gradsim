@@ -12,7 +12,7 @@ import base64, http.server, json, os, subprocess, sys, threading, time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 LIT, SPREAD = 0.2, 8      # CHOSEN: a black world with its lamps is under 0.02 lit; the darkest view here, dusk, over 0.5
-WAIT = 150                # seconds for one view; the first after a boot compiles everything
+WAIT = 240                # seconds for one view; the first after a boot compiles everything
 VIEWS = [
     {"name": "phone at noon", "query": "mode=flight&t=2026-06-21T16:00:00Z", "phone": True},
     {"name": "phone at dusk", "query": "mode=flight&t=2026-12-31T21:58:00Z", "phone": True},
@@ -29,6 +29,9 @@ def verdict(said):
     if any(r["start"] > 1 for r in said): wrong.append("the page had to start again")
     if not any(r["kind"] == "first" for r in said): return wrong + ["no first picture"]
     seen = {r["when"]: r for r in said if r["kind"] == "picture"}
+    if not any(r["kind"] == "done" for r in said):
+        stage = [r for r in said if r["kind"] == "stage"]
+        wrong.append(f"not finished; the last it did was {stage[-1]['stage']} at {stage[-1]['at']} s" if stage else "not finished")
     for when in WHEN:
         p = seen.get(when)
         if p is None: wrong.append("no picture " + when)

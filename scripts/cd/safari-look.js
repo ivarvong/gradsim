@@ -45,6 +45,8 @@
   }));
   const passed = (mark) => performance.getEntriesByName("sim:" + mark).length > 0, sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   const look = async (when) => { const p = await picture(); pictures.push(p); await tell("picture", { when, ...p }); };
+  // How far the start has come, for a view that never gets to its end.
+  let last = ""; setInterval(() => { const m = performance.getEntriesByType("mark").at(-1)?.name.replace("sim:", ""); if (m && m !== last) tell("stage", { stage: last = m }); }, 1000);
   (async () => {
     while (!passed("frame1")) await sleep(50);
     await tell("first");
