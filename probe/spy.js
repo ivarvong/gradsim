@@ -1,6 +1,8 @@
 // Runs before the page's own scripts: keeps what WebKit says, and sends it with pictures to the server that served it.
 (() => {
-  const L = [], T0 = performance.now(), at = () => ((performance.now() - T0) / 1000).toFixed(1), post = (k, d) => fetch("/report", { method: "POST", body: JSON.stringify({ k, at: at(), run: new URLSearchParams(location.search).get("run"), d }) }).catch(() => {});
+  const RUN = new URLSearchParams(location.search).get("run") ?? sessionStorage.probeRun; sessionStorage.probeRun = RUN;
+  { const u = new URL(location.href); if (u.searchParams.has("run")) { u.searchParams.delete("run"); history.replaceState(null, "", u.search.replace(/%3A/g, ":") || "/"); } }
+  const L = [], T0 = performance.now(), at = () => ((performance.now() - T0) / 1000).toFixed(1), post = (k, d) => fetch("/report", { method: "POST", body: JSON.stringify({ k, at: at(), run: RUN, d }) }).catch(() => {});
   const S = window.__spy = { textures: [], pipes: [], devices: [] };
   for (const n of ["error", "warn"]) { const o = console[n].bind(console); console[n] = (...a) => { o(...a); post("console." + n, a.map(String).join(" ").slice(0, 900)); }; }
   addEventListener("error", (e) => post("uncaught", String(e.message) + " " + e.filename + ":" + e.lineno));
