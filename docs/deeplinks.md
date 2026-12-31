@@ -50,7 +50,7 @@ In the sky, Copy link writes the instant on the clock and `paused=1` when the cl
 ?mode=flight&start=final&scenario=gusty&view=chase&t=2026-11-25T17:00:00Z&v=1#s=R1MB...
 ```
 
-The page writes this on pause, on Copy link (the Flight sheet, or the `O` key), and when the tab is hidden. It does not write it per frame. Opening it restores the flight paused at that tick, with the same panel (gyros and compass), camera and light. Unpausing continues the same deterministic flight: the test `test/state-url.test.mjs` sends a C172 and an SR-71 instant through a URL into a fresh WebAssembly instance and gets the fingerprint of the uninterrupted flight.
+The page writes this on pause, on Copy link (the Flight sheet, or the `O` key), when the tab is hidden and when the page is left. It does not write it per frame; flying on, an address of an earlier instant goes back to the start's (the device has the flight: docs/country.md, "Coming back"). Opening it restores the flight paused at that tick, with the same panel (gyros and compass), camera and light. Unpausing continues the same deterministic flight: the test `test/state-url.test.mjs` sends a C172 and an SR-71 instant through a URL into a fresh WebAssembly instance and gets the fingerprint of the uninterrupted flight.
 
 The fragment never reaches a server. The Worker stores nothing.
 

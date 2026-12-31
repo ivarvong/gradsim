@@ -197,7 +197,9 @@ export function hintsFor({ device = "keyboard", start = "runway", vehicle = "c17
   if (start === "runway") return [
     { when: "now", text: startHint({ start, device, vehicle, ...at }) },
     { when: "kias", from: vr - 8, text: touch ? "DRAG DOWN, GENTLY, TO LIFT OFF" : keys ? "DOWN ARROW, GENTLY, TO LIFT OFF" : "PULL BACK, GENTLY, TO LIFT OFF" },
-    { when: "airborne", text: "CLIMB AT 73 KT" }];
+    { when: "airborne", text: "CLIMB AT 73 KT" },
+    // (Where both may be used from: cruise.js LOW.)
+    ...(touch ? [{ when: "high", from: 305, text: "SYS HAS THE AUTOPILOT AND FASTER TIME" }] : [])];
   if (start === "final" && vehicle !== "sr71") return [
     { when: "now", text: startHint({ start, device, vehicle, ...at }) },
     { when: "low", from: 25, text: touch ? "THROTTLE TO THE BOTTOM, THEN DRAG DOWN GENTLY" : keys ? "HOLD S, THEN DOWN ARROW GENTLY" : "CLOSE THE THROTTLE, THEN PULL GENTLY" },
@@ -207,7 +209,7 @@ export function hintsFor({ device = "keyboard", start = "runway", vehicle = "c17
 
 /** Whether a hint is due: `s` is the flight now ({ kias, agl (metres), contacts }). */
 export const dueHint = (hint, { kias, agl, contacts }) => ({
-  now: true, kias: contacts > 0 && kias >= hint.from, airborne: contacts === 0 && agl > 5, low: contacts === 0 && agl < hint.from, down: contacts > 0,
+  now: true, kias: contacts > 0 && kias >= hint.from, airborne: contacts === 0 && agl > 5, low: contacts === 0 && agl < hint.from, high: contacts === 0 && agl > hint.from, down: contacts > 0,
 })[hint.when];
 
 /**

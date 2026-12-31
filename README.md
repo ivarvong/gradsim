@@ -70,9 +70,10 @@ For the native 2560×1600 WebGPU check, run `.venv/bin/python gpu_trace.py --wid
 stick is a hand on a yoke (`web/pilot.js stepHand`): the circle's edge is the throw the airspeed leaves (the keys'
 own authority, all of it at rotation speed and less as dynamic pressure grows; in pitch 0.70 of it, chosen from a new pilot's flare), the stick follows the finger on a
 0.06 s time constant and returns to the trimmed position when the finger lifts (in pitch over a second; in the flare, low and at idle, a pull let go is held until the wheels are down or power is added, so a thumb lifted there does not drop the nose); the auto-rudder is on, and no finger,
-brake or trim rocker stays held when the page is hidden or loses the window. Keyboard:
+brake or trim rocker stays held when the page is hidden or loses the window; BRAKE held on for a second after the stop stays on until it is tapped, and slowly on the ground a sideways drag
+steers the nosewheel. SYS has the airplane's own autopilot and faster time under it (`docs/country.md`). Keyboard:
 arrows stick, W/S throttle, A/D rudder, B brake, `[` `]` trim, G/Y flaps, Space pause, C view, F runway or final,
-Q autopilot, P replay, M the Flight sheet. **Flight** has the airplane, the start, the weather and the time; Start over,
+Q autopilot, P replay, M the Flight sheet. **Flight** has the airplane, the start, the weather, the time and where it is going; Start over,
 Replay, Copy link; and Settings (view, sound, controls and every key, your height, camera motion, usage data, About).
 **Programs** switches the autopilot and the training displays. The sky and orbit are at their addresses. URL parameters: `?mode=flight`, `?vehicle=sr71`, `?place=kbab|bkl|kjac`, `?mode=orbit`,
 `?tier=low|medium|high`. A query of only a tool flag still opens the airplane.

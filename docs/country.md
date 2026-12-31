@@ -28,6 +28,21 @@ country's: a table of 8,000 is more than a program can go through (docs/programs
 
 **A long flight's log** is too long for its link. `web/flight-history.js` keeps it on the device, found again by the state in the link.
 
+**By touch** (`web/airports.js`): Start, Another airport, and Going to, on the Flight sheet, list every field whose square has been made (identifier, name
+where the file has one, town; the nearest first). Going to one puts its magnetic bearing, distance, time and fuel left there between the buttons
+at the top, by the ground speed and fuel flow of the moment; standing still they are a plan at the crossing's mean and carry a "~".
+
+**A long leg with no hands** (`web/cruise.js`): the Systems sheet works the airplane's own autopilot (docs/systems-state.md): a heading, or the course to the field,
+and a height it climbs or descends to and holds, giving way under 70 kt. Its knobs are turned as `set` lines of the log, only when something changes. Under it,
+or any program that has the stick, time runs 2, 4 or 8 times as fast: more ticks a frame, the same ticks. It is back to 1 the moment a hand moves the
+stick, the autopilot lets go, the airplane is under 1,000 ft over the ground, the ground ahead is late, the engine stops, 10 NM are left, or the flight is paused.
+
+**Coming back.** Every three seconds of flying, and at every pause, hidden page and page left, the flight is kept on the device: the changes since the last time, then one
+record with the instant, the hands and what the programs remember. The plain address then offers it: Go on with your flight, paused where it was, the same to the bit.
+Lost at most: three seconds of the pilot's time (at 8 times, 24 of the flight's) when the page ends without a word, nothing otherwise. A flight whose device has no
+room flies on and says so once. Safari deletes what a page has kept after seven days of its own use without a visit to the page: the offer is then gone, and only an
+address of the flight (a tab still open at it, a copied link) opens it, at its instant and without its log.
+
 **Fuel**: `set fuel.left 215` in the log (docs/systems-state.md); on the page, "Fill the tanks" in the SYS sheet, which says what the truck waits for until the propeller has stopped on the ground.
 
     python3 -I bake/country.py tiles <work> --cells cells.json      # made where missing, from USGS 3DEP
