@@ -271,7 +271,7 @@ const DRAW = {
     c.strokeStyle = "#7c2a20"; c.lineWidth = h * 0.022; c.strokeRect(-w * 0.44, -h * 0.40, w * 0.88, h * 0.80); c.fillStyle = "#7c2a20"; c.fillRect(-w * 0.44, -h * 0.40, w * 0.88, h * 0.26);
     lines(c, "NO SMOKING", 0, -h * 0.26, h * 0.17, "#d9cfa9", "center", 700); lines(c, "FASTEN\nSEAT BELTS", 0, h * 0.13, h * 0.17, "#4a3d2a", "center", 700);
     c.strokeStyle = "rgba(70,55,30,0.55)"; c.lineWidth = h * 0.010; for (const [a, b, e] of [[-0.31, -0.24, 0.05], [0.18, 0.12, -0.07], [0.36, 0.33, 0.04]]) { c.beginPath(); c.moveTo(a * w, -h / 2); c.lineTo((a + e) * w, -h * 0.1); c.lineTo(b * w, h / 2); c.stroke(); }
-    aged(c, w, h, "#c4b79c");
+    aged(c, w, h, "#c2bcae");
   },
   notice(c, w, h) {
     // An owner's notice, typed, under clear film that has gone brown from its edges inward. (The words and the speed are the placard's: c172 POH section 2.)

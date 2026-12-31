@@ -72,7 +72,28 @@ fn panelLight(p: vec3f) -> f32 {
   return mix(1.0, clamp(f, 0.0, 1.0), here);
 }
 `;
-const acWgsl = (shading) => FRAME_WGSL + GBUF_WGSL + PART_WGSL + HANDS_WGSL + panelLightWgsl(!shading) + /* wgsl */`
+/**
+ * The painted sheets of the 172's instrument panel, by place on its face (inches: b across, w up): three pieces, each its own batch of paint, with a seam
+ * between them; the hairs that keys, headset plugs and rings leave. Hard lines only: a sheet of paint is not cloudy. 3 noises, no texture.
+ * (Another model's wrinkle paint, the SR-71's, has none of that: its old mottling stays.)
+ */
+const panelSheetWgsl = (on) => !on ? "fn panelSheet(p: vec3f, fw: f32) -> vec3f { return vec3f(1.054 * (0.72 + 0.62 * vnoise(p.zy * 17.0) + 0.28 * vnoise(p.zy * 71.0))); }\n" : /* wgsl */`
+fn panelSheet(p: vec3f, fw: f32) -> vec3f {
+  let b = p.z / 0.0254; let w = (p.y - PANEL_Y0) / 0.0254 + PANEL_W0; let fi = fw / 0.0254;
+  var c = vec3f(1.0);
+  let left = b < 0.3 && w > 8.42;
+  if (left && w < 11.80) { c = vec3f(1.20, 1.17, 1.12); } else if (left && b > -4.02) { c = vec3f(0.93, 0.94, 0.97); } else if (!left) { c = vec3f(0.84, 0.85, 0.88); }
+  if (left) {
+    let d = select(b + 4.02, w - 11.80, abs(w - 11.80) < abs(b + 4.02) || w < 11.80);
+    if (abs(d) < 0.3) { let line = smoothstep(0.018 + fi * 0.6, max(0.018 - fi * 0.6, 0.0), abs(d)) * sat(0.045 / max(fi, 1e-4)); c *= (1.0 - 0.75 * line) * (1.0 + 0.55 * exp(-pow((d + 0.036) / (0.018 + fi * 0.5), 2.0)) * sat(0.03 / max(fi, 1e-4))); }
+  }
+  // Hairs 2 to 5 cm long in a few places, paler than the paint.
+  let where_ = smoothstep(0.56, 0.68, vnoise(vec2f(b, w) * 0.33 + 7.0)) * sat(1.8 - fw * 900.0);
+  if (where_ > 0.0) { let t = 1.3 * vnoise(vec2f(b, w) * 0.2) + 0.4; let u = vec2f(b * cos(t) + w * sin(t), w * cos(t) - b * sin(t) + 0.10 * sin(b * 1.3)); c *= 1.0 + 1.3 * where_ * smoothstep(0.88, 0.95, vnoise(vec2f(u.x * 0.8, u.y * 13.0))); }
+  return c;
+}
+`;
+const acWgsl = (shading) => FRAME_WGSL + GBUF_WGSL + PART_WGSL + HANDS_WGSL + panelLightWgsl(!shading) + panelSheetWgsl(!shading) + /* wgsl */`
 @group(0) @binding(0) var<uniform> F: Frame;
 @group(1) @binding(0) var<uniform> P: Part;
 @group(1) @binding(1) var<uniform> M: Materials;
@@ -397,22 +418,6 @@ fn trimDetail(p: vec3f, nb: vec3f, contact: f32, sort: f32, fw: f32, fg: f32, cu
   }
   o.tint *= k;
   return o;
-}
-// The painted sheets of the 172's instrument panel, by place on its face (inches: b across, w up): three pieces, each its own batch of paint, with a seam
-// between them; the hairs that keys, headset plugs and rings leave. Hard lines only: a sheet of paint is not cloudy. 3 noises, no texture.
-fn panelSheet(p: vec3f, fw: f32) -> vec3f {
-  let b = p.z / 0.0254; let w = (p.y - PANEL_Y0) / 0.0254 + PANEL_W0; let fi = fw / 0.0254;
-  var c = vec3f(1.0);
-  let left = b < 0.3 && w > 8.42;
-  if (left && w < 11.80) { c = vec3f(1.20, 1.17, 1.12); } else if (left && b > -4.02) { c = vec3f(0.93, 0.94, 0.97); } else if (!left) { c = vec3f(0.84, 0.85, 0.88); }
-  if (left) {
-    let d = select(b + 4.02, w - 11.80, abs(w - 11.80) < abs(b + 4.02) || w < 11.80);
-    if (abs(d) < 0.3) { let line = smoothstep(0.018 + fi * 0.6, max(0.018 - fi * 0.6, 0.0), abs(d)) * sat(0.045 / max(fi, 1e-4)); c *= (1.0 - 0.75 * line) * (1.0 + 0.55 * exp(-pow((d + 0.036) / (0.018 + fi * 0.5), 2.0)) * sat(0.03 / max(fi, 1e-4))); }
-  }
-  // Hairs 2 to 5 cm long in a few places, paler than the paint.
-  let where_ = smoothstep(0.56, 0.68, vnoise(vec2f(b, w) * 0.33 + 7.0)) * sat(1.8 - fw * 900.0);
-  if (where_ > 0.0) { let t = 1.3 * vnoise(vec2f(b, w) * 0.2) + 0.4; let u = vec2f(b * cos(t) + w * sin(t), w * cos(t) - b * sin(t) + 0.10 * sin(b * 1.3)); c *= 1.0 + 1.3 * where_ * smoothstep(0.88, 0.95, vnoise(vec2f(u.x * 0.8, u.y * 13.0))); }
-  return c;
 }
 // The cross-fade's discard only in the pipeline that draws a fading tier (a shader that may discard loses the tiler's
 // hidden-surface removal: every layer of the airframe was shaded, r budget-sr71).
