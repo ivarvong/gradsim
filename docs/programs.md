@@ -71,7 +71,8 @@ no crates. `program!(State, step)` keeps your state between calls: write `fn ste
 the real simulator over the real ground without a browser, prints the flight, what was said and what it cost, and then
 flies the recording again without your program to check that it is the same flight. `--help` lists what else it does.
 
-To fly it in the simulator: menu, Programs, Load a program.
+To fly it in the simulator: menu, Programs, Load a program, then Engage. Call the file `autopilot.wasm` and it takes the place of the
+Cessna's own, AP button and all. From the browser's console: `await sim.programs.load(bytes, "hold")`.
 
 ## In AssemblyScript
 
@@ -141,7 +142,7 @@ The pilot, unless they hand them over, and always before you.
 
 Programs aboard the same aircraft pass numbers: `publish.my_target(v)` in one, `bus.my_target()` in the other, NaN while
 nobody publishes it. If two publish the same name the engaged one counts, or else the one loaded last. The page shows `heading_bug`
-and `pitch_bug` (radians, true) on its own instruments.
+and `pitch_bug` (radians, true) on its own instruments, whoever publishes them.
 
 Everybody else talks: a line of text on one frequency, at most 240 bytes, as on a real one. There is no other way from the
 ground to an aircraft, and no way at all to fly somebody else's. A tower ([programs/tower.rs](../programs/tower.rs)) sees where

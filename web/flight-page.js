@@ -2,7 +2,6 @@ import { askForFlight, bytes, flightWorld, forget, json } from "./files.js";
 import { loadCore, quantise, Recorder, Replay, parseLog, c172Wire } from "./sim-host.js";
 import { loadWorld, runwayEnd, localFrame, relate, finalApproach, approachPlacement, runwayTerms, bearingAndDistance } from "./world.js";
 import { createSky } from "./sky.js";
-import { createProgramsPage } from "./programs/page.js";
 import { createSr71Page } from "./sr71-page.js";
 import { loadCoarsePhysics } from "./world/conus.js";
 import { fleet } from "./aircraft/fleet.js";
@@ -2083,6 +2082,17 @@ async function startBench() {
   showReport(doc, { again: startBench, close: () => { benchActive = false; setPaused(false); last = performance.now(); ensureFrame(); } });
 }
 
+/** The programs aboard, the aircraft's own autopilot among them. The page flies without them too: a failure here is a warning. */
+async function boardPrograms() {
+  try {
+    const { createProgramsPage } = await import("./programs/page.js");
+    programs = await createProgramsPage({ core, vehicle: runtime.vehicle, manifest: world.manifest, bearingAndDistance, bytes, box: $("programs"), glass: $("pictures"),
+      wind: () => ({ from: flightWind.surface.dir * DEG, speed: flightWind.surface.speed }), utc: (tick) => epoch.getTime() / 1000 + tick / core.schema.tick_hz,
+      set: (name, value) => { core.set(name, value); recorder.noteSet(core.get("tick"), name, value); }, lever: moveLever, message: tellPilot, changed: () => { notePrograms(); ensureFrame(); } });
+    if (recorder) programs.restart(core.get("tick"));
+  } catch (err) { console.warn("no programs: " + err); }
+  $("ap").hidden = !programs?.aboard();
+}
 /** The heading a program aboard says it holds, magnetic degrees, or null. */
 function headingBug() { const v = programs?.host.bus("heading_bug") ?? NaN; return Number.isFinite(v) ? v / DEG - (panelCfg.variationEast ?? 0) : null; }
 const drawModules = () => Promise.all([import("./lab/hero/renderer.js"), import("./lab/hero/world/index.js"), params.get("veg") !== "0" ? import("./lab/hero/veg/index.js") : null]);
@@ -2195,11 +2205,6 @@ export async function bootFlight(scene, catalog = null) {
       setInterval(() => { for (const c of sw.children) c.paint(); }, 500);   // keys and resets change them too
       $("keys").textContent += " · " + sr71.keys;
     }
-    // The programs aboard. The aircraft's own autopilot is one of them, and optional: without it the page still flies.
-    programs = await createProgramsPage({ core, vehicle: runtime.vehicle, manifest: world.manifest, bearingAndDistance, bytes, box: $("programs"), glass: $("pictures"),
-      wind: () => ({ from: flightWind.surface.dir * DEG, speed: flightWind.surface.speed }), utc: (tick) => epoch.getTime() / 1000 + tick / core.schema.tick_hz,
-      set: (name, value) => { core.set(name, value); recorder.noteSet(core.get("tick"), name, value); }, lever: moveLever, message: tellPilot, changed: () => { notePrograms(); ensureFrame(); } });
-    $("ap").hidden = !programs.aboard();
     // The scene is built in the local frame of the runway threshold, on the ground.
     if (wxReady) wxFlight = await wxReady;
     // Only trial runs happen off-thread. The live core still flies and records
@@ -2299,6 +2304,10 @@ export async function bootFlight(scene, catalog = null) {
     }, { missionId: flightScene.tools?.mission ?? null, hash: location.hash });
     const established = await solve;
     if (established) initialPlace.established = { ...established, scenario: initialScenario };
+    // The SR-71 flies with its stability system from the first tick, and a link may have the autopilot on. Otherwise programs come
+    // aboard behind the first picture, which doesn't wait for them.
+    const atOnce = !!(sr71 || scene.state);
+    if (atOnce) await boardPrograms();
     performance.mark("sim:spawn-start");
     reset();
     performance.mark("sim:spawn-ready");
@@ -2352,17 +2361,18 @@ export async function bootFlight(scene, catalog = null) {
       arriving = true; waiting = !!navigator.webdriver || (!(s.contacts > 0) && s.agl < LOW);
       last = performance.now(); ensureFrame();
       await nextFrame();
+      if (!atOnce) await boardPrograms();
       // While nothing is flown (the briefing, a pause) a part may take its time; in flight its work is cut so that a frame keeps its rate.
       await renderer.finish(nextFrame, { slice: () => (paused || waiting ? 24 : 5) });
       arriving = waiting = false; settleUntil = performance.now() + 60000; forget();
       if (saidWaiting) showMsg("");
-    }
+    } else if (!atOnce) await boardPrograms();
     // For automated checks: the same objects the page flies with.
     window.sim = {
       /** The programs aboard (programs/page.js): programs.load(bytes, name), programs.host.engage(program), programs.airspace. */
       programs,
       /** The aircraft's own autopilot: toggle it, and read what it is doing. */
-      autopilot: () => toggleAutopilot(), ap: () => { const p = programs.own(); return { loaded: p !== null, on: ap.on, calls: p?.calls ?? 0, ms: p?.ms ?? 0, heading: ap.heading, pitch: ap.pitch }; },
+      autopilot: () => toggleAutopilot(), ap: () => { const p = programs?.own() ?? null; return { loaded: p !== null, on: ap.on, calls: p?.calls ?? 0, ms: p?.ms ?? 0, heading: ap.heading, pitch: ap.pitch }; },
       sr71: () => sr71?.state() ?? null,
       /** The address of this instant, written now (Copy link without the clipboard), and what became of the state this page was opened with. */
       link: () => { noteFlight(true); return location.href; }, linkLog: () => ({ carried: linkLog, rows: recorder.rows.length }),

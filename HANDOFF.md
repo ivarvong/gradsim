@@ -381,7 +381,8 @@ URL parameters (the whole contract is `docs/deeplinks.md`): `?vehicle=sr71[&star
 | `core/` | WGS-84 + J2, 1976 atmosphere, layered terrain, Cessna 172P, SR-71A, sessions, scenarios, logs (format 4), replay, saved states and forks. Snapshot schema 7. |
 | `web/` | Renderer and page, plain JS and WGSL: HDR pipeline, Hillaire sky from live DE440 Sun and Moon, volumetric clouds, water, NAIP virtual texture, CDLOD terrain, FAA airport surfaces, lidar trees and buildings, cascaded shadows, photometric lights, both aircraft with cockpits, flight display (`pfd.js`), quality tiers and governor, device report, benchmark, gyro look, observer mode. |
 | `web/world/` | Westchester KHPN (flyable), Beale KBAB (flyable), New York (observer), CONUS base (ETOPO 2022, Blue Marble, Black Marble, MODIS water). |
-| `tape/` | Extensions written in Tape: flight recorder, C172 autopilot, SR-71 SAS and autopilot. |
+| `programs/` | Programs in Rust, the starter kits and the runner. The page ships some of them, built, in `web/programs/` beside their host (docs/programs.md). |
+| `tape/` | Extensions written in Tape: flight recorder, and the C172 autopilot and SR-71 SAS that `programs/` replaced (tests hold them equal). |
 | `bake/` | Reproducible bake from US-government public data, `verify.py` checks against independent facts. |
 
 ## 4. Invariants the gate holds

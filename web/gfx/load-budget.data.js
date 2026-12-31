@@ -9,7 +9,7 @@ export default {
   version: 1,
   measured: "counted, 2026-12-24, on the commit that added this file; `was` is 6588ddf, where nothing was drawn until all of it was ready",
   first: {
-    files:    { max: 33, was: 43, unit: "data files", note: "the world, the core, the autopilot" },
+    files:    { max: 33, was: 43, unit: "data files", note: "the world and the core" },
     fileMB:   { max: 17.0, was: 35.8, unit: "MB as they lie on the disk" },
     modules:  { max: 205, was: 211, unit: "JavaScript modules" },
     moduleKB: { max: 1340, was: 1390, unit: "kB, brotli" },

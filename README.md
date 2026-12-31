@@ -127,16 +127,23 @@ flight's fingerprint is the same before and after.
 Since the SR-71 work the kernel also integrates *stores* (masses that change: fuel per tank, engine spool) with
 the body, under a stated momentum convention; see "The SR-71A" below. The two C172 fingerprints did not change.
 
+## Programs
+
+Autopilots, instruments and towers are programs: small WebAssembly files that the page loads, meters and can stop, through
+one interface that the built-in autopilots use too. Menu, Programs. To write one: [docs/programs.md](docs/programs.md);
+why it is as it is: [docs/programs-design.md](docs/programs-design.md). `node programs/run.mjs` flies one without a browser.
+
 ## Extensions in Tape (local experiment)
 
-`tape/` holds two programs in [Tape](https://github.com/ivarvong/tape) and a small in-process host.
+`tape/` holds three programs in [Tape](https://github.com/ivarvong/tape) and a small in-process host.
 Set `TAPE_DIR` to a Tape checkout and `NODE25` to a Node 25 binary and `./check.sh` runs them.
 
 - `recorder.tape`: a flight recorder service. Flights begin once, rows arrive in numbered chunks, and every
   write can be sent again safely. The log read back replays natively bit-for-bit.
 - `autopilot.tape`: a pure two-axis autopilot with no capabilities, asked for stick positions 30 times a second.
-  The simulator records what it flew, so the flight replays without the autopilot.
-- `sr71.tape`: the SR-71A's SAS and autopilot, asked for surface commands 30 times a second (see "The SR-71A").
+  The simulator records what it flew, so the flight replays without the autopilot. The page flew it until `programs/autopilot.rs`
+  took over; `test/programs-builtin.test.mjs` holds the two to the same integers.
+- `sr71.tape`: the SR-71A's SAS and autopilot, asked for surface commands 30 times a second (see "The SR-71A"); now `programs/sr71.rs`, held to it likewise.
 
 ## Layers
 
@@ -335,7 +342,7 @@ vehicle, still, until the SR-71 can climb there). About three minutes on a devic
 
 Per frame: the animation-frame interval; main-thread parts (`step`, `streaming` (imagery and objects' prepare), `prepare`
 (sky, terrain, clouds, water), `shadows`, `submit` (scene), `post`, `panel`, `hud`; `extension` is not exercised: the
-Tape autopilot is not flown in the benchmark); GPU time from WebGPU timestamp queries when the browser has them
+autopilot is not flown in the benchmark); GPU time from WebGPU timestamp queries when the browser has them
 (else the report says `gpuTimer: false`); draw calls and vertices from the page's own
 counters. Per tier and scenario: median, p95, p99, max, frames over 16.7 ms and over 33.3 ms (+1 ms tolerance), the five
 worst frames with their three largest parts. Device facts: user agent, devicePixelRatio, screen, canvas and scene size,
@@ -460,18 +467,15 @@ The default page, its C172 and its two reference fingerprints are unchanged.
 - **Gear, brakes, drag chute** (fails above 210 KIAS), **limits** (Vh and VL from figure 5-3, Mach 3.2, CIT 427 C,
   load factor by Mach and weight, angle of attack, altitude), and a judge that fails the structure at 1.5 times
   the limit load factor.
-- **SAS and autopilot as a Tape extension** (`tape/sr71.tape`): pitch, roll and yaw dampers (yaw with lateral
-  acceleration feedback), heading hold by bank (30 degrees), pitch-attitude hold, Mach hold by pitch, and the
-  manual's 450 KEAS climb schedule. Its state is passed in and out with each call, so the simulator records
-  only the surfaces it flew and the flight replays without the extension. A JavaScript twin
+- **SAS and autopilot as a program** (`programs/sr71.rs`, before that `tape/sr71.tape`, whose numbers it has at every call): pitch, roll and yaw dampers (yaw with lateral
+  acceleration feedback), heading hold by bank (30 degrees), pitch-attitude hold and Mach hold by pitch (the Tape
+  one also has the manual's 450 KEAS climb schedule, which the page never offered). The simulator records
+  only the surfaces it flew and the flight replays without the program. For the Tape one, a JavaScript twin
   (`tape/sr71-flight.ts`) and a Rust twin (`core/tests/sr71/law.rs`) agree with it to the bit: 3 900 of 3 900
   calls in flight, and the 300 calls recorded in `tape/sr71-law.json` replayed by both.
 - **Call rate**: 30 calls a second, every 4 ticks of simulated time. Measured (`sas_call_rate`): the SAS-on Dutch
   roll at Mach 3 is 1.65 rad/s, damping 0.389 at 30 Hz, 0.385 at 15 Hz and 0.380 at 10 Hz, so 30 Hz has a wide
-  margin. A call costs 70 to 170 microseconds in Node, varying from run to run (0.2 to 0.5 % of real time at 30 Hz). In the page the call
-  is asynchronous (it answers on a microtask), so a per-tick call is not possible there anyway; the page holds the
-  tick the law was asked for until it has answered and then flies its answer for those four ticks, as
-  `tape/sr71-flight.ts` does, so the law runs at 30 Hz of simulated time whatever the frame rate
+  margin. The page calls it between ticks and flies its answer for those four ticks, so the law runs at 30 Hz of simulated time whatever the frame rate
   (`test/flight-page-sr71-takeoff.test.mjs`: the same take-off at 60, 15 and 10 frames per second).
 - **Rotating on the keys**: the nose-up key's throw is 0.40 of the stick for this aircraft (`web/pilot.js` `YOKES`).
   It rotates about the main gear with the pitch rate still growing and the tail meets the runway near 0.205 rad; at

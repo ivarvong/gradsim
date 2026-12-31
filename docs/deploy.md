@@ -86,7 +86,7 @@ source tree. In the copy, every `*.js` and `*.wasm` moves to `/code/<same dir>/<
 bytes are also written at `/code/<same dir>/<name>.<ext>`, and the original is deleted:
 
 1. WebAssembly first: each quoted literal `"<path>.wasm"` in the JS and `index.html` (`sim.wasm`,
-   `ext/autopilot.wasm`, `ext/sr71.wasm`) is rewritten to `"code/<hashed path>"`. Every wasm must be referenced by at
+   `programs/*.wasm`) is rewritten to `"code/<hashed path>"`. Every wasm must be referenced by at
    least one such literal.
 2. Then each JS file is hashed on its rewritten bytes. Module contents are otherwise byte-identical: an import map
    inserted into `index.html` maps both `/<path>.js` (imports from the page) and `/code/<path>.js` (imports between
@@ -97,7 +97,7 @@ bytes are also written at `/code/<same dir>/<name>.<ext>`, and the original is d
    reference, or if any `.js`/`.wasm` is left outside `/code/`. `web/code/` is reserved.
 
 `PRELOAD=none|modules|wasm` (default `none`) adds `<link rel=modulepreload>` for the page's static module graph (and,
-with `wasm`, `<link rel=preload as=fetch crossorigin>` for `sim.wasm` and `ext/autopilot.wasm`). Both modes were
+with `wasm`, `<link rel=preload as=fetch crossorigin>` for `sim.wasm`). Both modes were
 measured on a canary with no win, and warm loads were slower, so the default is off.
 
 Consequences:

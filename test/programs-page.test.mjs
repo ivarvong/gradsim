@@ -3,7 +3,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { boot, supported, press, fly, frames, $ } from "./support/page.mjs";
+import { boot, supported, press, fly, frames, idle, $ } from "./support/page.mjs";
 import { program, f64, i32 } from "./support/wasm.mjs";
 
 const skip = supported ? false : "needs node 22.15 (module.registerHooks)";
@@ -53,7 +53,7 @@ test("one that hangs is stopped, the pilot is told, and the flight goes on", { s
 test("a tower and an approach pilot from the menu's examples talk, and the display draws on the view", { skip }, async () => {
   sim.start("final"); fly(0.5);
   for (const [name, title] of [["tower", "Tower"], ["approach", "Approach pilot"], ["display", "Flight display"]]) {
-    click(title); for (let k = 0; k < 200 && !aboard(name); k++) await new Promise((r) => setImmediate(r));
+    click(title); for (let k = 0; k < 200 && !aboard(name); k++) await idle(10);
     assert.ok(aboard(name), `${name}: ${texts().join(" | ")}`);
   }
   sim.programs.host.engage(aboard("approach")); fly(5);
