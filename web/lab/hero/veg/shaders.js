@@ -5,6 +5,7 @@ import { PIGMENT_WGSL } from "./species.js";
 import { LAD_MAX } from "./grow.js";
 import { BARE, TWIG } from "./atlas.js";
 import { groundWGSL } from "./ground.js";
+import { PHOTO_WGSL, WOOD_WGSL } from "../terrain.js";
 
 /** Material id of a leaf in the G-buffer (lighting.js LEAF block): see README "G-buffer encodings". */
 export const MAT_LEAF = 5;
@@ -43,6 +44,21 @@ fn twigFacing(toEye: vec3f, sun: vec3f) -> vec3f {
 }
 /** The share of the sky open in a crown, of the share open under its leaves: bare wood shades with about a quarter of their area (atlas.js BARE). */
 fn openSky(leafed: f32, bare: f32) -> f32 { return pow(max(leafed, 1e-3), 1.0 - 0.75 * bare); }
+/**
+ * A tree's own colour about its kind's. tone: its wood's lightness and warmth in the photograph (the cull), 0.5 each at the mean; rnd: its random.
+ * Neighbours in a photograph from the air differ by a third in lightness and from blue green to yellow green. CHOSEN spread.
+ */
+fn crownTint(tone: vec2f, rnd: f32) -> vec3f {
+  let warm = (tone.y - 0.5) * 0.5 + (fract(rnd * 53.17) - 0.5) * 0.30;
+  return exp2((tone.x - 0.5) * 1.5 + (fract(rnd * 97.31) - 0.5) * 0.75) * vec3f(1.0 + warm, 1.0, 1.0 - 0.7 * warm);
+}
+/** Leaves out of season: needles dull and dark (winter takes the green to brown and wax), the dead leaves an oak or a beech holds weathered
+ *  grey-tan, not autumn's orange. CHOSEN against photographs of December woods. */
+fn winterGreen(alb: vec3f, sp: Species, day: f32) -> vec3f {
+  let cold = max(smoothstep(318.0, 345.0, day), 1.0 - smoothstep(85.0, select(100.0, 125.0, sp.fall.w > 0.5), day));
+  let grey = vec3f(luma(alb));
+  return mix(alb, select(mix(grey, alb, 0.45) * 0.62, mix(grey, alb, 0.5) * vec3f(0.66, 0.62, 0.60), sp.fall.w > 0.5), cold);
+}
 struct Placed { sxz: f32, sy: f32, cs: vec2f }   // scales of the form and the heading's cosine, sine
 fn place(I: Inst, Fm: Form) -> Placed {
   var p: Placed;
@@ -107,7 +123,7 @@ fn crownSun(pl: vec3f, Ll: vec3f, Fm: Form, form: u32) -> f32 {
   return exp(-tau * step * 0.5);
 }`;
 
-export const cullWGSL = (c) => vegCommon(c) + groundWGSL(1) + /* wgsl */`
+export const cullWGSL = (c) => vegCommon(c) + groundWGSL(1) + PHOTO_WGSL(2) + WOOD_WGSL + /* wgsl */`
 struct CullU {
   eye: vec4f,                  // w: instance count
   planes: array<vec4f, 6>,
@@ -123,7 +139,7 @@ struct CullU {
 @group(0) @binding(3) var<storage, read_write> vis: array<u32>;
 @group(0) @binding(4) var<storage, read_write> ind: array<atomic<u32>>;
 @group(0) @binding(5) var<storage, read> bucket: array<vec2u>;   // base, capacity
-@group(0) @binding(6) var<storage, read_write> dyO: array<f32>;  // per instance: the drawn ground less the instance's root y
+@group(0) @binding(6) var<storage, read_write> dyO: array<u32>;  // per instance: the drawn ground less the instance's root y (16 bits, 2 mm), the photograph's tone there (8 and 8)
 @group(0) @binding(7) var<storage, read> blocks: array<u32>;     // the blocks of 64 this frame looks at (blocks.js): first entry
 @group(0) @binding(8) var<storage, read> order: array<u32>;      // the measured trees, neighbours together
 const NL: u32 = ${c.LIDAR}u;            // measured trees: entries below this go through order
@@ -149,11 +165,19 @@ fn push(view: u32, b: u32, i: u32) {
     // Root the tree on the ground as drawn this frame (ground.js): the clipmap's coarse cells 1-3 km out bridge
     // hollows and cut across ravines that the instance's full-resolution root height follows.
     let dy = drawnGroundH(I.a.xz, 0.0) - I.a.y;
-    dyO[i] = dy; I.a.y += dy;
+    I.a.y += dy;
     let centre = I.a.xyz + vec3f(0.0, I.a.w * 0.5, 0.0);
     let d = lodDist(I, C.eye.xyz);
     var seen = true;
     for (var p = 0; p < 6; p++) { if (dot(C.planes[p].xyz, centre) + C.planes[p].w < -rad) { seen = false; } }
+    var tone = vec2f(0.5);
+    if (seen) {
+      // The wood's own light and dark, from the photograph at a crown's size: stands, slopes and wet ground tell apart, which no table of species does.
+      let ph = roofPhoto(I.a.xz, vec2f(6.0, 0.0), vec2f(0.0, 6.0));
+      if (ph.a > 0.5) { tone = woodTone(ph.rgb); }
+    }
+    let t8 = vec2u(tone * 255.0 + 0.5);
+    dyO[i] = (pack2x16snorm(vec2f(dy / 64.0, 0.0)) & 0xffffu) | (t8.x << 16u) | (t8.y << 24u);
     if (seen) {
       if (d < V.range.x) { push(0u, form * LODS, i); } else if (d < V.range2.y) { push(0u, form * LODS + 1u, i); }
       if (d >= V.range2.y * (1.0 - V.range2.z) && d < V.range.y) { push(0u, form * LODS + 2u, i); }
@@ -208,10 +232,11 @@ export const VEG_BINDINGS = /* wgsl */`
 @group(1) @binding(8) var densT: texture_3d<f32>;
 @group(1) @binding(9) var densS: sampler;
 @group(1) @binding(10) var<storage, read> standI: array<vec4u>;   // stand.js: per instance, sky and sun share at 4 heights, 16 bits each
-@group(1) @binding(11) var<storage, read> dyI: array<f32>;        // the cull's root offset to the drawn ground (ground.js)
+@group(1) @binding(11) var<storage, read> dyI: array<u32>;        // the cull's root offset to the drawn ground (ground.js) and the photograph's tone
 @group(2) @binding(0) var<uniform> D: Draw;
 /** Instance i as drawn: its root moved onto the ground the terrain draws this frame. */
-fn instAt(i: u32) -> Inst { var I = inst[i]; I.a.y += dyI[i]; return I; }
+fn instAt(i: u32) -> Inst { var I = inst[i]; I.a.y += unpack2x16snorm(dyI[i]).x * 64.0; return I; }
+fn tintOf(i: u32, rnd: f32) -> vec3f { return crownTint(unpack4x8unorm(dyI[i]).zw, rnd); }
 /** The stand (stand.js) at instance ii, a height f through its crown (0 base, 1 top): (sky share, sun share). */
 fn standAt(ii: u32, f: f32) -> vec2f {
   let x = clamp(f * 4.0 - 0.5, 0.0, 2.999); let k = u32(x); let t = x - f32(k);
@@ -264,6 +289,7 @@ struct MOut {
   @location(7) tree: vec4f,        // vigour, red gene, lateness, bark coordinate radius (m)
   @location(8) @interpolate(flat) ids: vec2u,   // species, form
   @location(9) local: vec3f,       // form-space position (m)
+  @location(11) @interpolate(flat) tint: vec3f,
   @location(10) stand: vec3f,      // stand.js: the sky share and the sun share the neighbours leave here; the crown behind (below)
 }
 // Two draws, as the impostors have (impostor.js): vsDepth and fsDepth write the cut-out crowns' depth, vs and fs shade
@@ -343,6 +369,7 @@ fn cardUv(i: VIn, Fm: Form) -> vec4f {
   o.rel = rel;
   let species = u32(P.Fm.b.x + 0.5);
   o.uv = cardUv(i, P.Fm);
+  o.tint = tintOf(P.idx, P.I.b.z);
   o.crown = crownOut(P, i.p);
   let Ll = normalize(rotYInv(P.pl.cs, F.sunDir.xyz) / vec3f(P.pl.sxz, P.pl.sy, P.pl.sxz));
   let sunVis = crownSun(i.p + Ll * 0.35, Ll, P.Fm, P.form);
@@ -401,7 +428,7 @@ fn leafTex(uv: vec4f) -> LeafTex {
   let pg = leafPigments(sp, V.season.x, i.tree.z, leafExposure(sunny, i.crown), lr, i.tree.y, i.tree.x);
   blade = blade && pg.present >= 0.5;
   var alb = TWIG;
-  if (blade) { alb = leafRefl(pg.load) * (tx.A.r * 1.9921875); }
+  if (blade) { alb = winterGreen(leafRefl(pg.load), sp, V.season.x) * i.tint * (tx.A.r * 1.9921875); }
   // The leaf's own normal: the card's frame from derivatives, the atlas normal in it. Two-sided: toward the eye.
   if (dot(n, Vv) < 0.0) { n = -n; }
   let dpx = dpdx(i.rel); let dpy = dpdy(i.rel); let dux = dpdx(i.uv.xy); let duy = dpdy(i.uv.xy);

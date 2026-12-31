@@ -156,6 +156,7 @@ struct IOut {
   @location(9) @interpolate(flat) ray: vec3f,    // parallel views: the ray's direction in form space
   @location(10) @interpolate(flat) slot: u32,    // the instance (stand.js per-instance terms)
   @location(11) @interpolate(flat) fade: f32,    // the mesh's share here
+  @location(12) @interpolate(flat) tint: vec3f,  // the tree's own colour about its kind's (shaders.js crownTint)
 }
 struct Sel { cell: vec2f, w: vec2f, upper: f32 }
 fn selectFrames(dl: vec3f) -> Sel {
@@ -220,7 +221,11 @@ fn build(vi: u32, ii: u32, toEye: vec3f, parallel: bool) -> IOut {
   let cut = 1.41421356 * r3.z;
   let c = sg * select(vec2f(clamp(cut - r3.y, 0.0, r3.x), r3.y), vec2f(r3.x, clamp(cut - r3.x, 0.0, r3.y)), onSide);
   let off = bx * c.x + by * c.y;
-  let world = centre + off;
+  // A cascade this coarse takes the crown as a card across the sun's rays. Through the crown's middle it would shade the crown's own far half, which the
+  // crown's leaves already do (crownSun): twice shaded, the woods from the air were near black out to the last fine cascade and pale beyond. So the
+  // card stands on the crown's far side, where it shades the ground and the neighbours only.
+  var world = centre + off;
+  if (parallel) { world -= bz * (0.9 * Fm.a.z * pl.sxz); }
   let rel = curve(world - F.camPos.xyz);
   o.pos = F.viewProj * vec4f(rel, 1.0);
   o.cur = F.viewProjNJ * vec4f(rel, 1.0);
@@ -238,6 +243,7 @@ fn build(vi: u32, ii: u32, toEye: vec3f, parallel: bool) -> IOut {
   o.frames = vec4f(w, min(mip, 3.0));
   o.cells = vec4u(cells, form | select(0u, 256u, mayShed(SP[u32(Fm.b.x + 0.5)], V.season.x, I.c.z)));
   o.fade = meshFade(d, V);
+  o.tint = tintOf(slot, I.b.z);
   // w: how far the canopy sheet has taken over (canopy.js fades in by the same horizontal distance).
   o.tree = vec4f(I.c.xyz, smoothstep(V.range.w - V.range2.x, V.range.w, distance(I.a.xz, F.camPos.xz)));
   o.rot = vec4f(pl.cs, pl.sxz, pl.sy);
@@ -309,7 +315,9 @@ fn wood(p: vec2f, f: f32) -> f32 {
   // the pixel, over the frames the temporal filter holds; leaves keep the half.
   let share = 0.04 + 0.92 * wood(i.pos.xy, F.misc.y); let least = min(share, 0.5);
   let t = cover(i, least);
-  if (t.A.a < select(share, 0.5, t.A.b > 0.5 * t.A.a)) { discard; return; }
+  // (The few dead leaves of a tree that has shed are wood's company, a dot each if they were cut at the half.)
+  let shed = (i.cells.w & 256u) != 0u && bareness(SP[u32(FM[i.cells.w & 255u].b.x + 0.5)], V.season.x, i.tree.z) > 0.6;
+  if (t.A.a < select(share, 0.5, t.A.b > 0.5 * t.A.a && !shed)) { discard; return; }
   if ((i.cells.w & 256u) != 0u && t.A.b > 0.5 * t.A.a) {
     let N = normals(i, t) / t.A.a; let Fm = FM[i.cells.w & 255u];
     if (pigments(i, Fm, placeIn(i, Fm, N.b), N.a, t.A.g / t.A.a).present < 0.5 && hash21(floor(t.a * CELL * VIEWS) + i.tree.w) > BARE) { discard; return; }
@@ -347,8 +355,8 @@ fn wood(p: vec2f, f: f32) -> f32 {
   let T0 = crownSun(pl + Ll * 0.35, Ll, Fm, form);
   let nz = vn3(pl * sc / SPECK.y + vec3f(f32(i.slot % 997u) * 7.31, 0.0, 0.0));
   let sunVis = mix(T0, smoothstep(nz - 0.12, nz + 0.12, T0), SPECK.x) * mix(1.0, st.y, smoothstep(1800.0, 2600.0, length(i.rel)));
-  let leafA = leafRefl(pg.load) * (shade * 1.9921875);
-  let barkA = mix(sp.bark.rgb, TWIG, twig);
+  let leafA = winterGreen(leafRefl(pg.load), sp, V.season.x) * i.tint * (shade * 1.9921875);
+  let barkA = mix(sp.bark.rgb, TWIG, twig) * mix(1.0, luma(i.tint), 0.5);
   o.albedo = vec4f(mix(barkA, leafA, blade), SPECK.z);
   o.normal = vec4f(N, select(0.0, ${MAT_LEAF}.0, blade > 0.4));
   // a: 1 - the sky behind the leaf reaching its back through the crown, along the view (as the mesh writes it).

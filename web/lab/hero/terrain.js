@@ -90,6 +90,22 @@ ${GLOBE_UNIFORM_FIELDS}
 }`;
 
 /**
+ * A wood in the photograph. The print is pale over trees (mean 0.083, 0.108, 0.071 linear over the woods round Elmsford, where measured
+ * leaves reflect 0.046, 0.072, 0.031 and a canopy, which shades itself, about two thirds of that), so a fifth of its light is taken as haze.
+ * woodOpen: how plainly the photograph shows something else than crowns (woods are under 0.085 in three places of four, lawns, roads and roofs
+ * over 0.13). The ground under the trees, the far canopy (veg/canopy.js) and each tree's own tone (veg/shaders.js) all read these.
+ */
+export const WOOD_WGSL = /* wgsl */`
+const WOOD_MEAN: f32 = 0.049;   // luma(woodLook) of those woods
+fn woodLook(p: vec3f) -> vec3f { return max(p - vec3f(0.021, 0.019, 0.021), vec3f(0.006, 0.009, 0.004)) * 0.88; }
+fn woodOpen(p: vec3f) -> f32 { return smoothstep(0.105, 0.150, luma(p)); }
+/** Its lightness and warmth about the mean, 0.5 each there: what a single tree takes of it (veg/shaders.js crownTint). */
+fn woodTone(p: vec3f) -> vec2f { let w = woodLook(p); return clamp(vec2f(log2(max(luma(w), 1e-4) / WOOD_MEAN) * 0.45 + 0.5, (w.r / max(w.g, 1e-4) - 0.68) * 1.6 + 0.5), vec2f(0.0), vec2f(1.0)); }
+/** The same wood without its leaves: grey-brown twigs over litter, lighter and darker where the crowns were. CHOSEN. */
+fn woodBare(p: vec3f) -> vec3f { return vec3f(0.088, 0.071, 0.057) * mix(1.0, clamp(luma(woodLook(p)) / WOOD_MEAN, 0.4, 1.9), 0.6); }
+`;
+
+/**
  * The photograph's pyramid for another pass (a city's roofs: bake/nyc_ground.py holds them at their true place). `group`: the bind group the
  * pass gives it (terrain.photo.layout / .group). roofPhoto(xz, dpdx(xz), dpdy(xz)): linear albedo, a = 1 where there is a photograph.
  */
@@ -499,7 +515,7 @@ fn shellClear(xz: vec2f) -> f32 { return select(1.0, smoothstep(F.craft.z * 0.45
 @group(2) @binding(15) var parkIdxT: texture_2d<u32>;   // world/parking.js: two lot ids (16 bits each) per cell
 @group(2) @binding(16) var parkLotT: texture_2d<f32>;   // four texels a lot
 @group(2) @binding(17) var parkCellT: texture_2d<f32>;  // the stall atlas
-` + FAR_FRAG_WGSL + /* wgsl */`
+` + WOOD_WGSL + FAR_FRAG_WGSL + /* wgsl */`
 ` + MATERIAL_WGSL + /* wgsl */`
 struct VOut {
   @builtin(position) pos: vec4f,
@@ -652,9 +668,15 @@ struct VOut {
     // veg/ owns what grows, this file the ground (README): under the crowns, leaf litter in deep shade.
     fol = smoothstep(0.35, 0.75, cover) * (1.0 - inWater);
     if (T.city.z != 0.0) { fol = 0.0; }          // (a city's photograph already shows the ground under its trees)
-    let lit = vec3f(0.085, 0.060, 0.038) * (0.7 + 0.6 * vnoise(xz * 0.9)) * (0.8 + 0.4 * vnoise(xz * 0.13));
+    let woods = albedo;
+    fol *= 1.0 - woodOpen(woods) * havePhoto;    // the canopy grid's cells are 15 m: a road or a lawn between the trees is the photograph's
+    var lit = vec3f(0.085, 0.060, 0.038) * (0.7 + 0.6 * vnoise(xz * 0.9)) * (0.8 + 0.4 * vnoise(xz * 0.13));
+    // From the air what shows between the crowns is more crowns, lower and in shade, not a floor in the sun: the photograph's own wood, whole
+    // where single trees are no longer drawn and dark between them where they are.
+    let deep = smoothstep(150.0, 700.0, dist) * havePhoto; let single = mix(0.42, 1.0, smoothstep(1500.0, 3200.0, dist));
+    lit = mix(lit, mix(woodLook(woods), woodBare(woods), max(T.seas.y, T.seas.z)) * single, deep);
     // (veg/edge.js: the forest thins out across the photograph's hand-off to the far field, wC; so does its floor.)
-    albedo = mix(albedo, lit, fol * 0.9 * wC);
+    albedo = mix(albedo, lit, fol * mix(0.9, 1.0, deep) * wC);
   } else if (fol > 0.0) {
     let fade = sat(1.0 - dist / 9000.0);
     let p = xz / 9.0;
@@ -1113,7 +1135,8 @@ export async function createTerrain(gpu, frameBuffer, shadowFrameBuffers, world,
       { binding: 15, resource: S.park?.idx ?? dummy("r32uint") }, { binding: 16, resource: S.park?.lots ?? dummy("rgba32float") }, { binding: 17, resource: S.park?.cells ?? dummy("rgba8unorm") }] });
   };
   const photoU = device.createBuffer({ label: "photo for others", size: 96, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
-  const photoLayout = device.createBindGroupLayout({ entries: [{ binding: 0, visibility: FR, buffer: {} }, { binding: 1, visibility: FR, texture: { sampleType: "uint" } }, arr(2), { binding: 3, visibility: FR, sampler: {} }] });
+  const FC = FR | GPUShaderStage.COMPUTE;   // (the trees' cull reads it too)
+  const photoLayout = device.createBindGroupLayout({ entries: [{ binding: 0, visibility: FC, buffer: {} }, { binding: 1, visibility: FC, texture: { sampleType: "uint" } }, { ...arr(2), visibility: FC }, { binding: 3, visibility: FC, sampler: {} }] });
   const photo = { layout: photoLayout, group: null };
   const photoLayers = world.city ? FIT.cityPhoto : FIT.photo;
   const setPyramids = () => {

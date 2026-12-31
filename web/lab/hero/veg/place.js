@@ -166,19 +166,20 @@ export function makeTileSource(forms, { world, biome, groundAt, skipBox = null, 
             const px = cx + (hash(k, 100 + t * 8 + c * 2) - 0.5) * C.dx, pz = cz + (hash(k, 101 + t * 8 + c * 2) - 0.5) * C.dz, l = likely(px, pz);
             if (l > best) { best = l; x = px; z = pz; }
           }
-          if (vegmap && best < 0.25) continue;
+          if (vegmap && best < 0.42) continue;   // (0.5 is the bake's own line for a crown; 0.25 stood trees on streets and lawns)
           if (waterAt(x, z) > 100) continue;
           if (RB && regionEdgeW(x, z, RB) < hash(k, 190 + t)) continue;
           const r1 = hash(k, 7 + t * 5), r2 = hash(k, 8 + t * 5), r3 = hash(k, 9 + t * 5), r4 = hash(k, 10 + t * 5), r5 = hash(k, 11 + t * 5);
           // The cell's height is its tallest return: the first tree takes it, its neighbours stand somewhat lower.
-          const H = top * (t === 0 ? 0.97 : 0.62 + 0.36 * Math.sqrt(r1));
+          // Crowns in a wood are 3 to 14 m wide: a few old ones and the many that fill between them. (All within 15 % of one size, a wood from the air was a stamp.)
+          const lead = t === 0, H = top * (lead ? 0.97 : 0.50 + 0.46 * Math.sqrt(r1));
           const ever = r2 < everP[C.groundShare[k]];
           const klass = ever ? "conifer" : site.classOf(x, z);
           let species = site.speciesAt(x, z, klass, r3);
           if (!ever && H < 4.2) species = shrub; else if (!ever && H < 8.5 && r4 < 0.55) species = small;
           // Open-grown where the cell is not closed canopy (yards, field edges): wider and lower-crowned.
           const open = cover < 0.6;
-          const R = crownRadiusOf(H) * (open ? 1.25 : 1) * (0.85 + 0.3 * r5);
+          const R = crownRadiusOf(H) * (open ? 1.25 : 1) * (lead ? 0.95 + 0.6 * r5 : 0.70 + 0.65 * r5 * r5);
           let form = formOf(forms, species, H, open ? H : 0, r3);
           if (form < 0) form = 0;
           const late = (noise2(x / 420, z / 420, 77) - 0.5) * 14 + (noise2(x / 60, z / 60, 78) - 0.5) * 8 + (r5 - 0.5) * 7 + (klass === "wet" ? -5 : 0);

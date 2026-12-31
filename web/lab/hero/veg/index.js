@@ -203,7 +203,7 @@ export async function createVegetation(ctx, prepared = null) {
   const keepTrees = keepForms || FIT.scale === null;
   if (!keepTrees) { pool = instData.slice(nLidar * INST_FLOATS); base = nLidar; blocks.keepFrom(pool, nLidar); instData = null; }
   const ground = groundGroup(device, ctx.terrain);
-  const clayout = device.createPipelineLayout({ bindGroupLayouts: [cbgl, ground.layout] });
+  const clayout = device.createPipelineLayout({ bindGroupLayouts: [cbgl, ground.layout, ctx.terrain.photo.layout] });
   const cullP = await computePipeline(device, { label: "veg cull", layout: clayout, compute: { module: cullMod, entryPoint: "cull" } });
   const finishP = await computePipeline(device, { label: "veg cull finish", layout: clayout, compute: { module: cullMod, entryPoint: "finish" } });
   const cg = device.createBindGroup({ layout: cbgl, entries: [{ binding: 0, resource: { buffer: cullB } }, { binding: 1, resource: { buffer: vegB } }, { binding: 2, resource: { buffer: instB } }, { binding: 3, resource: { buffer: visB } }, { binding: 4, resource: { buffer: indB } }, { binding: 5, resource: { buffer: bucketB } }, { binding: 6, resource: { buffer: dyB } }, { binding: 7, resource: { buffer: blocks.list } }, { binding: 8, resource: { buffer: blocks.order } }] });
@@ -365,7 +365,7 @@ export async function createVegetation(ctx, prepared = null) {
       const groups = blocks.pick(st.eye, R[2] * tier[1], planes, st.shadowDraws, st.sun, live);
       stats.blocks = groups;
       const cp = enc.beginComputePass({ timestampWrites: ctx.prof?.writes("tree-cull") });
-      cp.setBindGroup(0, cg); cp.setBindGroup(1, ground.group);
+      cp.setBindGroup(0, cg); cp.setBindGroup(1, ground.group); cp.setBindGroup(2, ctx.terrain.photo.group);
       cp.setPipeline(cullP); if (groups) cp.dispatchWorkgroups(groups);
       cp.setPipeline(finishP); cp.dispatchWorkgroups(Math.ceil(NB / 64));
       cp.end();
