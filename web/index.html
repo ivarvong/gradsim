@@ -85,6 +85,7 @@
   .sheet h1 { font: 700 20px/1.2 var(--font); margin: 0; }
   .sheet h2 { font: 700 11px/1 var(--font); letter-spacing: .08em; text-transform: uppercase; color: var(--dim); margin: 8px 0 0; }
   .sheet p { margin: 0; color: var(--dim); }
+  .sheet [hidden] { display: none !important; }   /* a line's or a row's own display would show it all the same */
   .sheet .row { display: flex; gap: 8px; align-items: center; }
   .sheet .row > button { flex: 1 1 0; }
   /* Under the buttons at the top, so that the one that opened it closes it; on a wide screen to the side, clear of the view ahead. */

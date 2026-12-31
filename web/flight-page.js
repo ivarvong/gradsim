@@ -753,6 +753,7 @@ async function askFields() {
   const all = await askCountryFields();
   // Over a region's own tile (an old link) no index was read: it is now.
   const index = land?.index ?? parseCountry(await bytes(COUNTRY.base + COUNTRY.index, "low")), k = index.perDegree;
+  countryFields = null;      // eight thousand airports with their runways: a phone keeps the short list alone
   return fields ??= fieldList(all, flightCatalog.regions, (lat, lon) => (index.cells.get(Math.floor(lat * k) + "," + Math.floor(lon * k)) ?? NOT_MADE) !== NOT_MADE);
 }
 const hereNow = () => ({ lat: core.get("lat") / DEG, lon: core.get("lon") / DEG });
@@ -845,7 +846,7 @@ function turnHeading(by) {
 }
 function turnAltitude(by) { if (cruise.on) { cruise.altitude = Math.max(0, Math.min(RULE.ceiling, nextStop(cruise.altitude, RULE.step.altitude, by))); if (paused) noteFlight(); paintCruise(); ensureFrame(); } }
 /** A knob on a sheet: a tap is one stop, held it goes on. */
-const dial = (id, f) => { let again = 0; const stop = () => { clearInterval(again); again = 0; }; press(id, () => { f(); stop(); again = setInterval(f, 220); }, stop); addEventListener("blur", stop); };
+const dial = (id, f) => { let again = 0; const stop = () => { clearInterval(again); again = 0; }; press(id, () => { f(); stop(); again = setInterval(() => (sheet === "systems" ? f() : stop()), 220); }, stop); addEventListener("blur", stop); };
 dial("apHeadingDown", () => turnHeading(-1)); dial("apHeadingUp", () => turnHeading(1)); dial("apAltitudeDown", () => turnAltitude(-1)); dial("apAltitudeUp", () => turnAltitude(1));
 /** Why time can't run faster now, or null. A hand on the stick, the yoke's keys or the trim is the pilot flying; the throttle is only set. */
 function whySlowly() {
@@ -1576,7 +1577,7 @@ function keepFlight(leaving, link = null) {
   let last = null;
   try {
     link ??= addressNow();
-    const here = hereNow(), at = (countryFields && fields && whereabouts(fields, here)) || null, high = core.get("contacts") > 0 ? "" : `, ${(Math.round(core.get("altitude_msl") / FT / 100) * 100).toLocaleString("en-US")} ft`;
+    const here = hereNow(), at = (fields && whereabouts(fields, here)) || null, high = core.get("contacts") > 0 ? "" : `, ${(Math.round(core.get("altitude_msl") / FT / 100) * 100).toLocaleString("en-US")} ft`;
     last = { link, at: Date.now(), where: at && at + high, over, hands: { input, yoke, handYoke, assist, keyHold, trimKey, cab: { ...cab, startUntil: 0 }, stickHands }, cruise, going,
       programs: programs?.host.programs.map((p) => [p.name, programs.host.save(p)]) ?? [] };
     // (A program may remember 16 MB. One that does goes on afresh after an end without a word; a pause keeps it, where there is room.)
