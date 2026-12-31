@@ -259,7 +259,14 @@ fn roofSurf(mat: i32, uv: vec2f, slopeLen: f32, base: vec3f, seed: f32, px: f32,
     let c = select(0.41, 0.19, mat == 5); let f = fadeAt(c, px); let x = fract(s / c);
     if (mat == 1) { let rib = 1.0 - smoothstep(0.02, 0.07, abs(x - 0.5)); o.n = normalize(N + T * sign(x - 0.5) * rib * 0.8 * f); o.alb *= 1.0 + 0.1 * rib * f; }
     else { o.n = normalize(N + T * cos(x * 6.2832) * 0.5 * f); }
-    o.alb *= 0.88 + 0.2 * vnoise(vec2f(s * 0.3 + seed * 9.0, t * 0.8));
+    // Dirt runs down a sheet roof, sheet by sheet; on a hall's roof the sheets lap every 9 m, and one in nine is a rooflight, yellowed.
+    let hall = smoothstep(12.0, 15.0, slopeLen) * step(slopeLen, 1e5); let sheet = floor(s / 0.82);
+    o.alb *= mix(0.88 + 0.2 * vnoise(vec2f(s * 0.3 + seed * 9.0, t * 0.8)), (0.80 + 0.34 * vnoise(vec2f(s * 1.3 + seed * 9.0, t * 0.05))) * (0.92 + 0.16 * hash21(vec2f(sheet, floor(t / 9.1) + seed * 7.0)) * fadeAt(0.82, px)), hall);
+    if (hall > 0.0) {
+      o.alb *= 1.0 - 0.35 * hall * stripe((fract(t / 9.1 + 0.5) - 0.5) * 9.1, 0.06, px);
+      let lx = (fract(s / 7.4) - 0.5) * 7.4; let ly = abs(t - 0.5 * slopeLen) - 0.22 * slopeLen; let light = stripe(lx, 0.82, px) * sat(0.5 - ly / px);
+      o.alb = mix(o.alb, vec3f(0.50, 0.49, 0.38), 0.75 * light * hall);
+    }
     let grey = 1.0 - sat((max(base.r, max(base.g, base.b)) - min(base.r, min(base.g, base.b))) * 12.0);
     o.metal = 0.85 * grey * smoothstep(0.25, 0.4, luma(base)); o.rough = 0.36;
     let cap = step(slopeLen - 0.12, t); o.alb = mix(o.alb, base * 0.85, cap);
@@ -371,6 +378,97 @@ fn interior(o: vec2f, vt: vec3f, bw: f32, ceil: f32, D: f32, rs: f32, arch: i32,
   o2.day = c * (0.05 + 0.3 * exp(p.z / 1.6));
   o2.emis = c * lit.rgb * lit.a * glow * (0.55 + 0.45 * exp(p.z / 3.0));
   return o2;
+}
+
+/** The share of a pixel px across that a stripe w wide covers, e metres from its middle. */
+fn stripe(e: f32, w: f32, px: f32) -> f32 { return max(0.0, min(e + 0.5 * px, 0.5 * w) - max(e - 0.5 * px, -0.5 * w)) / px; }
+/** The same for a rectangle lo..hi. */
+fn patchOf(p: vec2f, lo: vec2f, hi: vec2f, px: f32) -> f32 { let a = max(vec2f(0.0), min(p + 0.5 * px, hi) - max(p - 0.5 * px, lo)) / px; return a.x * a.y; }
+/** A block numeral 1..9, two units high and one wide, from seven bars: the share of a pixel painted. */
+fn numeral(d: i32, q: vec2f, px: f32) -> f32 {
+  var bits = array<u32, 10>(119u, 36u, 93u, 109u, 46u, 107u, 123u, 37u, 127u, 111u)[d];
+  var c = 0.0; let t = 0.24;
+  if ((bits & 1u) != 0u) { c = max(c, patchOf(q, vec2f(0.0, 2.0 - t), vec2f(1.0, 2.0), px)); }
+  if ((bits & 2u) != 0u) { c = max(c, patchOf(q, vec2f(0.0, 1.0), vec2f(t, 2.0), px)); }
+  if ((bits & 4u) != 0u) { c = max(c, patchOf(q, vec2f(1.0 - t, 1.0), vec2f(1.0, 2.0), px)); }
+  if ((bits & 8u) != 0u) { c = max(c, patchOf(q, vec2f(0.0, 1.0 - 0.5 * t), vec2f(1.0, 1.0 + 0.5 * t), px)); }
+  if ((bits & 16u) != 0u) { c = max(c, patchOf(q, vec2f(0.0, 0.0), vec2f(t, 1.0), px)); }
+  if ((bits & 32u) != 0u) { c = max(c, patchOf(q, vec2f(1.0 - t, 0.0), vec2f(1.0, 1.0), px)); }
+  if ((bits & 64u) != 0u) { c = max(c, patchOf(q, vec2f(0.0, 0.0), vec2f(1.0, t), px)); }
+  return c;
+}
+/** A hangar's wall: box-ribbed sheet (12 in ribs, 3 ft sheets, a lap every 14 ft), a gutter with downpipes, small doors, windows, louvres and lamps; and
+ *  on its front a row of sliding leaves on alternate tracks under their beam, one or two of them open now and then. Everything is a box filter over
+ *  the pixel, so that from a mile it is its own mean. INVENTED, by the building's seed; the sizes are the trade's usual ones. */
+fn hangar(rec: Rec, face: i32, s: f32, h: f32, len: f32, H: f32, T: vec3f, N: vec3f, px: f32, seed: f32) -> Surf {
+  let base = rec.wall.rgb; let fk = seed * 71.0 + f32(face) * 13.0; var o = surf0(base, 0.5, N);
+  let p = vec2f(s, h); let front = face == i32(rec.misc.z + 0.5);
+  // The sheet.
+  let rf = fadeAt(0.305, px); let rx = fract(s / 0.305) - 0.5; let edge = smoothstep(0.10, 0.17, abs(rx)) * (1.0 - smoothstep(0.17, 0.25, abs(rx)));
+  o.n = normalize(N + T * sign(rx) * edge * 0.75 * rf); o.alb *= 1.0 - 0.16 * rf * step(0.21, abs(rx));
+  let sheet = vec2f(floor(s / 0.915), floor(h / 4.27));
+  o.alb *= 1.0 + 0.13 * (hash21(sheet + fk) - 0.5) * fadeAt(0.915, px);
+  o.alb *= 1.0 - 0.30 * stripe((fract(h / 4.27 + 0.5) - 0.5) * 4.27, 0.03, px) - 0.05 * stripe((fract(h / 1.52 + 0.5) - 0.5) * 1.52, 0.10, px);
+  // Rain takes the dirt down it from the eave and from every fixing; the foot is splashed, and rusts where the paint has gone.
+  let run = vnoise(vec2f(s * 3.1 + fk, h * 0.16)); let wide = vnoise(vec2f(s * 0.55 + fk, h * 0.09 + 3.0));
+  o.alb *= vec3f(1.0) - vec3f(0.30, 0.33, 0.37) * smoothstep(0.42, 0.85, run) * (0.35 + 0.65 * exp(-max(H - h, 0.0) / 3.0)) - 0.16 * (wide - 0.4);
+  let foot = exp(-h / 0.55) * (0.45 + 0.55 * vnoise(vec2f(s * 1.7 + fk, 1.0)));
+  o.alb = mix(o.alb, vec3f(0.17, 0.145, 0.115), 0.65 * foot);
+  o.alb = mix(o.alb, vec3f(0.20, 0.10, 0.055), 0.5 * smoothstep(0.72, 0.9, vnoise(vec2f(s * 4.3 + fk, h * 0.7))) * exp(-h / 1.1));
+  // Downpipes every bay, each with the shadow it throws; a louvre high up in some bays.
+  let bay = floor(s / 7.6); let bx = s - (bay + 0.5) * 7.6; let k = h2(bay + fk, 3.0); let k2 = h2(bay + fk, 7.0);
+  let pipe = stripe(bx - 3.8 + 0.35, 0.13, px) * step(h, H - 0.2); let sh = stripe(bx - 3.8 + 0.50, 0.14, px) * step(h, H - 0.2);
+  o.alb = mix(o.alb * (1.0 - 0.45 * sh), base * 1.12, pipe * 0.8);
+  let q = vec2f(bx, h);
+  if (!front || abs(s - 0.5 * len) > 0.37 * len + 1.0) {
+    if (k < 0.34) {                                              // a small door, a lamp over it, a worn step
+      let d = patchOf(q, vec2f(-0.48, 0.0), vec2f(0.48, 2.1), px); let fr = patchOf(q, vec2f(-0.58, 0.0), vec2f(0.58, 2.2), px);
+      o.alb = mix(o.alb, vec3f(0.60, 0.59, 0.56), fr); o.alb = mix(o.alb, select(vec3f(0.13, 0.17, 0.22), vec3f(0.30, 0.07, 0.05), k2 > 0.6) * (0.85 + 0.3 * k), d);
+      o.alb = mix(o.alb, vec3f(0.03), patchOf(q, vec2f(-0.28, 1.35), vec2f(0.02, 1.85), px));
+      let lamp = patchOf(q, vec2f(-0.18, 2.55), vec2f(0.18, 2.8), px); o.alb = mix(o.alb * (1.0 - 0.4 * patchOf(q, vec2f(-0.16, 2.2), vec2f(0.30, 2.55), px)), vec3f(0.10, 0.10, 0.11), lamp);
+    } else if (k < 0.68) {                                       // a window, or two
+      let w = select(0.75, 1.5, k2 > 0.5); let fr = patchOf(q, vec2f(-w - 0.08, 1.02), vec2f(w + 0.08, 2.28), px); let gl = patchOf(q, vec2f(-w, 1.1), vec2f(w, 2.2), px);
+      o.alb = mix(o.alb, vec3f(0.58, 0.57, 0.54), fr); let bars = stripe(bx, 0.06, px) + stripe(abs(bx) - 0.75, 0.06, px);
+      o.alb = mix(o.alb, mix(vec3f(0.025, 0.03, 0.035), vec3f(0.5), min(bars, 1.0)), gl); o.rough = mix(o.rough, 0.08, gl); o.n = normalize(mix(o.n, N, gl));
+      o.emis = roomLit(5, seed, k2, 0.0).rgb * 0.5 * gl;
+      o.alb *= 1.0 - 0.3 * patchOf(q, vec2f(-w, 0.35), vec2f(w, 1.02), px) * vnoise(vec2f(s * 5.0, h * 0.5));
+    }
+    if (k2 > 0.72 && H > 6.0) { let y = H * 0.72; let lv = patchOf(q, vec2f(-0.8, y), vec2f(0.8, y + 1.1), px); o.alb = mix(o.alb, base * (0.38 + 0.25 * fadeAt(0.14, px) * (step(0.5, fract(h / 0.14)) - 0.5)), lv); }
+  }
+  if (front && len > 15.0 && H > 4.0) {
+    let W = min(66.0, len * 0.74); let D = min(8.6, H * 0.8); let s0 = 0.5 * (len - W);   // (buildings-gen.js hangarDoor)
+    if (h < D && s > s0 && s < s0 + W) {
+      let n = max(2.0, round(W / 6.4)); let lw = W / n; let li = floor((s - s0) / lw); let x = s - s0 - li * lw; let back = (i32(li) & 1) == 1;
+      let skin = select(rec.wall.rgb, mix(rec.wall.rgb, vec3f(0.55, 0.54, 0.51), 0.6), h2(seed, 81.0) > 0.45);
+      let open = h2(seed, 83.0) < 0.5 && (li == floor(h2(seed, 85.0) * n) || (h2(seed, 87.0) < 0.5 && li == floor(h2(seed, 85.0) * n) + 1.0));
+      if (open) {
+        // Inside: dark, the floor lit some way in, a lamp or two, the back wall's frames.
+        o.alb = vec3f(0.018) + 0.05 * smoothstep(1.6, 0.0, h) + vec3f(0.020, 0.018, 0.014) * step(0.8, fract(s / 1.9)) * step(2.0, h); o.rough = 0.95; o.n = N; o.ao = 0.5;
+        return o;
+      }
+      var a = skin * (0.90 + 0.18 * h2(li + seed * 9.0, 5.0)); let lf = fadeAt(0.2, px);
+      a *= 1.0 - 0.10 * lf * step(0.5, fract(x / 0.2));
+      a *= vec3f(1.0) - vec3f(0.26, 0.29, 0.33) * smoothstep(0.45, 0.85, vnoise(vec2f(s * 2.7 + fk, h * 0.2)));
+      for (var g = 1; g < 4; g++) { a *= 1.0 - 0.22 * stripe(h - D * f32(g) * 0.25, 0.07, px); }
+      // A row of panes at two metres and a half, three to a leaf.
+      let y0 = min(2.1, D * 0.4); let px3 = fract(x / lw * 3.0) * lw / 3.0; let gl = patchOf(vec2f(px3, h), vec2f(0.35, y0), vec2f(lw / 3.0 - 0.35, y0 + 0.95), px);
+      a = mix(a, vec3f(0.03, 0.035, 0.04), gl * 0.92); o.rough = mix(0.5, 0.1, gl); o.emis = roomLit(5, seed, h2(li, seed), 0.0).rgb * 0.4 * gl;
+      // The leaf's own frame, the dark gap to its neighbour, and the shade a leaf on the outer track throws on the inner.
+      a = mix(a, skin * 0.82, stripe(min(x, lw - x) - 0.10, 0.16, px));
+      a = mix(a, vec3f(0.02), min(1.0, stripe(min(x, lw - x), 0.07, px) * 1.6));
+      if (back) { a *= 0.88 - 0.42 * smoothstep(0.9, 0.0, x) * step(0.03, x); }
+      a *= 1.0 - 0.55 * smoothstep(0.9, 0.0, D - h);                       // under the beam
+      a = mix(a, vec3f(0.12, 0.105, 0.09), 0.75 * exp(-h / 0.35) * (0.5 + 0.5 * vnoise(vec2f(s * 2.1, 5.0))));
+      a = mix(a, vec3f(0.015), stripe(h - 0.03, 0.08, px));                // the rail in the floor
+      o.alb = a; o.n = N; return o;
+    }
+    // Its number, black, beside the doors at the height of a man's reach with a ladder; two figures now and then.
+    let u = 1.15; let nx = s0 * 0.5 - 0.5 * u; if (s0 > 2.6 && H > 5.5) { o.alb = mix(o.alb, vec3f(0.035, 0.04, 0.05), 0.92 * numeral(1 + i32(h2(seed, 91.0) * 8.99), vec2f(s - nx, h - (D - 2.6)) / u, px / u)); }
+  }
+  // The eave: a gutter, the shade under it; a concrete kerb under the sheet.
+  o.alb = mix(o.alb, base * 0.62, sat((h - (H - 0.24)) / px + 0.5)); o.alb *= 1.0 - 0.5 * smoothstep(0.75, 0.24, H - h) * step(h, H - 0.24);
+  let kerb = sat((0.32 - h) / px + 0.5); o.alb = mix(o.alb, vec3f(0.25, 0.24, 0.22) * (0.8 + 0.4 * vnoise(vec2f(s, 2.0))), kerb); o.n = normalize(mix(o.n, N, kerb));
+  return o;
 }
 
 /** The facade of one wall face: floors x bays, each bay a window (frame, reveal with real depth, glass with a room
@@ -622,8 +720,9 @@ fn facade(rec: Rec, face: i32, s: f32, h: f32, len: f32, H: f32, T: vec3f, N: ve
     if (h < 0.0) {
       o.alb = vec3f(0.3, 0.295, 0.28) * (0.8 + 0.4 * fbm(vec2f(s, h) * 2.0 + seed * 7.0)); o.rough = 0.92; o.ao = 0.75 + 0.25 * sat(-h);
     } else {
-      let w0 = wallSurf(i32(rec.wall.w + 0.5), s, h, rec.wall.rgb, seed, px, T, N);
-      o = facade(rec, face, s, h, i.fp.x, i.fp.y, T, N, V, px, w0, false);
+      if ((i32(rec.more.z + 0.5) & 1024) != 0) { o = hangar(rec, face, s, h, i.fp.x, i.fp.y, T, N, px, seed); }
+      else { let w0 = wallSurf(i32(rec.wall.w + 0.5), s, h, rec.wall.rgb, seed, px, T, N);
+      o = facade(rec, face, s, h, i.fp.x, i.fp.y, T, N, V, px, w0, false); }
       if (face == 0 || face == 2) { o.ao *= mix(0.62, 1.0, smoothstep(0.0, 0.45, i.fp.y - h)); }       // under the eave
     }
   } else if (kind == 1 || kind == 6 || kind == 17) {
@@ -654,7 +753,11 @@ fn facade(rec: Rec, face: i32, s: f32, h: f32, len: f32, H: f32, T: vec3f, N: ve
     o.alb = vec3f(0.36, 0.355, 0.34) * (0.85 + 0.3 * fbm(world.xz * 1.7)); o.rough = 0.9;
   } else if (kind == 7) {
     if (N.y > 0.7) { o.alb = vec3f(0.42, 0.42, 0.41); o.rough = 0.4; o.metal = 0.6; }
-    else { o = wallSurf(i32(rec.wall.w + 0.5), s, h + 3.0, rec.wall.rgb, seed, px, T, N); }
+    else {
+      o = wallSurf(i32(rec.wall.w + 0.5), s, h + 3.0, rec.wall.rgb, seed, px, T, N);
+      // The coping's folded metal, and the dirt that comes from under it.
+      let c = sat((h - (i.fp.y - 0.14)) / px + 0.5); o.alb = mix(o.alb * (1.0 - 0.35 * smoothstep(0.5, 0.14, i.fp.y - h)), rec.trim.rgb * 0.7, c); o.rough = mix(o.rough, 0.45, c);
+    }
   } else if (kind == 8) {
     // Rooftop plant: a galvanised cabinet, a fan grille on top, louvres on the sides.
     o.alb = vec3f(0.46, 0.47, 0.47) * (0.85 + 0.25 * h2(seed * 9.0, f32(face))); o.rough = 0.5; o.metal = 0.5;

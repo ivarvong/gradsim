@@ -4,7 +4,9 @@
 import { shader, tex } from "../gpu.js";
 import { FRAME_WGSL } from "../shaders/common.js";
 import { GBUF_WGSL } from "../terrain.js";
-import { KIND, VERT_BYTES } from "./airport-mesh.js";
+import { KIND, VERT_BYTES, Mesh, mat, frame, toW } from "./airport-mesh.js";
+import { addSign, buildFont, planSigns } from "./airport-signs.js";
+import { rnd } from "./airport-data.js";
 
 const PROPS_WGSL = FRAME_WGSL + GBUF_WGSL + /* wgsl */`
 struct PU { p: vec4f, q: vec4f }   // p: night 0..1, time s, wet, sign luminance scale; q: lift m, lift per metre, lit-window share, 0
@@ -207,4 +209,66 @@ export async function createProps(ctx, shared) {
       }
     },
   };
+}
+
+const STEEL = mat([0.42, 0.42, 0.42], 0.5, { metal: 1 }), WHITE = mat([0.62, 0.62, 0.60], 0.45, { kind: KIND.panel, p1: 160 }), GLASS = mat([0.10, 0.12, 0.13], 0.12), TYRE = mat([0.02, 0.02, 0.022], 0.85);
+
+/** A parked light airplane (span 11 m; scaled for what is bigger), nose along +x: 390 vertices, for a row of them across a field. ORIGINAL shape: a high or a low wing. */
+function airplane(f, k, r, out) {
+  const P = (v) => v.map((c) => c * k), box = (lo, hi, m) => out.box(f, P(lo), P(hi), m), trim = mat([[0.30, 0.04, 0.03], [0.04, 0.08, 0.24], [0.05, 0.16, 0.10], [0.30, 0.30, 0.31]][Math.floor(r * 4)], 0.4, { kind: KIND.panel, p1: 160 }), high = r * 7 % 1 < 0.55;
+  const S = [[2.1, 1.15, 0.20, 0.22], [1.9, 1.18, 0.42, 0.46], [0.9, 1.22, 0.50, 0.54], [0.2, 1.42, 0.72, 0.56], [-0.9, 1.45, 0.70, 0.55], [-2.2, 1.35, 0.42, 0.36], [-5.0, 1.42, 0.14, 0.09]].map(([x, y, ry, rz]) => ({ x: x * k, y: y * k, ry: ry * k, rz: rz * k, sq: 2.6 }));
+  out.loft(f, S, 10, WHITE, { matAt: (i, a, p) => ((i === 3 || i === 4) && p[1] > 1.55 * k && p[1] < 2.02 * k ? GLASS : p[1] < 1.12 * k ? trim : WHITE) });
+  const y = high ? 2.08 : 0.92;
+  box([-0.75, y, -5.4], [0.80, y + 0.15, 5.4], WHITE);
+  box([-5.3, 1.45, -1.7], [-4.5, 1.52, 1.7], WHITE); box([-5.5, 1.4, -0.05], [-4.6, 2.75, 0.05], trim);
+  for (const [x, z] of [[1.45, 0], [-0.35, -1.25], [-0.35, 1.25]]) { out.tube(toW(f, P([x, 0.2, z])), toW(f, P([x, 1.0, z * 0.4])), 0.035 * k, 0.045 * k, 4, WHITE, false); out.tube(toW(f, P([x, 0.2, z - 0.08])), toW(f, P([x, 0.2, z + 0.08])), 0.2 * k, 0.2 * k, 6, TYRE); }
+  if (high) for (const z of [-1, 1]) out.tube(toW(f, P([0.1, 0.95, 0.5 * z])), toW(f, P([0.1, 2.1, 2.6 * z])), 0.04 * k, 0.04 * k, 4, WHITE, false);
+  out.tube(toW(f, P([2.05, 1.15, 0])), toW(f, P([2.42, 1.15, 0])), 0.16 * k, 0.02 * k, 6, trim, false);
+  const a = r * 9; box([2.12, 1.15 - 0.92 * Math.abs(Math.cos(a)) - 0.03, -0.07], [2.16, 1.15 + 0.92 * Math.abs(Math.cos(a)) + 0.03, 0.07], TYRE);
+}
+/** A van or a fuel truck by the airplanes. */
+function truck(f, r, out) {
+  const body = r < 0.5 ? WHITE : mat([0.46, 0.33, 0.04], 0.45, { kind: KIND.panel, p1: 120 });
+  out.box(f, [-2.6, 0.45, -1.0], [1.3, r < 0.5 ? 2.3 : 1.0, 1.0], body); out.box(f, [1.3, 0.45, -0.95], [2.7, 1.25, 0.95], body); out.box(f, [1.35, 1.25, -0.9], [2.2, 1.95, 0.9], GLASS);
+  if (r >= 0.5) out.tube(toW(f, [-2.5, 1.65, 0]), toW(f, [1.1, 1.65, 0]), 0.72, 0.72, 10, WHITE);
+  for (const x of [-1.7, 1.8]) for (const z of [-0.95, 0.8]) out.tube(toW(f, [x, 0.38, z]), toW(f, [x, 0.38, z + 0.2]), 0.38, 0.38, 8, TYRE);
+}
+
+/**
+ * What stands on an airfield besides its buildings, as meshes: signs (airport-signs.js), the lights' fixtures, windsocks, airplanes and vehicles on the
+ * stands. DATA: holding positions, runways, the lights' and wind indicators' places, the stands a photograph showed taken (bake/world_apron.py).
+ * INVENTED: each airplane's looks. Frugal, since a phone has 18 MB to spare: about 1 MB in all, four draws.
+ */
+export function airfieldMeshes(ctx, shared, data, pavement) {
+  const y = (x, z) => (pavement.sdfAt(x, z) < 0 ? pavement.surfaceY(x, z) : ctx.groundAt(x, z)), out = {};
+  const font = buildFont(48), signs = new Mesh();
+  for (const s of planSigns(data)) if (pavement.sdfAt(...s.at) > 0.5) addSign(signs, font, { ...s, at: [s.at[0], y(...s.at), s.at[1]] });
+  out.signs = { mesh: signs, far: 1800 };
+  // Elevated fixtures (AC 150/5345-46, L-861/862: at most 14 in tall): a yellow stem on a breakable coupling and a prism of glass in a collar.
+  const L = ctx.objects.airport?.lights, lamps = new Mesh(), stem = mat([0.50, 0.36, 0.03], 0.5), clear = mat([0.55, 0.57, 0.56], 0.15);
+  if (L) for (let k = 0; k < L.count; k++) {
+    const kind = L.kinds[L.lights[k * 8 + 7]]; if (!["edge", "threshold", "runway end", "REIL"].includes(kind)) continue;
+    const x = L.lights[k * 8], z = L.lights[k * 8 + 2], g = y(x, z);
+    lamps.tube([x, g, z], [x, g + 0.25, z], 0.04, 0.06, 4, stem, false); lamps.tube([x, g + 0.25, z], [x, g + 0.36, z], 0.075, 0.04, 5, clear, false);
+  }
+  out.lamps = { mesh: lamps, far: 700 };
+  // Windsocks (AC 150/5345-27, L-807: 12 ft of orange cloth, 36 in at the mouth, on a frame on a mast), stood out by the wind of the hour.
+  const socks = new Mesh(), orange = mat([0.75, 0.16, 0.015], 0.9, { kind: KIND.cloth });
+  for (const w of data.windIndicators) {
+    const [x, z] = w.at, g = y(x, z), top = g + 4.9, a0 = shared.env.wind.dir * Math.PI / 180, to = [-Math.sin(a0), Math.cos(a0)], droop = Math.max(0.05, 1 - shared.env.wind.speed / 7.7);     // straight out at 15 kt
+    socks.tube([x, g, z], [x, top, z], 0.07, 0.05, 6, mat([0.55, 0.2, 0.04], 0.5), false); socks.tube([x, g, z], [x, g + 0.12, z], 0.5, 0.5, 10, mat([0.33, 0.33, 0.31], 0.9));
+    let p = [x + to[0] * 0.1, top - 0.45, z + to[1] * 0.1];
+    for (let k = 0; k < 6; k++) { const a = droop * 1.35 * (0.35 + 0.75 * k / 5), q = [p[0] + to[0] * Math.cos(a) * 0.61, p[1] - Math.sin(a) * 0.61, p[2] + to[1] * Math.cos(a) * 0.61]; socks.tube(p, q, 0.457 - 0.045 * k, 0.457 - 0.045 * (k + 1), 9, orange, false); p = q; }
+  }
+  out.socks = { mesh: socks, far: 2500 };
+  // The stands: the largest first, as many as there is room for.
+  const parked = new Mesh(), taken = (pavement.stands ?? []).filter((s) => s.kind !== "gate" && pavement.sdfAt(s.x, s.z) < -3).sort((a, b) => b.area_m2 - a.area_m2).slice(0, 40);
+  taken.forEach((s, i) => {
+    const r = rnd(i, 21), k = Math.min(2.2, Math.max(0.9, (s.extent_m ?? 9) / 9)), row = Math.round(rnd(Math.round(s.x / 60), Math.round(s.z / 60)) * 8) * Math.PI / 4;     // neighbours stand the same way
+    const f = frame([s.x, pavement.surfaceY(s.x, s.z) + 0.02, s.z], row + (rnd(i, 22) - 0.5) * 0.12);
+    airplane(f, k, r, parked);
+    if (i % 5 === 0) { const q = toW(f, [3 * k, 0, 7.5 * k]); if (pavement.sdfAt(q[0], q[2]) < -2) truck(frame([q[0], pavement.surfaceY(q[0], q[2]) + 0.02, q[2]], row + 1.4), rnd(i, 23), parked); }
+  });
+  out.parked = { mesh: parked, far: 2600 };
+  return { font, meshes: out };
 }

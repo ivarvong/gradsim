@@ -10,6 +10,7 @@
 
 import { GEAR_DRAWN } from "../../../../aircraft/c172-geometry.js";
 import { FIT } from "../../fit.js";
+import { WING, at } from "./lines.js";
 
 /** The line round the wheel fairings, height (B) at the main and the nose wheel: so far over where each tyre stands. */
 export const FAIRING_LINE = { main: 0.215 - GEAR_DRAWN.main[2], nose: 0.186 - GEAR_DRAWN.nose[2] };
@@ -175,6 +176,12 @@ fn wear(p: vec3f, n: vec3f, zone: f32) -> Wear {
   }
   // Under the wings and tail: streaks from the tank drains and the hinge lines, faint.
   if (zone > 0.5 && zone < 2.5 && n.y < -0.5) { w.dirt += 0.10 * vnoise(vec2f(p.z * 40.0, p.x * 1.6)) * vnoise(vec2f(p.z * 3.0, 4.0)); }
+  // The wing struts, below the wing's skin: the joint along the tube's trailing third with its rivets every 5 cm, and the grime rain leaves down it.
+  if (zone > 0.5 && zone < 1.5 && p.y < ${f(at(...WING.strut.head)[1] - 0.12)}) {
+    let t = sat((abs(p.z) - ${f(at(...WING.strut.foot)[2])}) / ${f(at(...WING.strut.head)[2] - at(...WING.strut.foot)[2])}); let e = p.x - mix(${f(at(...WING.strut.foot)[0])}, ${f(at(...WING.strut.head)[0])}, t); let along = t * 2.3;
+    w.dirt += 0.50 * smoothstep(0.0016, 0.0006, abs(e + 0.034)) + 0.55 * smoothstep(0.0030, 0.0018, length(vec2f(e + 0.028, (fract(along / 0.05) - 0.5) * 0.05)));
+    w.dirt += 0.30 * smoothstep(0.45, 0.85, vnoise(vec2f(e * 95.0, along * 1.7))) * (0.4 + 0.6 * vnoise(vec2f(e * 21.0, along * 5.0))) + 0.25 * smoothstep(0.35, 0.0, t) * vnoise(vec2f(e * 60.0, along * 9.0)) + 0.10 * smoothstep(-0.01, -0.05, e);
+  }
   // Brake dust and mud on the gear fairings' rear halves.
   if (zone > 2.5) { w.dirt += 0.25 * noise3(p * 9.0) * smoothstep(-0.9, -1.1, p.y); }
   return w;

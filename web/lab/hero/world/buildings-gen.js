@@ -118,6 +118,11 @@ function roofColour(entry, rgb, albedoScale, r) {
   return c.map((v) => l + (v - l) * (entry.hue ?? 0.75));
 }
 
+/** Record flag: a hangar (buildings-wgsl.js reads the same bit). */
+export const HANGAR = 1024;
+/** A hangar's door as the shader draws it (buildings-wgsl.js hangar): [first metre along its wall, width, height], or null on a wall too short. */
+export function hangarDoor(len, H) { if (len < 15 || H < 4) return null; const w = Math.min(66, len * 0.74); return [(len - w) / 2, w, Math.min(8.6, H * 0.8)]; }
+
 /**
  * Decide everything about one building (a group of parts). `env`: { nlcdAt(x, z) -> code, streets: { nearest(x, z) } | null,
  * albedoScale }. Sets on each part: arch, y0 (floor datum), eaveH, ridgeH (above it), skirtD, roofKind, overhang, off,
@@ -128,7 +133,10 @@ export function styleBuilding(g, style, env) {
   const pitched = m.kind !== 0;
   const arch = archetypeOf(style, { klass: g.klass, area: g.area, h: g.h, pitched, aspect: Math.max(m.hl, m.hw) / Math.max(0.5, Math.min(m.hl, m.hw)), rise: m.ridge - m.eave, nlcd: env.nlcdAt ? env.nlcdAt(m.x, m.z) : 22, seed: hash(seed, 1) });
   const name = ARCH[arch], fac = style.facade[name];
-  const clad = pick(style.cladding[name], hash(seed, 2)), tint = 0.92 + 0.16 * hash(seed, 4);
+  // An airport's own (class 2) big enough to take an airplane is a hangar: ribbed sheet on a steel frame, tall sliding doors on the side away
+  // from the road (buildings-wgsl.js hangar). INFERRED from the class, the plan and the height; the small ones keep the ordinary grammar.
+  const hangar = g.klass === 2 && g.area > 380 && g.h > 4.2 && !!style.cladding.hangar;
+  const clad = pick(style.cladding[hangar ? "hangar" : name], hash(seed, 2)), tint = 0.92 + 0.16 * hash(seed, 4);
   const wall = clad.colours[Math.floor(hash(seed, 3) * clad.colours.length)].map((v) => v * tint);
   const trim = style.trim[Math.floor(hash(seed, 5) * style.trim.length)], door = style.doors[Math.floor(hash(seed, 6) * style.doors.length)];
   g.arch = arch;
@@ -139,6 +147,9 @@ export function styleBuilding(g, style, env) {
     let kind = p.kind, eave = p.eave, ridge = Math.max(p.ridge, p.eave);
     if (p.formDerived && (arch <= 1) ) { kind = style.derivedHouse.kind; if (p.heightDerived) ridge = eave + style.derivedHouse.pitch * p.hw; if (ridge - eave < 0.6) ridge = eave + style.derivedHouse.pitch * p.hw; }
     if (kind !== 0 && ridge - eave < 0.4) kind = 0;
+    // The lidar fits a hip to a hangar whose low side annexes run round a wide hall (at HPN: 84 x 63 m, "eave" 4.8 m, ridge 16.2 m), and 60 m of
+    // pyramid stood there. Nobody builds that: keep the measured ridge, and lay the roof a steel frame of that span has, a gable of 2 in 12.
+    if (hangar && kind === 2 && p.hw > 14) { if (p.hw > p.hl) { const t = p.hl; p.hl = p.hw; p.hw = t; p.yaw += Math.PI / 2; } kind = 1; eave = Math.max(eave, ridge - p.hw / 6); p.off = 0; }
     // The floor datum: a little above the uphill ground; the wall below it is foundation, down to the downhill ground.
     const rise = Math.max(0, p.skirt - 0.3);
     let y0 = p.y + Math.min(rise, 2.5) + 0.15;
@@ -175,6 +186,7 @@ export function styleBuilding(g, style, env) {
     across = Math.abs(dv) * 1.6 > Math.abs(du) || arch === 0;        // houses show a long side to the street
     side = (across ? dv : du) < 0 ? -1 : 1;
   }
+  if (hangar) { side = -side; if (m.roofKind === 1 && m.hw > 14) across = false; }        // its back is to the road; a gabled hall opens at its end
   m.front = across ? (side < 0 ? 0 : 2) : (side < 0 ? 3 : 1);
   g.street = st;
   const len = 2 * (across ? m.hl : m.hw);
@@ -189,7 +201,7 @@ export function styleBuilding(g, style, env) {
   } else if (arch === 1) {
     m.gw = Math.min(len - 0.8, len > 6.5 ? 4.9 : 2.7); if (m.gw >= 2.2) { m.gs = (len - m.gw) / 2; m.flags |= 4; }
   } else if (arch === 2 || arch === 6 || arch === 7) m.doorS = arch === 7 ? len / 2 : len * (0.35 + 0.3 * hash(seed, 15));
-  for (const p of g.parts) p.flags |= bits;
+  for (const p of g.parts) p.flags |= hangar ? HANGAR : bits;
   return g;
 }
 
@@ -357,6 +369,20 @@ export function propsFor(p, rec, style, groundAt, out, lamps) {
       for (let k = 0; k < n; k++) {
         const sAt = (k + 0.5) * len / n, q = onFace(p, f, sAt, y, 0.22), o = onFace(p, f, sAt, y, 1.22);
         lamps.push(q[0], q[1], q[2], 5 * y, L.rgb[0], L.rgb[1], L.rgb[2], L.cd, o[0] - q[0], 0, o[2] - q[2], 0, L.kind, 0, 0, 1 + 0.9 * hash(seed, 99));
+      }
+    }
+  }
+  if (p.flags & HANGAR && main) {
+    // What stands proud of a hangar's sheet: the beam the doors hang from, their pockets' posts, a canopy over the small door; vans and cars beside them.
+    const f = p.front, len = f === 0 || f === 2 ? 2 * p.hl : 2 * p.hw, fy = faceYaw(p, f), wallH = p.eaveH, door = hangarDoor(len, wallH);
+    if (door) {
+      const [s0, w, h] = door, c = p.wall.map((v) => v * 0.72);
+      box(out, onFace(p, f, s0 + w / 2, h, 0.28), fy, w / 2 + 0.6, 0.55, 0.28, KIND.plain, rec, 1.4, c);
+      for (const s of [s0 - 0.35, s0 + w + 0.35]) box(out, onFace(p, f, s, -0.2, 0.2), fy, 0.22, h + 0.2, 0.2, KIND.plain, rec, 1.0, c);
+      const n = 2 + Math.floor(hash(seed, 160) * 4);
+      for (let k = 0; k < n; k++) {
+        const left = hash(seed, 161 + k) < 0.5, room = Math.max(3, s0 - 2), s = left ? 1.6 + room * hash(seed, 166 + k) : len - 1.6 - room * hash(seed, 166 + k);
+        car(out, onFace(p, f, s + (k % 2) * 0.3, 0, 3.6 + 4.6 * (k >> 1)), fy + (k % 3 ? Math.PI / 2 : 0) + (hash(seed, 171 + k) - 0.5) * 0.12, style.cars.colours[Math.floor(hash(seed, 176 + k) * style.cars.colours.length)], rec, groundAt, hash(seed, 181 + k));
       }
     }
   }

@@ -235,8 +235,10 @@ export function generate(model) {
       struts.tube(path, [0.020, 0.0585], { segs: 40, section: sect, up: [1, 0, 0], mat: M("paint"), caps: "none" });
       const cuff = (t0, t1, grow0, grow1, mat) => struts.tube(linspace(t0, t1, 10).map((t) => lerp(foot, top, t)), (t) => { const g = grow0 + (grow1 - grow0) * smooth(0, 1, t); return [0.020 * g + 0.002, 0.0585 * g + 0.003]; }, { segs: 40, section: sect, up: [1, 0, 0], mat, caps: "flat" });
       cuff(-0.03, 0.17 / Ls, 1.45, 1.0, M("fibreglass"));
-      cuff(1 - 0.20 / Ls, 1.0, 1.0, 1.5, M("fibreglass"));
-      if (small) for (const t of [0.105 / Ls, 1 - 0.12 / Ls]) { const p = lerp(foot, top, t); for (const s2 of [-1, 1]) struts.lathe([[0.0045, 0], [0.0045, 0.0018], [0.0025, 0.003], [0, 0.003]], { origin: mad(mad(p, [0, 0, 1], s2 * 0.0265), [1, 0, 0], 0.01), axis: [0, 0, s2], segs: 10, mat: M("steelDark"), lod: false }); }
+      cuff(1 - 0.27 / Ls, 1.0, 1.0, 1.5, M("fibreglass"));
+      // Each cuff stands 2 mm proud of the tube, the step filled with sealant that has gone dark.
+      for (const [t, d] of [[0.17 / Ls, 1], [1 - 0.27 / Ls, -1]]) struts.tube([mad(lerp(foot, top, t), dir, -0.0015 * d), mad(lerp(foot, top, t), dir, 0.0035 * d)], [0.0222, 0.0618], { segs: 40, section: sect, up: [1, 0, 0], mat: M("cavity"), caps: "none" });
+      if (small) for (const t of [0.105 / Ls, 1 - 0.12 / Ls, 1 - 0.23 / Ls]) { const p = lerp(foot, top, t); for (const s2 of [-1, 1]) struts.lathe([[0.0045, 0], [0.0045, 0.0018], [0.0025, 0.003], [0, 0.003]], { origin: mad(mad(p, [0, 0, 1], s2 * 0.0265), [1, 0, 0], 0.01), axis: [0, 0, s2], segs: 10, mat: M("steelDark"), lod: false }); }
     }
 
     if (side < 0) {
