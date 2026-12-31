@@ -74,10 +74,10 @@ test("without storage it does not go round for ever", () => {
 function chip(drop, errors) {
   Object.assign(globalThis, { GPUBufferUsage: { STORAGE: 1, COPY_SRC: 2, COPY_DST: 4, MAP_READ: 8 } });
   const events = []; globalThis.dispatchEvent = (e) => events.push(`${e.type} ${e.detail}`);
-  const n = [0, 0, 0], which = ["frame", "once", "look"]; let k = 0;
+  const n = [0, 0, 0]; let k = 0;
   const device = { createBuffer: () => ({ data: new Uint32Array(3), async mapAsync() {}, getMappedRange() { return this.data.buffer.slice(0); }, unmap() {} }),
-    createShaderModule: () => ({}), createComputePipeline: (d) => ({ entry: d.compute.entryPoint, getBindGroupLayout: () => ({}) }), createBindGroup: () => ({}),
-    createCommandEncoder() { const does = []; return { beginComputePass() { let at; return { setPipeline(p) { at = which.indexOf(p.entry); }, setBindGroup() {}, dispatchWorkgroups: () => does.push(() => { n[at]++; }), end() {} }; }, copyBufferToBuffer: (a, _, b) => does.push(() => { b.data.set(n); }), finish: () => does }; },
+    createShaderModule: () => ({}), createComputePipeline: () => ({ getBindGroupLayout: () => ({}) }), createBindGroup: () => ({}),
+    createCommandEncoder() { const does = []; return { beginComputePass: () => ({ setPipeline() {}, setBindGroup() {}, dispatchWorkgroups: (w) => does.push(() => { n[w - 1]++; }), end() {} }), copyBufferToBuffer: (a, _, b) => does.push(() => { b.data.set(n); }), finish: () => does }; },
     queue: { submit(list) { k++; if (!drop.has(k)) for (const does of list) for (const f of does) f(); }, writeTexture() {}, copyExternalImageToTexture() {} } };
   const witness = createWitness(device, errors), send = (label) => device.queue.submit([device.createCommandEncoder(label && { label }).finish()]);
   return { events, witness, send, device };

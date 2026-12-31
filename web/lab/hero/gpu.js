@@ -54,24 +54,23 @@ export async function initGPU(canvas = null) {
 export function createWitness(device, errors = []) {
   const { STORAGE, COPY_SRC, COPY_DST, MAP_READ } = GPUBufferUsage, queue = device.queue, frames = new WeakSet();
   const count = device.createBuffer({ label: "witness", size: 12, usage: STORAGE | COPY_SRC }), out = device.createBuffer({ label: "witness", size: 12, usage: COPY_DST | MAP_READ });
-  const module = device.createShaderModule({ label: "witness", code: ["frame", "once", "look"].map((name, k) => `${k ? "" : "@group(0) @binding(0) var<storage, read_write> n: array<atomic<u32>, 3>;\n"}@compute @workgroup_size(1) fn ${name}() { atomicAdd(&n[${k}], 1u); }`).join("\n") });
-  const kinds = ["frame", "once", "look"].map((entryPoint) => {
-    const pipe = device.createComputePipeline({ label: "witness", layout: "auto", compute: { module, entryPoint } });
-    return { pipe, group: device.createBindGroup({ layout: pipe.getBindGroupLayout(0), entries: [{ binding: 0, resource: { buffer: count } }] }) };
-  });
-  const add = (enc, { pipe, group }) => { const p = enc.beginComputePass(); p.setPipeline(pipe); p.setBindGroup(0, group); p.dispatchWorkgroups(1); p.end(); };
+  // One pipeline for the three numbers: how many workgroups are sent says which one goes up.
+  const module = device.createShaderModule({ label: "witness", code: "@group(0) @binding(0) var<storage, read_write> n: array<atomic<u32>, 3>;\n@compute @workgroup_size(1) fn main(@builtin(workgroup_id) id: vec3u, @builtin(num_workgroups) kind: vec3u) { if (id.x == 0u) { atomicAdd(&n[kind.x - 1u], 1u); } }" });
+  const pipe = device.createComputePipeline({ label: "witness", layout: "auto", compute: { module, entryPoint: "main" } });
+  const group = device.createBindGroup({ layout: pipe.getBindGroupLayout(0), entries: [{ binding: 0, resource: { buffer: count } }] });
+  const FRAME = 0, ONCE = 1, LOOK = 2, add = (enc, which) => { const p = enc.beginComputePass(); p.setPipeline(pipe); p.setBindGroup(0, group); p.dispatchWorkgroups(which + 1); p.end(); };
   const encoder = device.createCommandEncoder.bind(device), submit = queue.submit.bind(queue), write = queue.writeTexture.bind(queue), copy = queue.copyExternalImageToTexture.bind(queue);
   const sent = [0, 0], gone = [0, 0];
   let looks = 0, seen = false, busy = false, written = false;   // written: a texture, since the last look that found everything done
   device.createCommandEncoder = (desc) => {
     const enc = encoder(desc), finish = enc.finish.bind(enc), frame = desc?.label === "frame";
     enc.finish = (d) => {
-      add(enc, kinds[frame ? 0 : 1]);
+      add(enc, frame ? FRAME : ONCE);
       const buffer = finish(d); if (frame) frames.add(buffer); return buffer;
     };
     return enc;
   };
-  queue.submit = (buffers) => { for (const b of buffers) sent[frames.has(b) ? 0 : 1]++; return submit(buffers); };
+  queue.submit = (buffers) => { for (const b of buffers) sent[frames.has(b) ? FRAME : ONCE]++; return submit(buffers); };
   queue.writeTexture = (...a) => { written = true; return write(...a); };
   queue.copyExternalImageToTexture = (...a) => { written = true; return copy(...a); };
   return {
@@ -81,7 +80,7 @@ export function createWitness(device, errors = []) {
       busy = true;
       try {
         const enc = encoder(), upTo = [...sent], wrote = written; written = false;
-        add(enc, kinds[2]); enc.copyBufferToBuffer(count, 0, out, 0, 12); submit([enc.finish()]);
+        add(enc, LOOK); enc.copyBufferToBuffer(count, 0, out, 0, 12); submit([enc.finish()]);
         await out.mapAsync(MAP_READ); const n = [...new Uint32Array(out.getMappedRange())]; out.unmap();
         if (n[2] === looks) { written ||= wrote; return null; }   // this look went missing, or the device never counts (a test's)
         looks = n[2]; seen ||= n[0] + n[1] > 0;
