@@ -45,44 +45,50 @@ export async function initGPU(canvas = null) {
  * the background (Source/WebGPU/WebGPU/Queue.mm, the completed handler, read 31 December 2026), and reports it as done. What
  * was drawn once and thrown away stays empty for good: on an iPhone that day the light's tables, and a black world.
  *
- * So every command buffer also adds one to a number on the chip, and `look` (every 30 frames, renderer.js) compares it with how many were
- * sent. A frame that went missing is drawn again anyway. Work that is done once (any command buffer not labelled "frame", any
- * texture written) is not: "sim:gpudropped" then says so, and the page starts its graphics again (again.js).
+ * So every command buffer also adds one to a number on the chip: one number for frames, one for work that is done once (any
+ * command buffer not labelled "frame"). `look` (every 30 frames, renderer.js) compares them with how many were sent. A frame that went missing
+ * is drawn again anyway. Work done once is not, nor is a texture that was being written when a frame went missing:
+ * "sim:gpudropped" then says so, and the page starts its graphics again (again.js).
  */
 export function createWitness(device, errors = []) {
   const { STORAGE, COPY_SRC, COPY_DST, MAP_READ } = GPUBufferUsage, queue = device.queue, frames = new WeakSet();
-  const count = device.createBuffer({ label: "witness", size: 4, usage: STORAGE | COPY_SRC }), out = device.createBuffer({ label: "witness", size: 4, usage: COPY_DST | MAP_READ });
-  const pipe = device.createComputePipeline({ label: "witness", layout: "auto", compute: { entryPoint: "cs", module: device.createShaderModule({ label: "witness",
-    code: "@group(0) @binding(0) var<storage, read_write> n: atomic<u32>; @compute @workgroup_size(1) fn cs() { atomicAdd(&n, 1u); }" }) } });
-  const group = device.createBindGroup({ layout: pipe.getBindGroupLayout(0), entries: [{ binding: 0, resource: { buffer: count } }] });
+  const count = device.createBuffer({ label: "witness", size: 8, usage: STORAGE | COPY_SRC }), out = device.createBuffer({ label: "witness", size: 8, usage: COPY_DST | MAP_READ });
+  const module = device.createShaderModule({ label: "witness", code: ["frame", "once"].map((name, k) => `${k ? "" : "@group(0) @binding(0) var<storage, read_write> n: array<atomic<u32>, 2>;\n"}@compute @workgroup_size(1) fn ${name}() { atomicAdd(&n[${k}], 1u); }`).join("\n") });
+  const kinds = ["frame", "once"].map((entryPoint) => {
+    const pipe = device.createComputePipeline({ label: "witness", layout: "auto", compute: { module, entryPoint } });
+    return { pipe, group: device.createBindGroup({ layout: pipe.getBindGroupLayout(0), entries: [{ binding: 0, resource: { buffer: count } }] }) };
+  });
   const encoder = device.createCommandEncoder.bind(device), submit = queue.submit.bind(queue), write = queue.writeTexture.bind(queue), copy = queue.copyExternalImageToTexture.bind(queue);
-  let sent = 0, gone = 0, seen = false, busy = false, once = 0;   // once: the last command buffer sent when something was drawn or written that is not drawn again
+  const sent = [0, 0], gone = [0, 0];
+  let seen = false, busy = false, written = false;   // written: a texture, since the last look that found everything done
   device.createCommandEncoder = (desc) => {
-    const enc = encoder(desc), finish = enc.finish.bind(enc);
+    const enc = encoder(desc), finish = enc.finish.bind(enc), frame = desc?.label === "frame", { pipe, group } = kinds[frame ? 0 : 1];
     enc.finish = (d) => {
       const p = enc.beginComputePass(); p.setPipeline(pipe); p.setBindGroup(0, group); p.dispatchWorkgroups(1); p.end();
-      const buffer = finish(d); if (desc?.label === "frame") frames.add(buffer); return buffer;
+      const buffer = finish(d); if (frame) frames.add(buffer); return buffer;
     };
     return enc;
   };
-  queue.submit = (buffers) => { for (const b of buffers) { sent++; if (!frames.has(b)) once = sent; } return submit(buffers); };
-  queue.writeTexture = (...a) => { once = sent + 1; return write(...a); };
-  queue.copyExternalImageToTexture = (...a) => { once = sent + 1; return copy(...a); };
-  let clear = 0;   // every command buffer up to this one is known to have been done, or to have been a frame's
+  queue.submit = (buffers) => { for (const b of buffers) sent[frames.has(b) ? 0 : 1]++; return submit(buffers); };
+  queue.writeTexture = (...a) => { written = true; return write(...a); };
+  queue.copyExternalImageToTexture = (...a) => { written = true; return copy(...a); };
   return {
-    /** Read the number and compare. Says what it found: { missing, once }, or null when there is nothing to say. */
+    /** Read the numbers and compare. Says what is missing: { frames, once, written }, or null when nothing is. */
     async look() {
       if (busy || errors.length) return null;
       busy = true;
       try {
-        const enc = encoder(), upTo = sent; enc.copyBufferToBuffer(count, 0, out, 0, 4); submit([enc.finish()]);
-        await out.mapAsync(MAP_READ); const n = new Uint32Array(out.getMappedRange())[0]; out.unmap();
-        seen ||= n > 0;
-        const missing = seen ? upTo - n - gone : 0;   // a device that never counts (a test's) can't be held to it
-        if (missing <= 0) { clear = upTo; return null; }
-        gone += missing;
-        const lost = { missing, sent: upTo, once: once > clear }; clear = upTo;
-        if (lost.once) globalThis.dispatchEvent?.(new CustomEvent("sim:gpudropped", { detail: `${missing} of ${upTo}` }));
+        const enc = encoder(), upTo = [...sent], wrote = written; written = false;
+        enc.copyBufferToBuffer(count, 0, out, 0, 8); submit([enc.finish()]);
+        await out.mapAsync(MAP_READ); const n = [...new Uint32Array(out.getMappedRange())]; out.unmap();
+        seen ||= n[0] + n[1] > 0;
+        // A device that never counts (a test's) can't be held to it, and a command buffer refused for an error of ours is told by that error.
+        if (!seen || errors.length) return null;
+        const missing = upTo.map((v, k) => Math.max(0, v - n[k] - gone[k]));
+        if (!missing[0] && !missing[1]) return null;
+        gone.forEach((_, k) => { gone[k] += missing[k]; });
+        const lost = { frames: missing[0], once: missing[1], written: wrote };
+        if (lost.once || wrote) globalThis.dispatchEvent?.(new CustomEvent("sim:gpudropped", { detail: `${lost.once} of ${upTo[1]} done once, ${lost.frames} of ${upTo[0]} frames` }));
         return lost;
       } catch { return null; } finally { busy = false; }
     },

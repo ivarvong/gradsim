@@ -16,10 +16,12 @@ the browser reported the graphics chip lost 43 seconds after the page was opened
 ## What the page does
 
 1. **The light's tables** (transmittance, multiple scattering) are drawn again every two seconds, in turn, and with the next frame when the meter reads no light. The exposure waits meanwhile. `lab/hero/atmosphere.js`, `renderer.js meterAndAdapt`
-2. **Everything else that is drawn once** is watched, not drawn again: every command buffer adds one to a number on the chip, and every 30 frames that number is compared with how many were sent. If one that held work done once is missing, the page starts again. `lab/hero/gpu.js createWitness`
-3. **Starting again** is a reload with the flight in the address: paused at the same instant, and all of the phone's memory given back. The second start (on a phone the first, if the chip was lost) takes sizes one down, 826 MB in place of 940. After two in ten minutes the page says that it stops. Lost in the background: started again when it is looked at. `again.js`, `lab/hero/fit.js SMALLER`
+2. **Everything else that is drawn once** is watched, not drawn again: every command buffer adds one to a number on the chip, frames to one and work done once to another, and every 30
+   frames both are compared with how many were sent. If work done once is missing, or a frame beside a texture being written, the page starts again. A frame alone is not. `lab/hero/gpu.js createWitness`
+3. **Starting again** is a reload with the flight in the address: paused at the same instant, and all of the phone's memory given back. The second start (on a phone the first, if the chip was lost) takes sizes one down,
+   826 MB in place of 940. After two in ten minutes the page says that it stops. Lost or refused in the background: started again when it is looked at, the same size, and not counted. `again.js`, `lab/hero/fit.js SMALLER`
 
-Cost: one tiny compute pass in each command buffer, 8 bytes, one 4-byte reading every half second, and two table drawings every two seconds. Its time on a phone has not been measured.
+Cost: one tiny compute pass in each command buffer, 16 bytes, one 8-byte reading every half second, and two table drawings every two seconds. Its time on a phone has not been measured.
 
 What it can't see: a texture upload that is lost while every command buffer beside it is done.
 

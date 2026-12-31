@@ -7,11 +7,11 @@
 // what was downloaded is still there. The flight is in the address first (a link to this instant, as when the page is hidden).
 //
 // The second start is a size down (lab/hero/fit.js SMALLER), and on a phone the first one too if the chip was lost: the phone may have been
-// short of memory. After that the page stops trying and says so. A page that loses its graphics while nobody looks (iOS does that to one
-// in the background) starts again when it is looked at, and that is held against nobody.
+// short of memory. After that the page stops trying and says so. A page in the background is a different matter: iOS refuses its work and may
+// take the chip away. It starts again when it is looked at, the same size, and that is held against nobody.
 import { SMALLER_KEY } from "./lab/hero/fit.js";
 
-const KEY = "gradsim.again", WITHIN = 10 * 60000;
+const KEY = "gradsim.again", WITHIN = 10 * 60000, JUST_BACK = 5000;
 export const SAID = "This device's graphics stopped, so the page started them again. Your flight is paused where it was.";
 export const GAVE_UP = "This device's graphics keep stopping, so the picture is no longer drawn.\nThis view is in the page's address: close other apps or tabs, then reload.";
 
@@ -28,12 +28,12 @@ export function planAgain(past, now, { kind, phone = false, hidden = false }) {
  * failure), or null.
  */
 export function watchGraphics({ save, say, phone = false, store = globalThis.sessionStorage, reload = () => location.reload(), doc = document, now = () => Date.now() }) {
-  let read = {}, done = false;
+  let read = {}, done = false, back = -Infinity;
   try { read = JSON.parse(store.getItem(KEY)) ?? {}; } catch { /* no storage, or nothing in it */ }
   const failed = (kind) => {
     if (done) return;
     done = true;
-    const hidden = doc.visibilityState === "hidden";
+    const away = doc.visibilityState === "hidden", hidden = away || now() - back < JUST_BACK;   // what was refused out of sight is noticed on coming back
     const go = () => {
       const plan = planAgain(read.past ?? [], now(), { kind, phone, hidden });
       try { save(); } catch (err) { console.warn("the flight is not in the address: " + err); }
@@ -41,9 +41,10 @@ export function watchGraphics({ save, say, phone = false, store = globalThis.ses
       try { store.setItem(KEY, JSON.stringify({ past: plan.past, said: true })); if (plan.smaller) store.setItem(SMALLER_KEY, "1"); } catch { plan.start = false; }
       if (plan.start) reload(); else say(GAVE_UP);
     };
-    if (!hidden) return go();
+    if (!away) return go();
     doc.addEventListener("visibilitychange", function seen() { if (doc.visibilityState !== "hidden") { doc.removeEventListener("visibilitychange", seen); go(); } });
   };
+  doc.addEventListener("visibilitychange", () => { if (doc.visibilityState !== "hidden") back = now(); });
   addEventListener("sim:gpulost", () => failed("lost"));
   addEventListener("sim:gpudropped", () => failed("dropped"));
   if (!read.said) return null;
