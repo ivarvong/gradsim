@@ -82,7 +82,7 @@ export const BARE = 0.15;
 
 /** What a twig reflects (red, green, blue): paler and browner than the furrowed bark of a trunk. Set so that bare woods stand to the grass
  *  beside them as in a photograph from the air (Brookville, New York, 17 January 2014): 0.3 to 0.5 of its red, and 1.3 times as red as blue. */
-export const TWIG = [0.19, 0.165, 0.14];
+export const TWIG = [0.092, 0.082, 0.072];
 
 /** Paint one tile. Returns { A: Uint8ClampedArray, N: Uint8ClampedArray } (size^2 RGBA each). */
 function paintTile(sp, size, seed) {
