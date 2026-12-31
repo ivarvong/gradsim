@@ -227,8 +227,8 @@ fn pavement(world: vec3f, gx: vec2f, gy: vec2f) -> Surf {
   // stains with them, so it falls slower: n^-0.22 (CHOSEN against photographs of runways from 3 to 60 m, tools/realism).
   // Its cells are a pixel across, not three (a grain that is interpolated over three reads as worms), and most of it is quiet: a few stones
   // are pale, a few dark.
-  let gr = viewGrain(xz, xz - F.camPos.xz, 0.58 * gx, 0.58 * gy, 0.005);
-  s.grain = vec2f(gr.x * (0.45 + 0.42 * abs(gr.x)), 0.13 * pow(gr.y, -0.22) * (1.0 - 0.7 * kMicro));
+  let gr = viewGrain(xz, xz - F.camPos.xz, 0.58 * gx, 0.58 * gy, 0.003);
+  s.grain = vec2f(gr.x * (0.45 + 0.42 * abs(gr.x)), 0.15 * pow(gr.y, -0.22) * (1.0 - 0.7 * kMicro));
   s.crack = 0.0; s.run = xz;
   if (onRwy >= 0) { s.run = vec2f(rs, rc); }
 
@@ -309,7 +309,7 @@ fn pavement(world: vec3f, gx: vec2f, gy: vec2f) -> Surf {
       let kt = ck.y; s.crack = max(ck.x, j);
       albedo = mix(albedo, vec3f(0.016), ck.x * 0.9 * (1.0 - 0.3 * kt)); h = mix(h, 0.0, ck.x);
       s.tar = max(jt, kt);
-      albedo = mix(albedo, vec3f(0.030, 0.030, 0.032), s.tar * 0.9); rough = mix(rough, 0.55, s.tar); slope *= 1.0 - 0.6 * s.tar; h = mix(h, 0.75, s.tar);
+      albedo = mix(albedo, vec3f(0.030, 0.030, 0.032), s.tar * 0.9); rough = mix(rough, 0.64, s.tar); slope *= 1.0 - 0.6 * s.tar; h = mix(h, 0.75, s.tar);
     }
 
     // Cracks (block cracking follows large cells; the old ones are sealed with rubberised bitumen: tar snakes).
