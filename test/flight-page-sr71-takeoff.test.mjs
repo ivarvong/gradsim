@@ -18,7 +18,7 @@ async function takeOff({ ms, rotate = 205, release = Infinity }) {
   sim.start("runway");
   if (sim.paused()) press("Space");            // the briefing is up on the first flight: Space is "fly"
   assert.equal(sim.paused(), false);
-  const calls0 = sim.sr71().calls, tick0 = get("tick");
+  const calls0 = sim.ap().calls, tick0 = get("tick");
   keyDown("KeyW");
   while (sim.input.throttle < 1) await frame(ms);
   keyUp("KeyW");
@@ -35,7 +35,7 @@ async function takeOff({ ms, rotate = 205, release = Infinity }) {
     await frame(ms);
   }
   if (held) keyUp("ArrowDown");
-  return { ...out, status: get("status"), label: sim.core.statusLabel(get("status")), calls: sim.sr71().calls - calls0, ticks: get("tick") - tick0 };
+  return { ...out, status: get("status"), label: sim.core.statusLabel(get("status")), calls: sim.ap().calls - calls0, ticks: get("tick") - tick0 };
 }
 const say = (r) => `${r.label}; most pitch on the ground ${r.groundPitch.toFixed(3)} rad, stick ${r.stick.toFixed(2)}, lift-off ${r.lift ? `${r.lift.kias.toFixed(0)} KIAS at ${r.lift.pitch.toFixed(3)} rad` : "never"}`;
 

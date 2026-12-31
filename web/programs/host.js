@@ -22,7 +22,7 @@ import { FIELDS, WORLD, CONTROLS, TABLES, FUNCTIONS, NAMED } from "./names.js";
 export const LIMITS = { programs: 8, perTick: 50_000, most: 1_000_000, wait: [1, 1200], ops: 4000, text: 240, saysACall: 4, saysAMinute: 60, knobs: 24, published: 64 };
 
 /**
- * How the pilot takes a control back, and what they find. The stick, pedals and brakes spring back: moved this far, they
+ * How the pilot takes a control back, and what they find. The stick, pedals and brakes spring back: moved out this far, they
  * are taken, and they are where the pilot's hands are. The trim is taken by turning it this much, and is where they
  * left it. Every other control is a lever or a switch: the program really moves it, so it is taken by moving it from
  * there, and it stays where the program left it.
@@ -257,7 +257,8 @@ export function createPrograms({ airspace, aircraft = null, schema, vehicle = nu
     return p.program.holds.find((n) => {
       if (p.program.uses.pilot.includes(n)) return false;
       const k = order.indexOf(n), { scale } = controls[n];
-      if (SPRUNG.includes(n)) return Math.abs(wire[k]) / scale > TAKE;
+      // From the most centred it has been since the program was engaged: a stick still on its way back is no hand on it.
+      if (SPRUNG.includes(n)) { if (Math.abs(wire[k]) < Math.abs(p.base[k])) p.base[k] = wire[k]; return Math.abs(wire[k] - p.base[k]) > TAKE * scale; }
       return Math.abs(wire[k] - p.base[k]) > (n === "trim" ? TRIMMED * scale : 0);
     });
   }
@@ -312,7 +313,7 @@ export function createPrograms({ airspace, aircraft = null, schema, vehicle = nu
      */
     fly(tick, pilots) {
       airspace.tick = tick; wire = pilots;
-      if (aircraft) now = aircraft.core.values();
+      if (aircraft && programs.some((p) => p.running && tick >= p.due)) now = aircraft.core.values();
       for (const p of programs) if (p.next) { p.published = p.next; p.next = null; }
       for (const p of programs) if (p.engaged) { p.base ??= [...pilots]; const n = taken(p); if (n) release(p, `${p.name} let go: you took the ${n.replaceAll("_", " ")}.`); }
       ms = 0;

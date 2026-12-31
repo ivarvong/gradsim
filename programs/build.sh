@@ -16,4 +16,4 @@ if [ $# -gt 0 ]; then
 fi
 mkdir -p "$here/out"
 for f in "$here"/*.rs; do [ "$(basename "$f")" = gradsim.rs ] || one "$f" "$here/out/$(basename "$f" .rs).wasm"; done
-for shipped in autopilot sr71; do if [ -e "$here/out/$shipped.wasm" ]; then cp "$here/out/$shipped.wasm" "$here/../web/programs/$shipped.wasm"; fi; done
+for shipped in autopilot sr71 pfd approach tower; do if [ -e "$here/out/$shipped.wasm" ]; then install -m 644 "$here/out/$shipped.wasm" "$here/../web/programs/$shipped.wasm"; fi; done

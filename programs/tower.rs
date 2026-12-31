@@ -5,7 +5,7 @@
 //! nobody else is cleared until it is free, and one who gets to half a mile without a clearance is sent around.
 mod gradsim;
 use gradsim::*;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 const AIRPORT: &str = "HPN";
 const NAME: &str = "Westchester Tower";
@@ -39,8 +39,6 @@ enum Told {
 struct Tower {
     runway: Option<i32>,
     told: BTreeMap<String, Told>,
-    /// When each was last spoken to, in ticks: a call that crosses an instruction needs no second one.
-    spoke: BTreeMap<String, f64>,
 }
 
 program!(Tower, watch);
@@ -52,12 +50,12 @@ fn watch(mut tower: Tower) -> (Tower, i32) {
     };
     tower.runway = Some(runway);
     let seen: Vec<(String, Place)> = (0..traffic::count()).map(|row| (traffic::callsign(row), place(row, runway))).collect();
-    // Whoever calls hears again what they were told, or gets an answer: say it anew.
+    // Whoever calls is answered, again if need be; but a read-back needs no answer.
+    let mut calling = BTreeSet::new();
     while let Some(line) = radio::hear() {
-        for (callsign, _) in &seen {
-            let lately = tower.spoke.get(callsign).is_some_and(|at| read::tick() - at < 1200.0);
-            if line.contains(callsign.as_str()) && !lately && !matches!(tower.told.get(callsign), Some(Told::Land | Told::Around | Told::Landed)) {
-                tower.told.remove(callsign);
+        for (callsign, _) in seen.iter().filter(|(callsign, _)| line.contains(callsign.as_str())) {
+            if !line.contains("cleared") && !line.contains("going around") {
+                calling.insert(callsign.clone());
             }
         }
     }
@@ -65,10 +63,9 @@ fn watch(mut tower: Tower) -> (Tower, i32) {
         let was = tower.told.get(callsign).copied().unwrap_or_default();
         let busy = seen.iter().find(|(other, there)| other != callsign && has_the_runway(*there, tower.told.get(other).copied().unwrap_or_default()));
         let next = decide(*here, was, busy.is_some());
-        if next != was {
+        if next != was || calling.contains(callsign) {
             if let Some(words) = phrase(next, *here, runway, busy.map(|(other, _)| other.as_str())) {
                 radio::say(&format!("{callsign}, {NAME}, {words}."));
-                tower.spoke.insert(callsign.clone(), read::tick());
             }
             tower.told.insert(callsign.clone(), next);
         }

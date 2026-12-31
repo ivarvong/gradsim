@@ -48,7 +48,7 @@ export function flightWorld(place, regions) {
 /** Ask for a flight's files (`base`: flightWorld's), once. A file that fails is left to the loader that needs it. */
 export function askForFlight(base) { if (!flights.has(base)) flights.set(base, askAll(base)); return flights.get(base); }
 async function askAll(base) {
-  const first = [ask("sim.wasm"), ask("ext/autopilot.wasm")], baked = [];
+  const first = [ask("sim.wasm"), ask("programs/autopilot.wasm")], baked = [];
   const far = askJson(base + "farfield.json").then((f) => Promise.all([f.tiers.inner.heights, f.tiers.outer.heights, f.tiers.inner.colour, f.tiers.outer.colour, f.detail.file].map((n) => ask(`${base}${f.dir}/${n}`))));
   const world = await askJson(base + "world.json");
   for (const k of FIRST) if (world[k]) first.push(ask(base + world[k].file));

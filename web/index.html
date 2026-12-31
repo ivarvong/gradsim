@@ -81,6 +81,15 @@
   .sheet .row > button { flex: 1 1 0; }
   .sheet .field { flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; gap: 4px; color: var(--dim); }
   .sheet .field input { width: 100%; box-sizing: border-box; min-height: 44px; padding: 0 10px; font: 16px var(--mono); color: inherit; background: transparent; border: 1px solid currentColor; border-radius: 8px; }
+  #programs, .programs, .program { display: flex; flex-direction: column; gap: 8px; }
+  .program { border: 1px solid currentColor; border-radius: 10px; padding: 10px; }
+  .program strong { flex: 1 1 0; min-width: 0; overflow-wrap: anywhere; }
+  .program .row > button { flex: 0 1 auto; min-width: 44px; }
+  .program .val { flex: 0 0 64px; text-align: center; }
+  #programs .radio { white-space: pre-line; overflow-wrap: anywhere; }
+  #programs a { color: inherit; }
+  #pictures { position: fixed; left: calc(env(safe-area-inset-left) + 12px); top: calc(env(safe-area-inset-top) + 100px); z-index: 4; display: flex; flex-direction: column; gap: 8px; pointer-events: none; }
+  #pictures canvas { width: min(40vw, 300px); border-radius: 8px; background: rgba(16,20,24,.72); }
   .sheet .lab { flex: 0 0 96px; color: var(--ink); font-weight: 600; }
   .sheet .val { font: 600 15px var(--mono); color: var(--ink); }
   /* The usage-data notice (usage.js): a line on the briefing, a card elsewhere until it is answered. */
@@ -342,7 +351,7 @@
      the Systems sheet. -->
 <div id="quick" class="group" role="toolbar" aria-label="Menu and autopilot">
   <button id="menuBtn" class="icon" aria-label="Menu: time, start, view, graphics, layers, replay, log, reset" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
-  <button id="ap" aria-label="Autopilot: a program written in Tape holds heading and pitch">AP</button>
+  <button id="ap" aria-label="Autopilot: a program that holds heading and pitch">AP</button>
 </div>
 <div id="topright" class="group" role="toolbar" aria-label="Weather, systems and pause">
   <button id="wxToggle" class="icon" hidden aria-label="Weather: the day's reports, and flying a station's weather of today" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 18.5h10a4 4 0 0 0 .6-7.95A5.8 5.8 0 0 0 6.5 9.6 4.5 4.5 0 0 0 7 18.5z"/></svg></button>
@@ -401,6 +410,8 @@
   <div class="row"><button id="where" aria-label="Switch between starting on the runway and on final approach (F)">Final</button>
     <button id="time" aria-label="Advance the time of day by one hour">Time +1h</button></div>
   <div class="row"><button id="replay">Replay</button><button id="log">Log</button></div>
+  <h2>Programs</h2>
+  <div id="programs"></div>
   <h2>Controls</h2>
   <div class="row"><button id="helpBtn" aria-label="The list of every key (the ? key, or F1)">All keys (?)</button><button id="mouseBtn" aria-label="Mouse yoke: the mouse moves the yoke, a click centres it (Backspace)">Mouse yoke off</button></div>
   <div class="row"><button id="assistBtn" aria-label="Auto-rudder: holds the centreline on the ground and the ball in the air (the \ key)">Auto-rudder on</button><button id="parkBtn" aria-label="Parking brake (Shift+B)">Parking brake off</button></div>
@@ -454,6 +465,7 @@
   <div class="row"><h1 style="flex:1">Keys</h1><button id="helpClose" class="primary" style="flex:0 0 96px">Done</button></div>
   <div id="helpBody"></div>
 </div>
+<div id="pictures"></div>
 <div id="msg"></div>
 <aside id="training" aria-label="Optional training layers">
   <section id="energyCard" hidden>
