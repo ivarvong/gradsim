@@ -97,7 +97,7 @@ async def scene(context, base, shots, name, query, ready, draws, timeout, gone=N
         await page.wait_for_timeout(500)   # an error thrown by the first frames after ready still counts
         png = await page.screenshot()
         if shots:
-            R.save_png(png, os.path.join(shots, name.replace(",", "").replace(" ", "-") + ".png"))
+            R.save_png(png, os.path.join(shots, name.replace(",", "").replace(":", "").replace(" ", "-") + ".png"))
         lit, levels = lit_fraction(png)
         notes += ("; " if notes else "") + f"page {lit * 100:.0f} % lit"
         if lit < (0.02 if draws else 0.003) or levels < 4: faults.append(f"the page is black or flat ({lit * 100:.1f} % lit, {levels} grey levels)")
@@ -110,12 +110,23 @@ async def scene(context, base, shots, name, query, ready, draws, timeout, gone=N
         try: faults.append("it got to: " + await page.evaluate("performance.getEntriesByType('mark').map((m) => m.name.replace('sim:', '') + ' ' + (m.startTime / 1000).toFixed(1)).slice(-12).join(', ') + '; it says: ' + document.body.innerText.replace(/\\s+/g, ' ').slice(0, 200)"))
         except Exception: pass
         if shots:
-            try: await page.screenshot(path=os.path.join(shots, name.replace(",", "").replace(" ", "-") + "-failed.png"), timeout=20000)
+            try: await page.screenshot(path=os.path.join(shots, name.replace(",", "").replace(":", "").replace(" ", "-") + "-failed.png"), timeout=20000)
             except Exception: pass
     await page.close()
     print(f"{'ok  ' if not faults else 'FAIL'} {name}: ready in {took:.1f} s; {notes}  /{query}")
     for f in dict.fromkeys(faults): print("     " + f)
     return not faults
+
+async def warm(context, base):
+    """A browser that has just started can answer that there is no graphics adapter, and have one a moment later (GitHub's
+    Mac, Dec 31, 2026). The first scene must not pay for that, so ask until there is one; the scenes say so if there never is."""
+    page, started, got = await context.new_page(), time.monotonic(), None
+    await page.goto(base + "/privacy.html")
+    while not got and time.monotonic() - started < 90:
+        got = await page.evaluate("navigator.gpu?.requestAdapter().then((a) => a && [a.info.vendor, a.info.architecture, a.info.description].filter(Boolean).join(' '), () => null)")
+        if not got: await page.wait_for_timeout(1000)
+    await page.close()
+    print(f"graphics: {got or 'no adapter'}, after {time.monotonic() - started:.1f} s")
 
 async def main():
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
@@ -144,6 +155,7 @@ async def main():
                 async def pinned(route): await route.continue_(headers={**route.request.headers, **pin})
                 await context.route(base + "/**", pinned)
             print(f"ship smoke: {args.target}{' pinned to ' + args.override if args.override else ''} (Chrome {browser.version}, this machine's GPU)")
+            await warm(context, base)
             passed = []
             for s in [s for s in SCENES if (args.only or '') in s[0]]: passed.append(await scene(context, base, args.shots, *s, args.timeout * 1000))
             for name, gone in [w for w in WITHOUT if (args.only or '') in w[0]]: passed.append(await scene(context, base, args.shots, name, "?mode=flight&" + NOON, TOLD, False, args.timeout * 1000, gone))
