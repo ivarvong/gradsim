@@ -114,10 +114,10 @@ for (const v of committed) {
 }
 const verdict = new Replay(core, parseLog(rec.text())).finish();
 const headingError = Math.abs((((flown.heading - (heading0 - 30 * DEG)) / DEG + 540) % 360) - 180);
-// The page runs web/ext/sr71.wasm (tape/build.sh): it must be this program, byte for byte.
-const shipped = new Uint8Array(readFileSync(new URL('../web/ext/sr71.wasm', import.meta.url)));
+// The tests hold programs/sr71.rs to test/fixtures/tape/sr71.wasm (tape/build.sh): it must be this program, byte for byte.
+const shipped = new Uint8Array(readFileSync(new URL('../test/fixtures/tape/sr71.wasm', import.meta.url)));
 const sameShipped = shipped.length === program.wasm.length && shipped.every((b, i) => b === program.wasm[i]);
-console.log(`sr71.tape: ${program.wasmBytes} bytes of Wasm, methods ${program.methods.join(', ')}, no capabilities; web/ext/sr71.wasm ${sameShipped ? 'is' : 'is NOT'} this build`);
+console.log(`sr71.tape: ${program.wasmBytes} bytes of Wasm, methods ${program.methods.join(', ')}, no capabilities; test/fixtures/tape/sr71.wasm ${sameShipped ? 'is' : 'is NOT'} this build`);
 console.log(`Mach hold ${flown.mach.toFixed(3)} (target 3.000) at ${(flown.altitude_msl / FT).toFixed(0)} ft; heading error after the 30 deg turn ${headingError.toFixed(1)} deg; steepest bank ${worstBank.toFixed(1)} deg; largest sideslip ${worstBeta.toFixed(2)} deg`);
 console.log(`left inlet unstart commanded at ${unstartAt.toFixed(1)} s: peak yaw rate ${peakYaw.toFixed(1)} deg/s, roll rate ${peakRoll.toFixed(1)} deg/s with SAS on; ended ${core.statusLabel(flown.status)}`);
 console.log(`${calls} calls, ${(spent / calls * 1000).toFixed(0)} microseconds each (JSON in, Wasm, JSON out); at 30 calls a second that is ${(spent / calls * 30 / 10).toFixed(2)}% of real time`);

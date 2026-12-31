@@ -7,7 +7,7 @@ import { loadWorld, runwayEnd } from "../web/world.js";
 import { layoutPanel, overlaps } from "../web/panel.js";
 import { createYoke, stepYoke, createAssist, stepAssist, groundLine, ballOf } from "../web/pilot.js";
 import { shape, ROTATE_KT, qRefFor, TRIM, createTrimKey, stepTrimKey, trimTap, runwayList, localRunways, RUNWAY_RANGE, assistDefault, assistWanted,
-  SETTING_KEYS, loadChoice, saveChoice, MOUSE, dragTravel, lockTravel, travelToYoke, deviceOf, briefFor, startHint, indicatorRect, indicatorBox, drawControls, keepOut, bankRect, annunciationSlot, hudRects, hudItems, handsDefault, handsAfter, touchControls, TOUCH_CLEAR } from "../web/fly.js";
+  SETTING_KEYS, loadChoice, saveChoice, MOUSE, dragTravel, lockTravel, travelToYoke, deviceOf, hintsFor, dueHint, startHint, indicatorRect, indicatorBox, drawControls, keepOut, bankRect, annunciationSlot, hudRects, hudItems, handsDefault, handsAfter, touchControls, TOUCH_CLEAR } from "../web/fly.js";
 
 const at = (p) => new URL(p, import.meta.url);
 const bytes = async (path) => { const b = readFileSync(path); return b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength); };
@@ -110,26 +110,18 @@ test("the device in hand", () => {
   assert.equal(deviceOf({ stick: true, coarse: true, locked: true }), "gamepad");
 });
 
-test("the briefing is a few lines that say how to fly from this start with this device", () => {
-  const key = briefFor({ device: "keyboard", start: "runway", elevationFt: 439, runway: "16" });
-  assert.ok(key.length >= 3 && key.length <= 4);
-  const all = key.join(" ");
-  for (const phrase of ["W", "Arrows", "down is pull", "55 kt", "[ and ]", "flaps", "B: brakes", "?: all keys", "Space or Enter", "Field elevation 439 ft", "flown for you"]) assert.ok(all.includes(phrase), `keyboard, runway: no "${phrase}"`);
-  const final = briefFor({ device: "keyboard", start: "final", runway: "16", finalKt: 70 }).join(" ");
-  for (const phrase of ["On final for runway 16", "70 kt", "G: flaps", "65 kt", "close the throttle", "?: all keys"]) assert.ok(final.includes(phrase), `keyboard, final: no "${phrase}"`);
-  assert.ok(!final.includes("55 kt"), "a final start does not talk about rotating");
-  const touch = briefFor({ device: "touch", start: "runway", elevationFt: 439 }).join(" ");
-  for (const phrase of ["Drag anywhere", "right edge", "55 kt", "tap Fly"]) assert.ok(touch.includes(phrase), `touch: no "${phrase}"`);
-  assert.ok(!/\bW\b|Arrows|Space/.test(touch), "touch instructions name no keys");
-  assert.ok(briefFor({ device: "touch", start: "final", runway: "34" }).join(" ").includes("runway 34"));
-  const pad = briefFor({ device: "gamepad", start: "runway" }).join(" ");
-  assert.ok(pad.includes("stick") && pad.includes("bindings") && pad.includes("Start"));
-  assert.ok(briefFor({ device: "mouse" }).join(" ").includes("mouse is the yoke"));
-  for (const device of ["keyboard", "touch", "gamepad", "mouse"]) {
-    const air = briefFor({ device, start: "view", runway: "16" }).join(" ");
-    assert.ok(air.startsWith("In flight.") && !air.includes("runway 16") && !air.includes("55 kt"), `${device}: a start in the air somewhere names no runway`);
-  }
-  assert.ok(briefFor({ assist: false }).join(" ").includes("The rudder is yours"));
+test("how to fly is said a line at a time, when it is due, for this start and this device", () => {
+  const texts = (o) => hintsFor(o).map((h) => h.text), all = ["runway", "final", "view"].flatMap((start) => ["keyboard", "touch", "gamepad", "mouse"].flatMap((device) => ["c172", "sr71"].map((vehicle) => ({ start, device, vehicle, runway: "16" }))));
+  for (const o of all) for (const t of texts(o)) assert.ok(t.length <= 46, `${JSON.stringify(o)}: "${t}" is too long for a phone's one line`);
+  for (const o of all.filter((o) => o.device === "touch")) assert.doesNotMatch(texts(o).join(" "), /HOLD W|HOLD S|HOLD B\b|ARROW|\bG:/, "touch names no keys");
+  for (const o of all.filter((o) => o.start === "view")) assert.doesNotMatch(texts(o).join(" "), /RWY|KT/, "a start in the air somewhere names no runway");
+  assert.deepEqual(texts({ runway: "16" }), ["RWY 16: HOLD W, PULL AT 55 KT", "DOWN ARROW, GENTLY, TO LIFT OFF", "CLIMB AT 73 KT"]);
+  assert.match(texts({ start: "final", runway: "34", device: "touch" })[0], /RWY 34/);
+  // In order, each at its moment: rolling at 47 kt the pull, off the ground the climb.
+  const [now, pull, climb] = hintsFor({}), [, flare, stop] = hintsFor({ start: "final" }), roll = (kias) => ({ kias, agl: 1, contacts: 3 }), air = (agl) => ({ kias: 65, agl, contacts: 0 });
+  assert.ok(dueHint(now, roll(0))); assert.ok(!dueHint(pull, roll(40)) && dueHint(pull, roll(47)) && !dueHint(pull, air(3)));
+  assert.ok(!dueHint(climb, roll(60)) && !dueHint(climb, air(2)) && dueHint(climb, air(6)));
+  assert.ok(!dueHint(flare, air(60)) && dueHint(flare, air(20)) && !dueHint(stop, air(1)) && dueHint(stop, roll(50)));
   assert.equal(startHint({ start: "final", runway: "16", finalKt: 65, flapsDeg: 20 }), "FINAL RWY 16: 65 KT, FLAPS 20. S: LESS POWER");
   assert.equal(startHint({ start: "runway", runway: "16" }), "RWY 16: HOLD W, PULL AT 55 KT");
   assert.ok(!/\bW\b|\bS\b/.test(startHint({ start: "final", device: "touch" }) + startHint({ start: "runway", device: "touch" })));

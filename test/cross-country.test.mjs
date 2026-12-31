@@ -53,7 +53,8 @@ test("the page flies out of its region: the ground comes ahead, a late tile stop
   page.frames(40); await Promise.all(land.coming.values());
   land.fetchBytes = (f) => new Promise((ok) => held.push(() => real(f).then(ok)));
   land.tiles.clear(); core.keepGround(0, 0, 1); land.at = null;
-  const before = core.get("tick");
+  const before = core.get("tick"), { host } = sim.programs, fly = host.fly, called = [];
+  host.fly = (tick, ...rest) => { called.push(tick); return fly.call(host, tick, ...rest); };
   page.frames(30);
   assert.equal(core.get("tick"), before, "no ground, no step: the flight stands still");
   assert.equal(sim.mode(), "live");
@@ -62,6 +63,7 @@ test("the page flies out of its region: the ground comes ahead, a late tile stop
   await Promise.all(coming); await settle();
   page.frames(60);
   assert.ok(core.get("tick") > before + 60, "it comes, and the flight goes on");
+  host.fly = fly; assert.ok(called[0] === before && called.every((t, k) => t === before + k), "and the programs aboard were called once for each tick, the refused one too");
   // The log is the flight, whatever came when.
   const other = await loadCore(read("sim.wasm"));
   await openCountry(other, { country: COUNTRY, lat: 41.0757, lon: -73.7133, fetchBytes: async (f) => read(f) });

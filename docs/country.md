@@ -22,9 +22,13 @@ What the page does with it: brings the squares around the airplane ahead of time
 image, faded into each other as it moves; an airport is built when it is 18 km away (`world/country-airport.js`). Its runways are the USGS transport
 data's: where markings and lights are not known, basic markings are painted and no light is lit.
 
+**Starts**: `?mode=flight&airport=KDXR` begins at any airport of `airports-*.json` whose square has been made, at the end of its longest runway; the picture
+counts its metres from the nearest region. Programs aboard read the runways of that region and of the field they started from, not the whole
+country's: a table of 8,000 is more than a program can go through (docs/programs.md), so a way to ask for a field by name is still to be made.
+
 **A long flight's log** is too long for its link. `web/flight-history.js` keeps it on the device, found again by the state in the link.
 
-**Fuel**: `set fuel.left 215` in the log (docs/systems-state.md); on the page, "Fill the tanks" when the propeller has stopped on the ground.
+**Fuel**: `set fuel.left 215` in the log (docs/systems-state.md); on the page, "Fill the tanks" in the SYS sheet when the propeller has stopped on the ground.
 
     python3 -I bake/country.py tiles <work> --cells cells.json      # made where missing, from USGS 3DEP
     python3 -I bake/country.py index <work> web/world/country       # country-<root>.simland; put its name in web/files.js

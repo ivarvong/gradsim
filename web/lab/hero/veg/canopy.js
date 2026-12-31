@@ -106,6 +106,10 @@ struct COut {
   o.cur = F.viewProjNJ * vec4f(rel, 1.0);
   o.prev = F.prevViewProj * vec4f(curve(world - F.prevCamPos.xyz), 1.0);
   o.xz = xz; o.rel = rel;
+  // Where the sheet has not begun, or a finer level lies, fs throws every dot away. A corner more than two cells inside either has only triangles that are
+  // all thrown away: it goes out of the picture and they are not begun. (A triangle with one such corner, drawn askew, still has all of its xz inside.)
+  let q = abs(g * L.spacing); let deep = 2.0 * L.spacing;
+  if (distance(xz, F.camPos.xz) < V.range.w - V.range2.x - deep || max(q.x, q.y) < L.inner - deep) { o.pos = vec4f(0.0, 0.0, -1.0, 1.0); }
   return o;
 }
 
@@ -136,7 +140,7 @@ fn crownField(xz: vec2f, H: f32, cover: f32) -> Crown {
 @fragment fn fs(i: COut) -> GOut {
   let dn = ign(i.pos.xy, F.misc.y);
   let dxz = distance(i.xz, F.camPos.xz);
-  let ph = roofPhoto(i.xz, dpdx(i.xz), dpdy(i.xz));
+  let gx = dpdx(i.xz); let gy = dpdy(i.xz);
   // The sheet takes over from the impostors across the last band of their range (complementary dither).
   // Toward the edge of the data it thins out as the ground turns to the far field (edge.js, terrain.js wC).
   let t = smoothstep(V.range.w - V.range2.x, V.range.w, dxz) * regionEdgeW(i.xz, CU.misc);
@@ -146,6 +150,8 @@ fn crownField(xz: vec2f, H: f32, cover: f32) -> Crown {
   if (max(q.x, q.y) < L.inner) { discard; return GOut(); }
   let c = canopyAt(i.xz);
   if (c.x < 3.0 || c.y < 0.12) { discard; return GOut(); }
+  // (Read only here: 97 of 100 fragments of the sheet have gone by now.)
+  let ph = roofPhoto(i.xz, gx, gy);
   // Where the photograph plainly shows a road, a roof or a lawn, no wood stands (the canopy grid's cells are 15 m).
   if (ph.a > 0.5 && woodOpen(ph.rgb) > ign(i.pos.yx + 31.0, F.misc.y)) { discard; return GOut(); }
   let H = c.x; let cover = c.y;

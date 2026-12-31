@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { boot, frames, drawn, keyDown, keyUp, $, windowEvent } from "./support/page.mjs";
+import { boot, frames, drawn, keyDown, keyUp, $, windowEvent, documentEvent } from "./support/page.mjs";
 import { flightRuntime } from "../web/aircraft/runtime.js";
 import { pilotCommand } from "../web/flight-deck.js";
 
@@ -76,11 +76,23 @@ test("dual flight uses the keyboard's wire, pauses between turns, yields to the 
   assert.throws(() => deck.step({ ms: 100 }));
   frames(6); keyUp("ArrowRight"); frames(1);
   $("pilotSeat").fire("click");
-  const more = deck.step({ ms: 1000 });
+  // Typing into the browser's console takes the window's focus. It takes neither the turn nor the seat.
+  const more = deck.step({ ms: 200 });
   frames(2);
   windowEvent("blur");
-  assert.equal((await more).paused, true);
-  assert.equal(deck.read().pilot, "human");
+  frames(12);
+  assert.equal((await more).elapsedMs, 200);
+  assert.equal(deck.read().pilot, "model");
+  windowEvent("blur");
+  const typed = deck.step({ ms: 100 }); frames(8);
+  assert.equal((await typed).elapsedMs, 100, "a command given while the window is elsewhere flies");
+  // A page put away draws no frames: its turn ends there, and the seat is still the model's.
+  const away = deck.step({ ms: 1000 }); frames(2);
+  document.visibilityState = "hidden"; documentEvent("visibilitychange"); document.visibilityState = "visible";
+  const cut = await away;
+  assert.deepEqual([cut.interrupted, cut.paused, cut.pilot], [true, true, "model"]);
+  deck.handoff();
+  assert.throws(() => deck.step({ ms: 100 }), /The pilot has the controls/);
   sim.pause(false); sim.replay(); frames(120);
   assert.match(sim.message(), /matched bit-for-bit/);
 });

@@ -111,7 +111,7 @@ export async function createVegetation(ctx, prepared = null) {
   const count = CAP;
   const instB = device.createBuffer({ label: "veg instances", size: instData.byteLength, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
   // Per instance, the cull's offset of the root to the ground as drawn (ground.js); the draws add it to the root's y.
-  const dyB = device.createBuffer({ label: "veg root offsets", size: Math.max(1, CAP) * 4, usage: GPUBufferUsage.STORAGE });
+  const dyB = device.createBuffer({ label: "veg root offsets", size: Math.max(1, CAP) * 4, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
   device.queue.writeBuffer(instB, 0, instData);
 
   await breathe(turn);
@@ -213,7 +213,7 @@ export async function createVegetation(ctx, prepared = null) {
   const impostors = Q.get("vegImp") === "0" ? null : await createImpostors(ctx, { forms, cfg, shared: { bgl0, bgl1, bgl2, g1, meshV, meshI, buffers, vegB, spB, fmB, atlasA, atlasN, atlasS }, high, WGSL });
 
   // ---- streaming of the derived trees and the understory: tiles within reach of the eye, nearest first ----
-  const pools = [];
+  const pools = [], UNREAD = new Uint32Array(TILE_CAP);
   if (src) pools.push({ src, reach: R[2] + 1.2 * src.size, first: 0, tiles: new Map(), free: Array.from({ length: TILES_MAX }, (_, k) => TILES_MAX - 1 - k), n: 0 });
   if (under) pools.push({ src: under, reach: UNDER_REACH, first: TILES_MAX, tiles: new Map(), free: Array.from({ length: UNDER_MAX }, (_, k) => UNDER_MAX - 1 - k), n: 0 });
   function streamPool(P, eye, t0, budgetMs) {
@@ -245,6 +245,7 @@ export async function createVegetation(ctx, prepared = null) {
       const slot = P.free.pop(), o = nLidar + (P.first + slot) * TILE_CAP, n = S.tile(ti, tj, pool, o - base);
       if (n) {
         device.queue.writeBuffer(instB, o * INST_FLOATS * 4, pool, (o - base) * INST_FLOATS, n * INST_FLOATS);
+        device.queue.writeBuffer(dyB, o * 4, UNREAD, 0, n);   // (other trees stood here: their tone is not these ones')
         standVersion++;
       }
       blocks.set(o, n);
@@ -359,7 +360,7 @@ export async function createVegetation(ctx, prepared = null) {
       planes.forEach((p, i) => CU.set(p, 4 + 4 * i));
       st.shadowDraws.forEach((c, i) => { texelOf[i] = c ? 2 * c.r / 2048 : 1e9; CU.set(c ? [...c.centre, c.r] : [0, 0, 0, 0], 28 + 4 * i); CU[48 + i] = texelOf[i]; });
       const sl = st.shadowSlice;
-      CU.set([...st.sun, NB, 0, 0, 0, 0], 44); CU.set(sl ? [sl.k, sl.i, sl.n, 0] : [0, 0, 0, 0], 52); for (let i = 0; i < 4; i++) { CU[48 + i] = texelOf[i]; CU[56 + i] = st.shadowDraws[i]?.far ?? 1e9; }
+      CU.set([...st.sun, NB, 0, 0, 0, 0], 44); CU.set(sl ? [sl.k, sl.i, sl.n, 0] : [0, 0, 0, 0], 52); CU[55] = frameNo & 15; for (let i = 0; i < 4; i++) { CU[48 + i] = texelOf[i]; CU[56 + i] = st.shadowDraws[i]?.far ?? 1e9; }
       device.queue.writeBuffer(cullB, 0, CU);
       live?.begin({ eye: st.eye, sun: st.sun, planes, slice: sl ?? null, cascades: st.shadowDraws.map((c, i) => c && { centre: c.centre, r: c.r, texel: texelOf[i], reach: c.far ?? 1e9 }), range: [VU[8], VU[9], VU[10], VU[13], VU[14]] });
       const groups = blocks.pick(st.eye, R[2] * tier[1], planes, st.shadowDraws, st.sun, live);

@@ -55,7 +55,7 @@ export function showUnsupported(why, doc = document, nav = navigator) {
   if (rows.length) card.append(el("h2", "", "Any of these, or newer"), list);
   box.append(card);
   doc.getElementById("boot")?.remove();
-  doc.documentElement.className = "mode-home";
+  doc.documentElement.className = "mode-refused";
   doc.title = "gradsim";
   doc.body.append(box);
   return box;

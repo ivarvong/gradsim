@@ -69,9 +69,12 @@ pub const OIL_PICKUP: f64 = 2.0;
 /// An oil leak's rate at full pressure, quarts per second (a broken line: about a quart a minute). CHOSEN.
 pub const OIL_LEAK: f64 = 1.0 / 60.0;
 /// Oil pressure, psi: the relief valve's setting, and the pump's pressure per 1000 rpm with oil at 180 F before the
-/// valve opens. ESTIMATES inside the O-320's limits (60-90 psi normal, 25 psi idle minimum, 115 psi cold start).
+/// valve opens. ESTIMATES inside the O-320's limits (60-90 psi normal, 25 psi idle minimum, 115 psi cold start): the pump's is
+/// the least that keeps 25 psi at an idle of 600 rpm with the oil at its 245 F limit.
 pub const OIL_RELIEF: f64 = 80.0;
-pub const OIL_PUMP: f64 = 45.0;
+pub const OIL_PUMP: f64 = 83.0;
+/// The slowest idle, rad/s: from here up the bearings need the pump's pressure (`starved`). CHOSEN (500 rpm).
+const IDLE: f64 = 500.0 / engine::RPM;
 /// Primer: fuel delivered by one stroke, kg (about 2.5 cc of avgas at 0.72 g/cc). ESTIMATE.
 pub const PRIMER_STROKE: f64 = 0.0018;
 /// Below this crankshaft speed the carburettor's fuel settles on cold walls rather than reaching the cylinders as
@@ -88,9 +91,10 @@ pub const FILM_DRAW_WARM: f64 = 0.3;
 /// A stopped engine's film evaporates and drains with this time constant at the warm wall, s. CHOSEN.
 pub const FILM_DRY: f64 = 300.0;
 /// Hot soak: above this oil temperature a stopped engine's carburettor percolates fuel into the intake, kg/s per K
-/// above it. CHOSEN (a hot engine floods in a few minutes of sitting: handbooks' hot-start procedures).
+/// above it. CHOSEN so that what percolates and what evaporates (`FILM_DRY`) balance well short of a flood at a cruise's
+/// oil temperature (an O-320 stopped for fuel starts again as usual), and past it in some minutes with the oil at its limit.
 pub const SOAK: f64 = 343.15;
-pub const PERCOLATION: f64 = 2.0e-6;
+pub const PERCOLATION: f64 = 1.0e-7;
 /// Plug deposits: seconds of rich low-power running before the plugs begin to misfire, and the further seconds to
 /// misfire entirely; deposits burn off at high power. CHOSEN (lead fouling after long rich idling).
 pub const FOULING_ONSET: f64 = 900.0;
@@ -181,6 +185,17 @@ pub struct Faults {
     pub stuck_valve: bool,
 }
 
+/// How far the bearings want for oil, 0 to 1: not at all with 10 psi or more, and by the speed they turn at below that. At
+/// a starter's speed, and running down, they turn on the oil still in them, so a warm engine, whose thin oil gives the
+/// pump next to no pressure then, starts as readily as a cold one; from an idle up they need the pump. CHOSEN.
+fn starved(w: f64, oil_pressure: f64) -> f64 {
+    if oil_pressure < 10.0 {
+        ((w - engine::FIRING_SPEED) / (IDLE - engine::FIRING_SPEED)).clamp(0.0, 1.0)
+    } else {
+        0.0
+    }
+}
+
 /// What the combustion sees this tick, from the slow state, the crankshaft speed `w` (rad/s), the intake wall's
 /// (the oil's) temperature `wall` (K), ambient pressure `pressure` (Pa) and the starter's supply.
 pub fn condition(p: &Powerplant, w: f64, wall: f64, pressure: f64, faults: &Faults, starter: f64, oil_pressure: f64) -> Condition {
@@ -204,8 +219,9 @@ pub fn condition(p: &Powerplant, w: f64, wall: f64, pressure: f64, faults: &Faul
         }
     };
     let power = if p.damage > 0.0 { (1.0 - p.damage).max(0.0) } else { 1.0 };
-    // Oil starvation: below 10 psi the bearings run dry and friction climbs; a seized engine (damage 1 from it) holds.
-    let friction = if oil_pressure < 10.0 && rpm > 50.0 { 1.0 + 3.0 * (1.0 - oil_pressure / 10.0) + 30.0 * p.damage } else { 1.0 };
+    // Oil starvation: the bearings run dry and friction climbs; a seized engine (damage 1 from it) holds.
+    let dry = starved(w, oil_pressure);
+    let friction = if dry > 0.0 { 1.0 + dry * (3.0 * (1.0 - oil_pressure / 10.0) + 30.0 * p.damage) } else { 1.0 };
     let friction = if p.damage >= 1.0 { 40.0 } else { friction };
     Condition {
         vaporised,
@@ -387,8 +403,8 @@ pub fn advance(
         }
     });
     // Damage: detonation, and running with no oil pressure.
-    let starving = running && oil_pressure < 10.0;
-    let damage = (p.damage + KNOCK_DAMAGE * knock * dt + if starving { STARVATION_DAMAGE * dt } else { 0.0 }).min(1.0);
+    let starving = if running { starved(w, oil_pressure) } else { 0.0 };
+    let damage = (p.damage + KNOCK_DAMAGE * knock * dt + STARVATION_DAMAGE * starving * dt).min(1.0);
     // Carburettor ice: moisture above saturation at the coldest surface, deposited when it is below freezing.
     let inlet = air.temperature + u.carb_heat * engine::CARB_HEAT_RISE;
     let p0 = air.pressure + 0.5 * air.density * air.airspeed * air.airspeed * 0.7;
@@ -404,8 +420,8 @@ pub fn advance(
 }
 
 /// Oil pressure, psi, at crankshaft speed `w` and oil temperature `t` (K), with `quantity` quarts in the sump: the
-/// pump's delivery against the bearings' leakage goes as speed over viscosity, capped by the relief valve; cold oil
-/// is thick (the valve's setting rises a little with it), and below the pickup's level the pump draws air.
+/// pump's delivery against the bearings' leakage goes as speed and as the square root of viscosity (between a
+/// laminar leak's, in proportion, and an orifice's, none), capped by the relief valve; cold oil is thick (the valve's setting rises a little with it), and below the pickup's level the pump draws air.
 pub fn oil_pressure(w: f64, t: f64, quantity: f64) -> f64 {
     let rpm = w * engine::RPM;
     if rpm < 50.0 {
@@ -413,7 +429,7 @@ pub fn oil_pressure(w: f64, t: f64, quantity: f64) -> f64 {
     }
     // Viscosity relative to 180 F (355 K): about halving every 20 K (ESTIMATE for SAE 50 mineral oil).
     let thick = num::pow(2.0, (355.0 - t) / 20.0).clamp(0.3, 20.0);
-    let delivered = OIL_PUMP * rpm / 1000.0 * thick;
+    let delivered = OIL_PUMP * rpm / 1000.0 * num::sqrt(thick);
     let relief = OIL_RELIEF * (1.0 + 0.4 * ((355.0 - t) / 60.0).clamp(0.0, 1.0));
     let pumped = delivered.min(relief);
     let suction = ((quantity - 0.5) / (OIL_PICKUP - 0.5)).clamp(0.0, 1.0);

@@ -190,3 +190,34 @@ fn a_shorted_landing_light_trips_its_breaker_and_it_will_not_reset_hot() {
     s.set(item("cb_landing_light"), 1).unwrap();
     assert_eq!(s.panel().unwrap().get(panel::id::CB_LANDING_LIGHT), 1, "cooled: it stays in");
 }
+
+/// The engine's own limits (operator's manual: 25 psi at least at an idle, the oil no hotter than 245 F): the pump keeps to them.
+#[test]
+fn hot_oil_at_an_idle_still_has_its_least_pressure() {
+    let hot = c172::powerplant::oil_pressure(600.0 * std::f64::consts::PI / 30.0, 273.15 + (245.0 - 32.0) / 1.8, 6.0);
+    println!("RESULT oil at 245 F, 600 rpm: {hot:.1} psi");
+    assert!((25.0..35.0).contains(&hot), "{hot}");
+}
+
+/// Shut down after flying, for fuel, and started again. Warm oil is thin, and cranking makes no pressure with it, but the
+/// bearings still hold theirs: the starter turns the engine at its usual speed and it catches.
+#[test]
+fn a_warm_engine_starts_again() {
+    let row = |throttle, mixture, key| Controls::parse([0, 0, 0, 0, throttle, 1000, 1000, 0, mixture, 0, key, 2, 2992]).unwrap();
+    let hz = HZ as u64;
+    for (minutes, wait) in [(1, 20), (6, 20), (6, 300), (6, 900), (20, 60)] {
+        let (_, anchor) = kffa();
+        let (ground, calm) = (Terrain::Level { elevation: 3.54 }, Scenario::default());
+        let mut s = Session::c172(ground, anchor.at, anchor.heading, Spawn::Parked, &calm, HZ, Provenance::Integrated).unwrap();
+        for (controls, seconds) in [(row(650, 1000, 3), minutes * 60), (row(0, 1000, 3), 5), (row(0, 0, 3), wait)] {
+            s.advance(&controls, seconds * hz).unwrap();
+        }
+        assert!(s.snapshot().c172.unwrap().rpm < 1.0, "it has stopped");
+        s.advance(&row(0, 1000, 4), 2 * hz).unwrap();
+        s.advance(&row(0, 1000, 3), 5 * hz).unwrap();
+        let r = s.snapshot().c172.unwrap();
+        println!("RESULT start {wait} s after {minutes} min of running: {:.0} rpm, {:.0} psi", r.rpm, r.oil_pressure / 6894.757);
+        assert!(s.snapshot().c172.unwrap().engine.damage < 1e-3, "and is no worse for it");
+        assert!(r.running && r.rpm > 500.0, "{minutes} min, {wait} s: {:.0} rpm", r.rpm);
+    }
+}

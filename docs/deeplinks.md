@@ -1,12 +1,12 @@
 # Scene URLs
 
-A scene is a URL. The query string is the starting scene: the mode, the place or the lat/lon/height, the time, the camera, the vehicle and its start, the scenario, the layers, and the time rate. The page reads it with one parser (`web/scene.js`) and writes it back with `history.replaceState` when the view, the clock, the layers or the start changes. Copy link (in the flight menu, the sky menu, and the orbit bar) copies that URL.
+A scene is a URL. The query string is the starting scene: the mode, the place or the lat/lon/height, the time, the camera, the vehicle and its start, the scenario, the layers, and the time rate. The page reads it with one parser (`web/scene.js`) and writes it back with `history.replaceState` when the view, the clock, the layers or the start changes. Copy link (in the Flight sheet, the sky menu, and the orbit bar) copies that URL.
 
 In Airplane mode the URL can also be an instant of the flight. The query still says the start, and the fragment (`#s=...`) carries the state at that instant. See "An instant of a flight" below.
 
 The same module answers `POST /mcp`. An illegal combination is an error with a code and a sentence, on the page and from the tool. It is not dropped.
 
-The launcher is the empty query. A query that is only a tool flag (`quality`, `count`, `fps`, `report`, `bench`, and the rest listed as `TOOL_KEYS` in `web/scene.js`) opens Airplane mode, which is what those URLs always did.
+The empty query is the Cessna on the default runway. A query that is only a tool flag (`quality`, `count`, `fps`, `report`, `bench`, and the rest listed as `TOOL_KEYS` in `web/scene.js`) opens Airplane mode, which is what those URLs always did.
 
 **Sky links.** `mode=observe` draws New York and every region with an airport (`web/observer-page.js`, on the flight's renderer). A link to anywhere else in the US (`place=conus`) is still part of the contract and is parsed and built as below, but is not drawn: the page says so in words (`web/webgpu.js`) and offers New York or a flight.
 
@@ -25,7 +25,7 @@ The launcher is the empty query. A query that is only a tool flag (`quality`, `c
 | `wx` | The Cessna's weather: `live` (the latest report at the flight's field), a station (`KHPN`), a station at an hour (`KHPN@2024-07-24T00:00Z`), or a preset: `cavu`, `summer-thermals`, `marine-layer`, `cold-front-gusty`, `inversion-haze`, `microburst`. Flight, C172 only. See "Real weather" below. |
 | `wxs` | The weather itself, a fetched record in about 200 characters (`web/wx/blob.js`): the link flies the same air with no fetch. With `wx`, it must be that station's and hour's. |
 | `wet` | Runway wetness, 0 to 1. Flight only. |
-| `view` | `cockpit`, `chase`, `tower`, `eye`. Flight only. Absent: the layout's own default. |
+| `view` | `cockpit`, `chase`, `tower`, `eye`. Flight only. Absent: the cockpit, on every screen. |
 | `hide`, `show` | Scene layers switched against the mode's defaults, by id, comma-separated (`hide=clouds,objects`). Flight and observe use `LAYERS` in `web/scene.js`. Flight accepts any subset of `show=energy,pattern,approach,ils`. These training layers are off by default for both the screen and dual pilot feed. A layer the place does not have is named in a message and the rest of the link opens. |
 | `lat`, `lon` | Degrees. A pair. The smallest region that contains the point and supports the mode. |
 | `h` | Metres, −500 to 100000. |
@@ -50,7 +50,7 @@ In the sky, Copy link writes the instant on the clock and `paused=1` when the cl
 ?mode=flight&start=final&scenario=gusty&view=chase&t=2026-11-25T17:00:00Z&v=1#s=R1MB...
 ```
 
-The page writes this on pause, on Copy link (the Menu, or the `O` key), and when the tab is hidden. It does not write it per frame. Opening it restores the flight paused at that tick, with the same panel (gyros and compass), camera and light. Unpausing continues the same deterministic flight: the test `test/state-url.test.mjs` sends a C172 and an SR-71 instant through a URL into a fresh WebAssembly instance and gets the fingerprint of the uninterrupted flight.
+The page writes this on pause, on Copy link (the Flight sheet, or the `O` key), and when the tab is hidden. It does not write it per frame. Opening it restores the flight paused at that tick, with the same panel (gyros and compass), camera and light. Unpausing continues the same deterministic flight: the test `test/state-url.test.mjs` sends a C172 and an SR-71 instant through a URL into a fresh WebAssembly instance and gets the fingerprint of the uninterrupted flight.
 
 The fragment never reaches a server. The Worker stores nothing.
 

@@ -43,8 +43,7 @@
   addEventListener("storage", (e) => { if (e.key === KEY || e.key === null) { if (e.newValue) page = e.newValue; else if (page === "on") page = null; apply(); } });
   if (blocked) return apply();
   const sid = Array.from(crypto.getRandomValues(new Uint8Array(12)), (b) => (b % 36).toString(36)).join("");
-  const empty = [...q.keys()].length === 0;
-  const mode = empty ? "home" : (q.get("mode") === "orbit" || q.has("setup") || q.has("warp")) ? "orbit" : (q.get("mode") === "observe" || q.get("mode") === "observer" || ((q.has("place") || q.has("preset")) && q.get("mode") !== "flight")) ? "observe" : q.has("bench") ? "bench" : "flight";
+  const mode = (q.get("mode") === "orbit" || q.has("setup") || q.has("warp")) ? "orbit" : (q.get("mode") === "observe" || q.get("mode") === "observer" || ((q.has("place") || q.has("preset")) && q.get("mode") !== "flight")) ? "observe" : q.has("bench") ? "bench" : "flight";
   const common = { mode, craft: q.get("vehicle") === "sr71" ? "sr71" : "c172", region: (q.get("place") || q.get("preset") || "khpn").slice(0, 16), dev: "?", gpu: "" };
   const r1 = (x) => Math.round(x * 10) / 10, sim = () => W.sim, mark = (n) => P.getEntriesByName(n, "mark")[0]?.startTime ?? 0;
   const tryv = (f, d) => { try { return f(); } catch { return d; } };
@@ -148,6 +147,7 @@
   addEventListener("error", (e) => { if (e instanceof ErrorEvent) err("error", e.message, e.filename && e.filename + ":" + e.lineno + ":" + e.colno); });
   addEventListener("unhandledrejection", (e) => err("rejection", e.reason?.message ?? e.reason, at(e.reason?.stack)));
   addEventListener("sim:gpulost", (e) => err("contextlost", String(e.detail || ""), ""));
+  addEventListener("sim:gpudropped", (e) => err("gpudropped", String(e.detail || ""), ""));
   // Turned away or failed to start: nothing is drawn, so its animation frames are not gradsim's pictures and none is counted.
   addEventListener("sim:fatal", () => { dead = true; if (rafId) { cancelAnimationFrame(rafId); rafId = 0; } H.fill(0); fn = fsum = fmax = o33 = o50 = gaps = 0; });
   addEventListener("sim:fatal", (e) => { const x = e.detail, w = W.WebAssembly; err(w && (x instanceof w.CompileError || x instanceof w.LinkError || x instanceof w.RuntimeError) ? "wasm" : "fatal", x?.message ?? x, at(x?.stack)); });

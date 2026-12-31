@@ -409,6 +409,9 @@ fn hangar(rec: Rec, face: i32, s: f32, h: f32, len: f32, H: f32, T: vec3f, N: ve
   let sheet = vec2f(floor(s / 0.915), floor(h / 4.27));
   o.alb *= 1.0 + 0.13 * (hash21(sheet + fk) - 0.5) * fadeAt(0.915, px);
   o.alb *= 1.0 - 0.30 * stripe((fract(h / 4.27 + 0.5) - 0.5) * 4.27, 0.03, px) - 0.05 * stripe((fract(h / 1.52 + 0.5) - 0.5) * 1.52, 0.10, px);
+  // Five buildings in six wear a second colour: a band along the foot, where trucks and mowers knock it, and a line under the eave.
+  let two = h2(seed, 61.0); let second = select(mix(base * 0.42, vec3f(0.10, 0.13, 0.18), 0.5), base * vec3f(0.50, 0.46, 0.42), two > 0.36);
+  if (two < 0.84) { let top = select(1.25, 2.4, h2(seed, 63.0) > 0.6); o.alb = mix(o.alb, second, max(sat((top - h) / px + 0.5), patchOf(p, vec2f(0.0, H - 1.0), vec2f(len, H - 0.24), px))); }
   // Rain takes the dirt down it from the eave and from every fixing; the foot is splashed, and rusts where the paint has gone.
   let run = vnoise(vec2f(s * 3.1 + fk, h * 0.16)); let wide = vnoise(vec2f(s * 0.55 + fk, h * 0.09 + 3.0));
   o.alb *= vec3f(1.0) - vec3f(0.30, 0.33, 0.37) * smoothstep(0.42, 0.85, run) * (0.35 + 0.65 * exp(-max(H - h, 0.0) / 3.0)) - 0.16 * (wide - 0.4);
@@ -433,7 +436,24 @@ fn hangar(rec: Rec, face: i32, s: f32, h: f32, len: f32, H: f32, T: vec3f, N: ve
       o.emis = roomLit(5, seed, k2, 0.0).rgb * 0.5 * gl;
       o.alb *= 1.0 - 0.3 * patchOf(q, vec2f(-w, 0.35), vec2f(w, 1.02), px) * vnoise(vec2f(s * 5.0, h * 0.5));
     }
+    else if (k < 0.86 && H > 5.0) {                             // a roller door a truck backs up to, its slats, the shade of its hood
+      let w = 1.85; let t = min(4.1, H * 0.62); let d = patchOf(q, vec2f(-w, 0.0), vec2f(w, t), px); let fr = patchOf(q, vec2f(-w - 0.15, 0.0), vec2f(w + 0.15, t + 0.35), px);
+      o.alb = mix(o.alb, base * 0.36, fr); let slat = 1.0 - 0.14 * fadeAt(0.3, px) * step(0.6, fract(h / 0.3));
+      o.alb = mix(o.alb, mix(vec3f(0.30, 0.30, 0.29), base * 0.62, step(0.5, k2)) * slat * (1.0 - 0.6 * smoothstep(0.7, 0.0, t - h)), d);
+      o.alb = mix(o.alb, vec3f(0.02), 0.9 * patchOf(q, vec2f(-w, 0.0), vec2f(w, 0.35), px) * step(k2, 0.4));
+    }
     if (k2 > 0.72 && H > 6.0) { let y = H * 0.72; let lv = patchOf(q, vec2f(-0.8, y), vec2f(0.8, y + 1.1), px); o.alb = mix(o.alb, base * (0.38 + 0.25 * fadeAt(0.14, px) * (step(0.5, fract(h / 0.14)) - 0.5)), lv); }
+  }
+  // The offices along one side of the hall: a strip of glass, or two, over a third to a half of a wall that has no hangar doors.
+  if (!front && len > 24.0 && H > 5.0 && h2(f32(face) + 3.0, seed * 7.0) < 0.5) {
+    let a0 = len * (0.06 + 0.3 * h2(seed, 65.0)); let a1 = a0 + len * (0.30 + 0.22 * h2(seed, 67.0));
+    for (var fl = 0; fl < 2; fl++) {
+      let y = 1.0 + 3.4 * f32(fl); if (y + 2.0 > H - 1.0) { break; }
+      let gl = patchOf(p, vec2f(a0, y), vec2f(a1, y + 1.35), px); let fr = patchOf(p, vec2f(a0 - 0.12, y - 0.12), vec2f(a1 + 0.12, y + 1.47), px);
+      let m = stripe((fract((s - a0) / 1.5 + 0.5) - 0.5) * 1.5, 0.07, px);
+      o.alb = mix(o.alb, vec3f(0.42, 0.42, 0.40), fr); o.alb = mix(o.alb, mix(vec3f(0.022, 0.028, 0.034), vec3f(0.38), m), gl);
+      o.rough = mix(o.rough, 0.08, gl); o.n = normalize(mix(o.n, N, gl)); o.emis = mix(o.emis, roomLit(5, seed, floor((s - a0) / 4.5) + f32(fl) * 9.0, 0.0).rgb * 0.5, gl);
+    }
   }
   if (front && len > 15.0 && H > 4.0) {
     let W = min(66.0, len * 0.74); let D = min(8.6, H * 0.8); let s0 = 0.5 * (len - W);   // (buildings-gen.js hangarDoor)

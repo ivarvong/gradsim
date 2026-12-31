@@ -9,7 +9,7 @@ export default {
   version: 1,
   measured: "counted, 2026-12-24, on the commit that added this file; `was` is 6588ddf, where nothing was drawn until all of it was ready",
   first: {
-    files:    { max: 34, was: 43, unit: "data files", note: "the world, the core, the autopilot; since 31 December the country's index, its coarse tile and the tile the Cessna stands on (1.4 MB over the wire, one more file than the line had), for which a flight can leave its region" },
+    files:    { max: 34, was: 43, unit: "data files", note: "the world and the core; since 31 December the country's index, its coarse tile and the tile the Cessna stands on (1.4 MB over the wire, one more file than the line had), for which a flight can leave its region" },
     fileMB:   { max: 18.3, was: 35.8, unit: "MB as they lie on the disk", note: "the same three, 2.1 MB; the coarse tile, 1.3 of them, goes when the whole country has been made" },
     modules:  { max: 208, was: 211, unit: "JavaScript modules", note: "31 December: country.js and flight-history.js, the ground of a long flight and its log" },
     moduleKB: { max: 1350, was: 1390, unit: "kB, brotli" },

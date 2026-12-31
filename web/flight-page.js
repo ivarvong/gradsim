@@ -4,11 +4,10 @@ import { fieldOf, openCountry } from "./country.js";
 import { createHistory, database } from "./flight-history.js";
 import { loadWorld, runwayEnd, localFrame, relate, finalApproach, approachPlacement, runwayTerms, bearingAndDistance } from "./world.js";
 import { createSky } from "./sky.js";
-import { createAutopilot } from "./autopilot.js";
 import { createSr71Page } from "./sr71-page.js";
 import { loadCoarsePhysics } from "./world/conus.js";
-import { fleet } from "./aircraft/fleet.js";
-import { closeLook, gripPositions, projectGrips, gripAt } from "./aircraft/c172-reach.js";
+import { vehicleOptions, startOptions, weatherOptions, timeOptions, dayTimes, flightAddress } from "./flight-sheet.js";
+import { closeLook, gripPositions, projectGrips, gripAt, lookTargets } from "./aircraft/c172-reach.js";
 import { flightRuntime } from "./aircraft/runtime.js";
 import { trainingLayers, approachGeometry, ilsMonitor, displayTraining } from "./training.js";
 import { pilotCommand } from "./flight-deck.js";
@@ -20,12 +19,13 @@ import { createRadio, APPROACHES, VORS } from "./nav.js";
 import { layoutPanel, createPanel, paletteFor } from "./panel.js";
 
 import { frameTimes, frameProfile } from "./gfx/frametime.js";
-import { VIEWS, viewCamera, defaultView, look, recentre, looksAround, placeTower, cameraFromSnapshot, newCamera } from "./camera.js";
+import { VIEWS, viewCamera, DEFAULT_VIEW, look, recentre, looksAround, placeTower, cameraFromSnapshot, newCamera } from "./camera.js";
 import { createSound } from "./sound.js";
 import { deviceClass } from "./gfx/quality.js";
 import { createGovernor } from "./gfx/governor.js";
+import { watchGraphics } from "./again.js";
+import { IS_SMALLER } from "./lab/hero/fit.js";
 import { createPacer, createRefresh } from "./gfx/pacer.js";
-import { createGyro } from "./gyro.js";
 import { gatherFacts, reportLines, drawReportPanel } from "./gfx/report.js";
 import { createRecorder, watchLongTasks } from "./gfx/recorder.js";
 import { usageSwitch, noticeLine, noticeSeen, showNotice } from "./usage.js";
@@ -41,9 +41,9 @@ import { encodeState, decodeState, readHeader, headerMismatch, mismatchError, pa
 import { createKeyTimeline, keyEvent, advanceKeys, settleKeys, clearKeys, tickTime } from "./keytime.js";
 import { createYoke, stepYoke, YOKES, createHand, stepHand, createAssist, stepAssist, groundLine, ballOf, ASSIST, createKeyHold, stepKeyHold } from "./pilot.js";
 import { readPads, bindingsFor, connectedPads, createBindingScreen } from "./gamepad.js";
-import { pressFor, isHoldKey, holdPairs, heldValues, helpGroups } from "./keys.js";
+import { pressFor, isHoldKey, holdPairs, heldValues, helpGroups, TOUCH } from "./keys.js";
 import { qRefFor, TRIM, createTrimKey, stepTrimKey, trimTap, runwayList, localRunways, assistWanted, SETTING_KEYS, loadChoice, saveChoice, MOUSE,
-  dragTravel, lockTravel, travelToYoke, travelToHand, deviceOf, briefFor, startHint, indicatorRect, drawControls, hudItems, annunciationSlot, handsDefault, handsAfter, touchControls, leverDrag, leverFigure } from "./fly.js";
+  dragTravel, lockTravel, travelToYoke, travelToHand, deviceOf, hintsFor, dueHint, startHint, indicatorRect, drawControls, hudItems, annunciationSlot, handsDefault, handsAfter, touchControls, leverDrag, leverFigure } from "./fly.js";
 import { checkCockpitSight, primaryBounds, dialsOnScreen } from "./aircraft/c172-sight.js";
 import { createHead, stepHead, headTouchdown, headCrash, applyHead, createChase, stepChase, gradeLanding } from "./feel.js";
 import { createCheckride } from "./checkride/page.js";
@@ -55,7 +55,7 @@ const KT = 0.514444, FT = 0.3048, DEG = Math.PI / 180;
 // about 62 kt and a 3-degree descent hands off for the first seconds in this simulator (CALIBRATED by flying it, not
 // from a handbook; the c172 branch's model holds 62 kt where the old one held 70: flaps are the pilot's to lower).
 const FINAL = { distance: 1852, speed: 70 * KT, throttle: 0.25, trim: 0.2 };
-let wxFlight = null;       // the link's weather (web/wx/flight.js): its scenario lines and briefing
+let wxFlight = null;       // the link's weather (web/wx/flight.js): its scenario lines and its report
 /** The Cessna's scenario text: the preset's, with the weather's lines when the link has weather. */
 const scenarioText = (id) => { const t = SCENARIOS.find((sc) => sc.id === id)?.text ?? ""; return wxFlight ? wxFlight.scenario(t) : t; };
 let PLACES = null;         // { runway, final }: spawn places filled from the world manifest
@@ -121,12 +121,11 @@ const feel = { head: createHead(), chase: createChase(), motion: readNumber(SETT
   wall: 0, tick: -1, air: 0, wasGround: null, status: 0, vs: 0, lastTouch: -1e9, bounces: 0, crashAt: 0, cardUntil: 0, card: null, paved: true };
 sound.volume(readNumber(SETTING_KEYS.volume, 0.7)); sound.mute(loadChoice(store, SETTING_KEYS.mute) === true);
 function paintFeel() {
-  $("muteBtn").textContent = sound.mute() ? "Sound off" : "Sound on"; $("muteBtn").classList.toggle("on", !sound.mute());
-  $("volume").value = String(Math.round(sound.volume() * 100));
-  $("motionBtn").textContent = "Camera motion: " + (feel.motion >= 1 ? "full" : feel.motion > 0 ? "reduced" : "off"); $("motionBtn").classList.toggle("on", feel.motion > 0);
+  $("volume").value = String(sound.mute() ? 0 : Math.round(sound.volume() * 100));
+  $("motion").value = String(feel.motion >= 1 ? 1 : feel.motion > 0 ? 0.5 : 0);
 }
 function setMotion(m) { feel.motion = m; keep(SETTING_KEYS.motion, m); paintFeel(); ensureFrame(); }
-/** The pilot's height and seat-to-eye height, cm, as typed in the menu and kept on this device; null: not said, today's design
+/** The pilot's height and seat-to-eye height, cm, as typed in Settings and kept on this device; null: not said, today's design
  * eye. They move the Cessna's seat and the eye with it (camera.js pilotFraming). The SR-71's seat is taken to be raised or
  * lowered until the eye is at the cockpit's design point, whoever sits in it. */
 const pilotSet = { height: parseHeight(readText(SETTING_KEYS.pilotHeight)), sitting: parseSitting(readText(SETTING_KEYS.pilotSitting)) };
@@ -145,8 +144,10 @@ function paintPilot(refused = null) {
   $("pilotSection").hidden = VISUAL !== "c172";
   for (const [id, what] of [["pilotHeight", "height"], ["pilotSitting", "sitting"]]) if (refused !== what) $(id).value = pilotSet[what] === null ? "" : `${pilotSet[what]} cm`;
   const { height, sitting } = pilotSet, p = pilotEye(height, sitting), cm = (v) => `${Math.abs(v * 100).toFixed(0)} cm`;
+  $("sittingLine").hidden = height === null && sitting === null;      // asked only of someone who has said how tall they are
+  $("pilotNote").hidden = !refused && $("sittingLine").hidden;
   $("pilotNote").textContent = refused === "height" ? "Type a height like 6'4\" or 193 cm." : refused === "sitting" ? "Type the distance from a hard seat to the corner of your eye, like 34 in or 87 cm."
-    : height === null && sitting === null ? "The view is an average man's. Give your height and the seat and your eye move to where yours would be."
+    : height === null && sitting === null ? ""
     : `Eye ${cm(p.up)} ${p.up < 0 ? "lower" : "higher"} and ${cm(p.aft)} ${p.aft < 0 ? "forward" : "back"} from an average man's.`;
 }
 /** The result card (index.html #result): a landing's verdict or the end of the flight, large enough to read at a glance. */
@@ -196,7 +197,7 @@ function feelFrame(s) {
     if (mode === "live") {
       $("msg").style.display = "none"; feel.crashAt = now + 1100;
       feel.crash = { title: core.statusLabel(s.status), level: "poor", big: `${Math.round(s.ground_speed / KT)} kt  ·  ${Math.round(Math.abs(feel.vs) / FT * 60)} ft/min down`,
-        lines: [hands === "touch" ? "Reset in the menu flies again; Replay watches it back" : "R: fly again  ·  P: watch it back"] };
+        lines: [hands === "touch" ? "Flight, then Start over flies again; Replay watches it back" : "R: fly again  ·  P: watch it back"] };
     }
   }
   feel.status = s.status;
@@ -210,16 +211,16 @@ function feelFrame(s) {
   else { view.chase = null; feel.chase.heading = null; }
 }
 // Controllers (gamepad.js): every connected device is read each frame through its bindings, which are loaded when a
-// device is plugged in or pulled out and changed on the binding screen in the menu.
+// device is plugged in or pulled out and changed on the Controls sheet.
 const getPads = () => { try { return navigator.getGamepads?.() ?? []; } catch { return []; } };
-let padBindings = {}, padPrev = null, padNow = null, padAt = 0, bindScreen = null, bindTimer = 0, pausePoll = 0;
+let padBindings = {}, padPrev = null, padNow = null, padAt = 0, pausePoll = 0;
 function refreshPads() { padBindings = bindingsFor(store, getPads()); bindScreen?.refresh(); armPausePoll(); }
 addEventListener("gamepadconnected", (e) => {
   refreshPads(); sawInput("pad");
   say((e.gamepad.mapping === "standard" ? "GAMEPAD" : "CONTROLLER") + " CONNECTED: BINDINGS IN THE MENU");
 });
 addEventListener("gamepaddisconnected", () => refreshPads());
-/** One sample of the controllers (gamepad.js readPads); a button's press does what its key does. Not while the menu is open: a press there is for the binding screen. */
+/** One sample of the controllers (gamepad.js readPads); a button's press does what its key does. Not while a sheet is open: a press there is for the binding screen. */
 function pollPads() {
   padAt = performance.now();
   padNow = readPads(getPads(), padBindings, padPrev);
@@ -227,7 +228,7 @@ function pollPads() {
   if (modelSeat && (padNow.pressed.length || padNow.held.brakes || padNow.moved.throttle ||
       Object.values(padNow.rates).some(Boolean) || Object.entries(padNow.axes).some(([k, v]) => k !== "throttle" && v))) humanSeat();
   if (padNow.pressed.length) sawInput("pad");
-  if (core && !menuOpen()) for (const name of padNow.pressed) PAD_ACTIONS[name]?.();
+  if (core && !helpOpen()) for (const name of padNow.pressed) PAD_ACTIONS[name]?.();
   return padNow;
 }
 /** A paused flight draws no frames, so nothing would read the controller's pause button: read it slowly meanwhile. */
@@ -259,11 +260,13 @@ const keyHoldIsOn = () => holdSet.session ?? holdSet.stored ?? true;
 function toggleKeyHold() {
   const on = !keyHoldIsOn();
   holdSet.session = null; holdSet.stored = on; saveChoice(store, SETTING_KEYS.keyHold, on);
-  say(on ? "ATTITUDE HOLD ON: LET GO AND IT STAYS" : "ATTITUDE HOLD OFF: THE YOKE CENTRES", "info", "keyhold"); paintControls(); ensureFrame();
+  say(on ? "ATTITUDE HOLD ON: LET GO AND IT STAYS" : "ATTITUDE HOLD OFF: THE YOKE CENTRES", "info", "keyhold"); paintBrake(); ensureFrame();
 }
 let trimBtn = 0;                     // the touch rocker held: -1 nose down, 1 nose up
 let parking = false;
 let runways = [];                    // fly.js runwayList: built once per world, for the auto-rudder's centreline
+let aboardFields = null;              // with `airport=`: the region's airports and the one the flight starts from, for the programs aboard
+let startField = null;                // the airport of the country this flight starts from (`airport=`), for the Flight sheet: { id, name, runway }
 let startName = "";                  // the runway end the flight starts on or approaches, for the hints
 const mouse = { want: loadChoice(store, SETTING_KEYS.mouseYoke) === true, locked: false, pos: { x: 0, y: 0 } };
 // The auto-rudder: `session` is sim.assist's word for this page load, `stored` the pilot's own choice on this device.
@@ -274,34 +277,24 @@ const assistIsOn = () => assistWanted({ session: assistSet.session, stored: assi
 function toggleAssist() {
   const on = !assistIsOn();
   assistSet.session = null; assistSet.stored = on; saveChoice(store, SETTING_KEYS.assist, on);
-  assistSay = ++assistSeq; paintControls(); ensureFrame();
+  assistSay = ++assistSeq; paintBrake(); ensureFrame();
 }
-// The runway's lights by day (lab/hero/renderer.js runwayLightsByDay): off, as an airport has them in good visibility, unless the
-// pilot asks for them. The pilot's choice is kept on this device; sim.runwayLights is for this page load only.
-let runwayLights = loadChoice(store, SETTING_KEYS.runwayLights) === true;
-function setRunwayLights(on, keep) {
+// The runway's lights by day (lab/hero/renderer.js runwayLightsByDay): off, as an airport has them in good visibility. For checks: sim.runwayLights.
+let runwayLights = false;
+function setRunwayLights(on) {
   runwayLights = !!on;
-  if (keep) saveChoice(store, SETTING_KEYS.runwayLights, runwayLights);
   if (renderer?.runwayLightsByDay) runwayLights = !!renderer.runwayLightsByDay(runwayLights);
-  $("rwyLightsBtn").textContent = runwayLights ? "Runway lights by day: on" : "Runway lights by day: off"; $("rwyLightsBtn").classList.toggle("on", runwayLights);
   ensureFrame();
   return runwayLights;
 }
-function setParking(on) { parking = on; if (!on && hands === "keys") say("PARK BRAKE OFF", "info", "park"); paintControls(); ensureFrame(); }
+function setParking(on) { parking = on; if (!on && hands === "keys") say("PARK BRAKE OFF", "info", "park"); paintBrake(); ensureFrame(); }
 const deviceNow = () => deviceOf({ stick: (padNow ?? pollPads()).has.stick, locked: mouse.locked, coarse: matchMedia("(pointer: coarse)").matches });
-/** The menu's Controls buttons and the brake button, as the state is. */
-function paintControls() {
-  const on = assistIsOn();
-  $("assistBtn").textContent = on ? "Auto-rudder on" : "Auto-rudder off"; $("assistBtn").classList.toggle("on", on);
-  $("parkBtn").textContent = parking ? "Parking brake on" : "Parking brake off"; $("parkBtn").classList.toggle("on", parking);
-  $("holdBtn").textContent = keyHoldIsOn() ? "Attitude hold (keys) on" : "Attitude hold (keys) off"; $("holdBtn").classList.toggle("on", keyHoldIsOn());
-  $("mouseBtn").textContent = mouse.locked ? "Mouse yoke on" : mouse.want ? "Mouse yoke on: click the view" : "Mouse yoke off"; $("mouseBtn").classList.toggle("on", mouse.want);
-  $("brake").textContent = parking ? "PARK" : "BRAKE"; $("brake").classList.toggle("on", brakeHeld || parking);
-}
+/** The brake button, as the state is: a parking brake set with the keys shows on it, and pressing it lets that off. */
+function paintBrake() { $("brake").textContent = parking ? "PARK" : "BRAKE"; $("brake").classList.toggle("on", brakeHeld || parking); }
 // Mouse yoke (fly.js lockTravel): with the pointer locked the mouse moves the yoke, which stays where it is put; a
 // click centres it. The setting is the pilot's and is kept; Escape only lets the mouse go, and the next click on the
-// view takes it again. Backspace or the menu turns the setting off.
-function setMouseWant(on) { mouse.want = on; saveChoice(store, SETTING_KEYS.mouseYoke, on); paintControls(); }
+// view takes it again. Backspace turns the setting off.
+function setMouseWant(on) { mouse.want = on; saveChoice(store, SETTING_KEYS.mouseYoke, on); paintBrake(); }
 function lockMouse() {
   try { const asked = canvas.requestPointerLock?.(); asked?.catch?.(() => say("MOUSE YOKE: CLICK THE VIEW")); }
   catch { say("MOUSE YOKE: THE BROWSER REFUSED THE MOUSE", "caution"); }
@@ -312,7 +305,7 @@ function toggleMouseYoke() {
 }
 document.addEventListener("pointerlockchange", () => {
   mouse.locked = document.pointerLockElement === canvas; mouse.pos = { x: 0, y: 0 };
-  paintControls(); ensureFrame();
+  paintBrake(); ensureFrame();
   if (mouse.locked) say("MOUSE YOKE: CLICK CENTRES, BACKSPACE OFF");
 });
 document.addEventListener("mousemove", (e) => { if (mouse.locked) mouse.pos = lockTravel(mouse.pos, e.movementX || 0, e.movementY || 0); });
@@ -329,11 +322,10 @@ const cab = { flaps: 0, mixture: 1, heat: 0, mags: "both", fuel: "both", startUn
 const MAGS = ["both", "left", "right", "off"], FUELS = ["both", "left", "right", "off"];
 const nextOf = (list, v) => list[(list.indexOf(v) + 1) % list.length];
 const flapStep = (d) => {
-  cab.flaps = Math.max(0, Math.min(3, cab.flaps + d)); paintCockpit();
+  cab.flaps = Math.max(0, Math.min(3, cab.flaps + d)); syncControls(true);
   // No selector on the screen to show it: said once, at the top edge.
   if (hands === "keys") say(cab.flaps ? `FLAPS ${[0, 10, 20, 30][cab.flaps]}` : "FLAPS UP", "info", "flaps");
 };
-const cycleMix = () => { cab.mixture = cab.mixture > 0.95 ? 0.85 : cab.mixture > 0.8 ? 0.7 : 1; paintCockpit(); };
 /** Standing on the wheels, whole, the propeller stopped, and room in a tank: then the truck can come (the core looks again). */
 function canFuel() {
   if (!core || VISUAL !== "c172" || mode !== "live" || !core.settable.includes("fuel.left")) return false;
@@ -349,13 +341,6 @@ function fillTanks() {
   $("fillTanks").hidden = true; noteFlight(); ensureFrame();
   say("Both tanks full, 40 usable gallons. Mixture rich, magnetos both, then start.");
 }
-function paintCockpit() {
-  $("flapUp").textContent = "Flap↑"; $("flapDn").textContent = "Flap↓"; $("flapDn").title = `lever at ${[0, 10, 20, 30][cab.flaps]} deg`;
-  $("heat").classList.toggle("on", cab.heat > 0); $("mix").textContent = cab.mixture >= 0.995 ? "Rich" : cab.mixture < 0.05 ? "Cut" : `Mix ${Math.round(cab.mixture * 100)}`;
-  $("mags").textContent = cab.startUntil > performance.now() ? "START" : "Mag " + { both: "B", left: "L", right: "R", off: "Off" }[cab.mags];
-  $("fuel").textContent = "Fuel " + { both: "B", left: "L", right: "R", off: "Off" }[cab.fuel];
-  $("mHeat").classList.toggle("on", cab.heat > 0);
-}
 
 /** One hour later in the day, inside the baked DE440's span (sky.js): past its end the clock cannot show the day. */
 function advanceTime() {
@@ -363,7 +348,7 @@ function advanceTime() {
     const next = new Date(epoch.getTime() + core.get("tick") / core.schema.tick_hz * 1000 + (skyShift + 1) * 3600000);
     if (!sky.covers(next)) { showMsg("The ephemeris ends " + sky.to.toISOString().slice(0, 10) + ".\nThe clock stays inside it."); return; }
   }
-  skyShift += 1; timeTouched = true; renderer?.snap(); noteFlight();
+  skyShift += 1; timeTouched = true; timeName = "set"; renderer?.snap(); noteFlight();
 }
 // What each key that acts once per press does, by the action names of the key table (keys.js KEYS): the handler below
 // looks a key up there and calls its action here with the row's argument and whether Shift is down. The help sheet is
@@ -386,11 +371,10 @@ const KEY_ACTIONS = {
     Object.assign(view, view.pinned ? { yaw, pitch: -14 * DEG } : FRAMING[VISUAL].rest);
     ensureFrame();
   },
-  layer(i) { if (renderer?.layers()[i]) toggleLayer(i); },
   pause() { if (briefShown) { closeBrief(); setPaused(false); } else setPaused(!paused); },
-  menu() { openMenu(!menuOpen()); },
-  help() { openHelp(!helpOpen()); },
-  escape() { if (helpOpen()) openHelp(false); else if (menuOpen()) openMenu(false); else if (focusName) selectLook(null); },
+  menu() { showSheet(sheet === "menu" ? null : "menu"); },
+  help() { showSheet(helpOpen() ? null : "help"); },
+  escape() { if (sheet) showSheet(null); else if (focusName) selectLook(null); },
   instruments() { setInstruments(!instrumentsOn); },
   altimeter(d) { nudgeSetting(d); },
   // The seat view's own adjustments (camera.js SEAT_VIEW): the seat's height, a lean towards the panel, the zoom.
@@ -402,9 +386,9 @@ const KEY_ACTIONS = {
   mouseYoke() { toggleMouseYoke(); },
   parkingBrake() { setParking(!parking); },
   flaps(d) { if (!sr71) flapStep(d); },
-  carbHeat() { cab.heat = cab.heat ? 0 : 1; paintCockpit(); },
-  magnetos() { cab.mags = nextOf(MAGS, cab.mags); paintCockpit(); },
-  fuel() { cab.fuel = nextOf(FUELS, cab.fuel); paintCockpit(); },
+  carbHeat() { cab.heat = cab.heat ? 0 : 1; syncControls(true); },
+  magnetos() { cab.mags = nextOf(MAGS, cab.mags); syncControls(true); },
+  fuel() { cab.fuel = nextOf(FUELS, cab.fuel); syncControls(true); },
   cageDg() { panelCfg.cageDg = true; },
   // The nav radio: the mode (VOR, ILS, GPS), the tuned station, the OBS (Shift: ten degrees), a GPS direct-to.
   navMode(_, shift) { radio.mode(shift ? -1 : 1); },
@@ -423,6 +407,7 @@ const PAD_ACTIONS = {
 addEventListener("keydown", (e) => {
   sound.resume();
   if (e.target instanceof HTMLTextAreaElement || (e.target instanceof HTMLInputElement && e.target.type === "range")) return;
+  if (/^(SELECT|SUMMARY|A)$/.test(e.target?.tagName) && e.code !== "Escape") return;   // a sheet's list, fold or link has its own keys
   // The browser's own shortcuts (reload, find, back) are not the aircraft's.
   // (macOS sends no keyup for a key let go while Command is down: with Command, nothing is held any more.)
   if (e.metaKey) dropKeys();
@@ -460,14 +445,14 @@ document.addEventListener("visibilitychange", () => { if (document.visibilitySta
 function dropPointers() {
   releaseGrip();
   stick.id = null; stick.x = stick.y = 0; lever.id = null; head.id = null; head.held = false;
-  if (brakeHeld || trimBtn) { brakeHeld = brakeTap = false; trimBtn = 0; paintControls(); }
+  if (brakeHeld || trimBtn) { brakeHeld = brakeTap = false; trimBtn = 0; paintBrake(); }
 }
 addEventListener("blur", dropPointers);
 addEventListener("pagehide", dropPointers);
 document.addEventListener("visibilitychange", () => { if (document.visibilityState === "hidden") dropPointers(); });
 
 // A temporary optical look. Preserve seat, personal zoom and pinned head position.
-let focusName = null, focusPose = null, returnView = null, grips = [], grasp = null;
+let focusName = null, focusPose = null, returnView = null, grips = [], grasp = null, tapped = null;
 function selectLook(name) {
   if (VISUAL !== "c172" || sr71) return;
   if (mouse.locked) document.exitPointerLock();
@@ -477,9 +462,10 @@ function selectLook(name) {
     returnView = view.mode;
     view.mode = "cockpit";
   }
+  tapped = null;
   focusName = name === focusName ? null : name;
   if (!focusName && returnView) {
-    view.mode = viewChosen ? returnView : layoutView();
+    view.mode = returnView;
     returnView = null;
   }
   showView();
@@ -492,7 +478,7 @@ function releaseGrip() {
   $("gripHint").hidden = true;
 }
 function hitGrip(e) {
-  if (!focusName || mode !== "live" || menuOpen() || helpOpen() || briefShown || pose) return null;
+  if (!focusName || mode !== "live" || sheet || pose) return null;
   const id = gripAt(grips, e.clientX, e.clientY, e.pointerType !== "mouse");
   return id === "navStation" && radio.state.mode === 2 ? null : id;
 }
@@ -533,7 +519,7 @@ function turnDial(id, steps) {
   else if (id === "navStation") radio.step(steps % (radio.state.mode === 1 ? APPROACHES.length : VORS.length));
 }
 function moveGrip(e) {
-  if (mode !== "live" || modelSeat || menuOpen() || helpOpen()) return releaseGrip();
+  if (mode !== "live" || modelSeat || sheet) return releaseGrip();
   const { id, start, y, x } = grasp, dy = y - e.clientY;
   if (!grasp.moved && Math.hypot(dy, x - e.clientX) < 4) return;
   grasp.moved = true;
@@ -549,7 +535,7 @@ function moveGrip(e) {
     turnDial(id, steps - grasp.steps);
     grasp.steps = steps;
   }
-  paintCockpit(); hintGrip(id, e); ensureFrame();
+  syncControls(true); hintGrip(id, e); ensureFrame();
 }
 // Trackpads send many tiny pixel deltas for a single detent.
 let scrollDial = null, scrollPixels = 0, scrollTime = 0;
@@ -574,8 +560,12 @@ const onLever = (x, y) => { const r = leverRect(); return hands === "touch" && x
 canvas.addEventListener("pointerdown", (e) => {
   sound.resume();
   canvas.setPointerCapture(e.pointerId);
-  if (menuOpen()) { openMenu(false); return; }
-  if (helpOpen()) { openHelp(false); return; }
+  // A sheet is up: a touch beside it closes it. The one a flight waits under stays until Fly; with no pilot to press it
+  // (holdForBrief: a script's page does not wait) the touch closes it and flies.
+  if (briefHeld) { showSheet(null); return; }
+  if (briefShown) closeBrief();
+  else if (sheet) { showSheet(null); return; }
+  tapped = !modelSeat && e.button !== 2 && onPanel(e) ? { id: e.pointerId, x: e.clientX, y: e.clientY, at: performance.now() } : null;
   // Mouse yoke: a click centres the yoke; with the setting on and the mouse free, a left click on the view takes it.
   if (mouse.locked) { mouse.pos = { x: 0, y: 0 }; return; }
   if (focusName && (hitGrip(e) || !onLever(e.clientX, e.clientY))) {
@@ -588,7 +578,6 @@ canvas.addEventListener("pointerdown", (e) => {
   else if (head.id === null && (e.button === 2 || looksAround(view.mode, e.clientY, layout.cy))) {
     head.id = e.pointerId; head.x = e.clientX; head.y = e.clientY; head.held = true;
     const now = performance.now();
-    if (now - head.lastTap < 300) gyro.recentre();
     if (now - head.lastTap < 300) Object.assign(view, view.mode === "chase" ? { yaw: 0, height: FRAMING[VISUAL].height } : FRAMING[VISUAL].rest);
     head.lastTap = now;
   }
@@ -603,6 +592,16 @@ canvas.addEventListener("pointermove", (e) => {
   if (e.pointerId === head.id) { Object.assign(view, look(view, e.clientX - head.x, e.clientY - head.y)); head.x = e.clientX; head.y = e.clientY; }
   if (e.pointerId === stick.id) Object.assign(stick, dragTravel(e.clientX - stick.ox, e.clientY - stick.oy));
 });
+/** Over the instrument panel in the Cessna's seat, on none of its grips and none of the page's own controls. */
+const onPanel = (e) => !sr71 && VISUAL === "c172" && view.mode === "cockpit" && mode === "live" && !mouse.want && !(view.pinned && !focusName)
+  && !onLever(e.clientX, e.clientY) && !hitGrip(e) && (focusName || e.clientY > layout.sill);
+/** A tap on the panel comes closer to the part of it that was tapped (F2 to F4 do the same); a drag there flies, as anywhere. */
+function tapPanel(e) {
+  const tap = tapped; tapped = null;
+  if (e.type !== "pointerup" || tap?.id !== e.pointerId || performance.now() - tap.at > 300 || Math.hypot(e.clientX - tap.x, e.clientY - tap.y) > 8) return;
+  const near = projectGrips(lookTargets, camera, viewCam, W, layout.cy, F).map((t) => [t.id, Math.hypot(t.x - e.clientX, t.y - e.clientY)]).sort((a, b) => a[1] - b[1])[0][0];
+  if (near !== focusName) selectLook(near);
+}
 const release = (e) => {
   if (grasp?.pointer === e.pointerId) {
     if (e.type === "pointerup" && !grasp.moved && mode === "live" && !modelSeat && ["carbHeat", "cageDg"].includes(grasp.id)) KEY_ACTIONS[grasp.id]();
@@ -612,6 +611,7 @@ const release = (e) => {
   if (e.pointerId === lever.id) { lever.id = null; ensureFrame(); }
   if (e.pointerId === head.id) { head.id = null; head.held = false; }
   if (e.pointerId === stick.id) { stick.id = null; stick.x = stick.y = 0; }
+  if (tapped) tapPanel(e);
 };
 canvas.addEventListener("pointerup", release);
 canvas.addEventListener("pointercancel", release);
@@ -624,111 +624,129 @@ const press = (id, down, up) => {
   if (up) for (const ev of ["pointerup", "pointercancel", "pointerleave"]) b.addEventListener(ev, () => up(b));
 };
 // The brake button: held, it brakes; pressed with the parking brake set, it lets the parking brake off.
-press("brake", () => { if (parking) parking = false; brakeHeld = brakeTap = true; paintControls(); }, () => { brakeHeld = false; paintControls(); });
+press("brake", () => { if (parking) parking = false; brakeHeld = brakeTap = true; paintBrake(); }, () => { brakeHeld = false; paintBrake(); });
 // The trim rocker: a tap is a step, held it runs the wheel (fly.js TRIM), as the [ and ] keys do.
 press("trimUp", () => { nudgeTrim(trimTap(1)); trimBtn = 1; }, () => { if (trimBtn === 1) trimBtn = 0; });
-press("flapUp", () => flapStep(-1));
-press("flapDn", () => flapStep(1));
-press("heat", () => { cab.heat = cab.heat ? 0 : 1; paintCockpit(); });
-press("mix", () => cycleMix());
-press("mags", () => { cab.mags = nextOf(MAGS, cab.mags); paintCockpit(); });
-press("fuel", () => { cab.fuel = nextOf(FUELS, cab.fuel); paintCockpit(); });
 press("trimDn", () => { nudgeTrim(trimTap(-1)); trimBtn = -1; }, () => { if (trimBtn === -1) trimBtn = 0; });
-press("ap", () => toggleAutopilot());
-press("pause", () => setPaused(!paused));
-press("menuBtn", () => openMenu(!menuOpen()));
-// Menu items act on release (click), so a scroll of the menu does not press them.
+press("pause", () => KEY_ACTIONS.pause());
+press("menuBtn", () => KEY_ACTIONS.menu());
+press("programsBtn", () => showSheet(sheet === "programs" ? null : "programs"));
+// A sheet's items act on release (click), so a scroll of it does not press them.
 const tap = (id, f) => $(id).addEventListener("click", (e) => { e.preventDefault(); f($(id)); });
-tap("resume", () => openMenu(false));
-tap("reset", () => { reset(); noteFlight(); openMenu(false); });
-tap("replay", () => { startReplay(); openMenu(false); });
 tap("fillTanks", fillTanks);
-tap("log", () => { openMenu(false); showLog(); });
-tap("time", () => advanceTime());
-// Copy link (the menu, or O): the URL of this instant. The query is the scene; the fragment is the flight (state-url.js).
+// Copy link (the Flight sheet, or O): the URL of this instant. The query is the scene; the fragment is the flight (state-url.js).
 async function copyLink() {
-  noteFlight(true);
-  try { await navigator.clipboard.writeText(location.href); showMsg(location.hash ? "Link to this instant copied.\nIt opens paused, here." : "Link copied."); }
+  noteFlight(!briefShown);   // before the first tick it is the flight as chosen; after it, this instant, which opens paused
+  try { await navigator.clipboard.writeText(location.href); say("LINK COPIED", "info", "link"); $("share").textContent = "Link copied"; setTimeout(() => { $("share").textContent = "Copy link"; }, 2500); }
   catch { showMsg(location.href); }
 }
 tap("share", () => copyLink());
 // The tab going away is the other moment worth keeping: the address then names where the flight was.
 document.addEventListener("visibilitychange", () => { if (document.visibilityState === "hidden") noteFlight(true); });
-tap("modes", () => { location.assign(location.pathname); });
-tap("where", () => { switchStart(); openMenu(false); });
-tap("toRunway", () => { startAt("runway"); openMenu(false); });
-for (const kind of ["downwind", "power180", "ils"]) tap(`start-${kind}`, () => { startAt(kind); openMenu(false); });
-tap("toFinal", () => { startAt("final"); openMenu(false); });
-tap("pauseBtn", () => { openMenu(false); KEY_ACTIONS.pause(); });
-tap("helpBtn", () => openHelp(true));
-tap("helpClose", () => openHelp(false));
-tap("assistBtn", () => toggleAssist());
-tap("holdBtn", () => toggleKeyHold());
-tap("muteBtn", () => { sound.resume(); sound.mute(!sound.mute()); saveChoice(store, SETTING_KEYS.mute, sound.mute()); paintFeel(); });
-tap("motionBtn", () => setMotion(feel.motion >= 1 ? 0.5 : feel.motion > 0 ? 0 : 1));
-$("volume").addEventListener("input", () => { sound.resume(); sound.volume(Number($("volume").value) / 100); keep(SETTING_KEYS.volume, sound.volume()); if (sound.mute() && sound.volume() > 0) { sound.mute(false); saveChoice(store, SETTING_KEYS.mute, false); } paintFeel(); });
+tap("settingsBtn", () => showSheet("settings"));
+tap("settingsDone", () => showSheet("menu"));
+tap("helpBtn", () => showSheet("help"));
+tap("helpClose", () => showSheet("settings"));
+$("volume").addEventListener("input", () => {
+  sound.resume(); const v = Number($("volume").value) / 100;
+  if (v > 0) { sound.volume(v); keep(SETTING_KEYS.volume, v); }      // all the way left is silent, and keeps the level it had
+  if (sound.mute() !== (v === 0)) { sound.mute(v === 0); saveChoice(store, SETTING_KEYS.mute, v === 0); }
+});
+/** A list on a sheet: `f` gets what was chosen, and the keys are the flight's again at once. */
+const choose = (id, f) => $(id).addEventListener("change", () => { $(id).blur?.(); f($(id).value); });
+choose("motion", (v) => setMotion(Number(v)));
+choose("view", (v) => setView(v));
 for (const [id, what] of [["pilotHeight", "height"], ["pilotSitting", "sitting"]]) {
   $(id).addEventListener("change", () => setPilot(what, $(id).value));
   // What is typed here flies nothing: the page takes its keys from the window.
   for (const type of ["keydown", "keyup"]) $(id).addEventListener(type, (e) => { if (e.key !== "Escape") e.stopPropagation?.(); if (type === "keydown" && e.key === "Enter") setPilot(what, $(id).value); });
 }
-tap("rwyLightsBtn", () => setRunwayLights(!runwayLights, true));
-tap("parkBtn", () => setParking(!parking));
-tap("mouseBtn", () => { openMenu(false); toggleMouseYoke(); });
-tap("instBtn", () => setInstruments(!instrumentsOn));
-tap("mFlapUp", () => flapStep(-1));
-tap("mFlapDn", () => flapStep(1));
-tap("mRich", () => { cab.mixture = 1; paintCockpit(); });
-tap("mCut", () => { cab.mixture = 0; paintCockpit(); });
-tap("mStart", () => { cab.startUntil = performance.now() + 2000; paintCockpit(); setTimeout(paintCockpit, 2100); });
-tap("mMags", () => { cab.mags = nextOf(MAGS, cab.mags); paintCockpit(); });
-tap("mFuel", () => { cab.fuel = nextOf(FUELS, cab.fuel); paintCockpit(); });
-tap("mHeat", () => { cab.heat = cab.heat ? 0 : 1; paintCockpit(); });
-// Scenario presets (scene.js SCENARIOS; `?scenario=<id>`): weather, the day and a failure, for the next flight.
-let scenarioId = "calm", flightWind = null;
-function buildScenarioMenu() {
-  $("scenarios").replaceChildren(...SCENARIOS.map((sc) => {
-    const b = document.createElement("button");
-    b.textContent = sc.label; b.classList.toggle("on", sc.id === scenarioId);
-    b.addEventListener("click", (e) => { e.preventDefault(); scenarioId = sc.id; buildScenarioMenu(); reset(); noteFlight(); openMenu(false); });
-    return b;
+// ---- The Flight sheet: what is flown, from where, in what air and light (flight-sheet.js) ------------------------------
+let scenarioId = "calm", flightWind = null, timeName = "now", staged = {};
+const fill = (select, options, value) => {
+  select.replaceChildren(...options.map(([v, words]) => { const o = document.createElement("option"); o.value = v; o.textContent = words; return o; }));
+  select.value = value;
+};
+/** The weather the flight has from its link or a report: a preset's id, "KHPN@hour", "record", or null. */
+const linkedWeather = () => (wxFlight?.record ? flightScene.wx ?? "record" : null);
+function paintFlight() {
+  if (!core || !flightScene) return;
+  const wx = linkedWeather(), place = flightScene.place ?? flightCatalog.defaultPlace;
+  $("vehicleLine").hidden = $("weatherLine").hidden = false;
+  fill($("vehicle"), vehicleOptions(), staged.vehicle ?? runtime.vehicle);
+  fill($("start"), startOptions(flightCatalog, runtime.vehicle, place, where, { field: startField }), staged.start ?? `${startField ? "@" + startField.id : place}/${where}`);
+  $("weatherLine").hidden = !runtime.aircraft.weather; $("weatherReport").hidden = !wxFlight?.briefing?.shown;
+  fill($("weather"), weatherOptions(scenarioId, wx), staged.weather ?? (wx ? "wx:" + wx : scenarioId));
+  fill($("time"), timeOptions(timeName === "set" ? simDate(core.snapshot()).getTime() : null), timeName);
+  // In flight a choice is only set out: the flight goes on until the button is pressed.
+  const other = Object.keys(staged).length > 0;
+  $("reset").textContent = other ? "Fly this instead" : "Start over"; $("reset").classList.toggle("primary", other);
+}
+/** Before the first tick a choice is made at once: here when only the start or the air changes, by its address for anything else. In flight it waits. */
+function pick(what, value) {
+  staged[what] = value;
+  if (briefShown) flyStaged(); else paintFlight();
+}
+function flyStaged() {
+  const choice = staged, [place, start] = (choice.start ?? "").split("/"), wx = linkedWeather(); staged = {};
+  const here = !choice.vehicle && (!place || place === (startField ? "@" + startField.id : flightScene.place ?? flightCatalog.defaultPlace)) && !(choice.weather && (wx || choice.weather.startsWith("wx:")));
+  if (!here) { location.assign(location.pathname + flightAddress({ ...sceneNow(), time: timeName === "now" ? null : new URLSearchParams(location.search).get("t") }, choice, flightCatalog)); return; }
+  if (start) where = start;
+  if (choice.weather) scenarioId = choice.weather;
+  const waits = briefShown;
+  reset(null, waits); noteFlight(false);
+  if (waits) { paintFlight(); ensureFrame(); } else { showSheet(null); setPaused(false); hintStart(); }
+}
+for (const what of ["vehicle", "start", "weather"]) choose(what, (v) => pick(what, v));
+choose("time", (v) => {
+  timeName = v;
+  const now = Date.now(), ticked = epoch.getTime() + core.get("tick") / core.schema.tick_hz * 1000, s = core.snapshot();
+  const want = v === "now" ? now : dayTimes(simDate(s).getTime(), s.lon / DEG, (ms) => sky.at(new Date(ms), s.lat / DEG, s.lon / DEG, s.altitude).sun.altitude)[v];
+  if (want === undefined) return;
+  timeTouched = v !== "now"; skyShift = (want - ticked) / 3600000; renderer?.snap(); noteFlight(); ensureFrame();
+});
+tap("reset", () => { if (Object.keys(staged).length) return flyStaged(); reset(); noteFlight(); showSheet(null); setPaused(false); });
+tap("replay", () => { startReplay(); showSheet(null); setPaused(false); });
+tap("fly", () => { closeBrief(); setPaused(false); });
+
+// ---- The Programs sheet: what can fly or draw beside the pilot, each with one switch ---------------------------------
+// The programs aboard, the autopilot first, are listed by programs/page.js. Under them, the page's own four training displays:
+// a display's row is { id, name, does, on, set }.
+function programRows() {
+  const row = (id, name, does) => { const l = training.find((t) => t.id === id); return { id, name, does, on: l.on, set: (on) => { setFlightLayer(id, on); ensureFrame(); noteFlight(); } }; };
+  return [
+    row("approach", "Approach path", "Your angle to the runway, and how far off it you are"),
+    row("pattern", "Circuit map", "Your track around the field, and each landing"),
+    row("energy", "Energy", "Height and speed added up, against the runway"),
+    ...(landing && APPROACHES.some((a) => a.runway === landing.name) ? [row("ils", "ILS monitor", "The needles for this runway, whatever the radio is on")] : []),
+  ];
+}
+function paintPrograms() {
+  $("programsBtn").classList.toggle("on", programs?.host.programs.some((p) => p.engaged && (p !== programs.own() || ap.on)) ?? false);
+  if (sheet !== "programs") return;
+  programs?.show(true, performance.now());   // a paused flight draws no frame that would
+  $("programLines").replaceChildren(...programRows().map(({ id, name, does, on, set }) => {
+    const line = document.createElement("div"), words = document.createElement("span"), more = document.createElement("small"), b = document.createElement("button");
+    line.className = "line"; more.textContent = does; words.append(name, more);
+    b.id = "program-" + id; b.className = on ? "value" : "value off"; b.textContent = on ? "On" : "Off"; b.setAttribute("role", "switch"); b.setAttribute("aria-checked", String(on)); b.setAttribute("aria-label", name);
+    b.addEventListener("click", (e) => { e.preventDefault(); set(!on); paintPrograms(); });
+    line.append(words, b); return line;
   }));
 }
-tap("altDn", () => nudgeSetting(-1));
-tap("altUp", () => nudgeSetting(1));
-tap("altStd", () => setSetting(SETTING.standard));
-tap("altQnh", () => setSetting(localSetting()));
-tap("fpsBtn", () => setFps(!fpsOn));
-tap("reportBtn", () => { setReport(!reportOn); openMenu(false); });
-tap("budgetBtn", () => { setBudgetView(!budgetView?.shown); openMenu(false); });
-tap("viewBtn", () => cycleView());
 tap("returnLook", () => selectLook(null));
-for (const button of $("closeLooks").querySelectorAll("button")) button.addEventListener("click", () => {
-  openMenu(false); selectLook(button.dataset.look);
-});
-// Gyro look (gyro.js): the turn of the phone since it was switched on (or since a double tap) turns the head.
-const gyro = createGyro();
-tap("gyroBtn", async (b) => {
-  if (gyro.on) { gyro.disable(); view.pinned = false; Object.assign(view, view.mode === "chase" ? { yaw: 0 } : FRAMING[VISUAL].rest); b.textContent = "Gyro look off"; return; }
-  const why = await gyro.enable();
-  b.textContent = why === null ? "Gyro look on" : "Gyro look off";
-  if (why !== null) showMsg(why);
-});
-tap("benchBtn", () => { const q = new URLSearchParams(location.search); q.set("bench", "1"); location.search = q.toString(); });
-for (const b of document.querySelectorAll("#tiers button")) b.addEventListener("click", (e) => { e.preventDefault(); setTier(b.dataset.tier); });
 $("logclose").addEventListener("click", () => { $("logbox").style.display = "none"; });
 
-// ---- The interface's controls (README, "The interface"): flap selector, Systems sheet, briefing --------------------
+// ---- The flap selector and the Systems sheet --------------------------------------------------------------------------
 // The flap lever: four detents, the selected one in cyan (cab.flaps 0..3 for 0, 10, 20, 30 degrees).
-for (const b of document.querySelectorAll("#flaps button")) b.addEventListener("pointerdown", (e) => { e.preventDefault(); cab.flaps = Number(b.dataset.flap); paintCockpit(); syncControls(true); });
-// The Systems sheet: the Cessna's switches in plain words, and the engine's and electrical system's readings.
-const sheetOpen = (id, on) => { $(id).classList.toggle("open", on); };
-const sysOn = () => $("systems").classList.contains("open");
-press("sysBtn", () => { sheetOpen("systems", !sysOn()); openMenu(false); syncControls(true); });
-tap("sysClose", () => sheetOpen("systems", false));
+for (const b of document.querySelectorAll("#flaps button")) b.addEventListener("pointerdown", (e) => { e.preventDefault(); cab.flaps = Number(b.dataset.flap); syncControls(true); });
+// The Systems sheet: the Cessna's switches in plain words, and the engine's and electrical system's readings. It goes when the
+// magnetos, the fuel selector and the starter can be worked on the panel itself.
+const sysOn = () => sheet === "systems";
+press("sysBtn", () => showSheet(sysOn() ? null : "systems"));
+tap("sysClose", () => showSheet(null));
 const segs = { sMix: (v) => { cab.mixture = Number(v); }, sHeat: (v) => { cab.heat = Number(v); }, sMags: (v) => { cab.mags = v; }, sFuel: (v) => { cab.fuel = v; } };
-for (const [id, set] of Object.entries(segs)) for (const b of $(id).querySelectorAll("button")) b.addEventListener("click", (e) => { e.preventDefault(); set(b.dataset.v); paintCockpit(); syncControls(true); });
-press("sStart", (b) => { cab.startUntil = Infinity; b.classList.add("on"); paintCockpit(); }, (b) => { if (cab.startUntil === Infinity) cab.startUntil = 0; b.classList.remove("on"); paintCockpit(); });
+for (const [id, set] of Object.entries(segs)) for (const b of $(id).querySelectorAll("button")) b.addEventListener("click", (e) => { e.preventDefault(); set(b.dataset.v); syncControls(true); });
+press("sStart", (b) => { cab.startUntil = Infinity; b.classList.add("on"); }, (b) => { if (cab.startUntil === Infinity) cab.startUntil = 0; b.classList.remove("on"); });
 let syncedAt = 0, syncedKey = "";
 /** The controls' selected states from the aircraft's (cab, the autopilot), and the Systems sheet's readings. */
 function syncControls(force = false) {
@@ -742,7 +760,8 @@ function syncControls(force = false) {
     for (const b of $("sMags").querySelectorAll("button")) b.classList.toggle("on", b.dataset.v === cab.mags);
     for (const b of $("sFuel").querySelectorAll("button")) b.classList.toggle("on", b.dataset.v === cab.fuel);
   }
-  const now = performance.now();
+  const now = performance.now(), brake = parking || !core || core.get("contacts") > 0 ? "" : "hidden";
+  if ($("brake").style.visibility !== brake) $("brake").style.visibility = brake;       // a brake is for the ground
   if (sysOn() && core?.schema?.c172_systems && (force || now - syncedAt > 500)) {
     syncedAt = now;
     const y = readSystems(core.snapshot(), core.schema, toRunway), row = (k, v, warn) => `<span class="cap" style="align-self:center">${k}</span><span class="val"${warn ? ' style="color:var(--amber)"' : ""}>${v}</span>`;
@@ -752,42 +771,77 @@ function syncControls(force = false) {
       row("Failed", y.failed.length ? y.failed.join(", ") : "none", y.failed.length > 0)].join("");
   }
 }
-// The briefing: a sheet with the place and three short lines, and one button. It goes when flown or when a flight starts.
-let briefShown = false;
+// ---- The sheets: one at a time ------------------------------------------------------------------------------------------
+const SHEETS = ["menu", "programs", "settings", "systems", "help"];
+let sheet = null, bindTimer = 0, bindScreen = null;
+const menuOpen = () => sheet === "menu", helpOpen = () => sheet === "help";
+/** Open one, or none (`null`). While a flight waits for Fly, none is the Flight sheet: there is nothing else to go back to. */
+function showSheet(name) {
+  if (briefShown && !name && !briefOwn) name = "menu";
+  if (name) releaseGrip(); else document.activeElement?.blur?.();
+  if (name !== "menu") staged = {};
+  sheet = name;
+  for (const id of SHEETS) $(id).classList.toggle("open", id === name);
+  for (const [button, id] of [["menuBtn", "menu"], ["programsBtn", "programs"]]) $(button).setAttribute("aria-expanded", String(id === name));
+  if (name === "menu") paintFlight();
+  if (name === "systems") syncControls(true);
+  if (name === "programs") paintPrograms();
+  if (name === "settings") { paintFeel(); showView(); $("helpBtn").textContent = { touch: "Touch", gamepad: "Controller", mouse: "Mouse", keyboard: "Keys" }[deviceNow()]; }
+  // The controllers' binding screen (gamepad.js) is on the Controls sheet and runs only while that is open.
+  if (name === "help") {
+    paintHelp();
+    bindScreen ??= createBindingScreen($("padScreen"), { getPads, storage: store, onChange: (all) => { padBindings = { ...padBindings, ...all }; } });
+    bindScreen.refresh(); if (!bindTimer) bindTimer = setInterval(() => bindScreen.tick(), 50);
+  } else if (bindTimer) { clearInterval(bindTimer); bindTimer = 0; }
+}
+const openMenu = (open) => showSheet(open ? "menu" : null);
+// Before the first tick the flight waits under a sheet: the Flight sheet, or a checkride's own (`briefOwn`).
+let briefShown = false, briefOwn = false, briefHeld = false;
 function openBrief(title, lines) {
   $("briefTitle").textContent = title;
   $("briefLines").replaceChildren(...lines.map((l) => { const line = document.createElement("span"); line.style.cssText = "display:block; margin-top:6px"; line.textContent = l; return line; }));
-  sheetOpen("brief", true); briefShown = true; holdForBrief();
+  $("brief").classList.toggle("open", true); briefShown = briefOwn = true; showSheet(null); before(true); holdForBrief();
 }
-// The usage-data notice stands on it until the first flight, and its switch in the menu for good (usage.js).
+/** `note`: what this start is for, when it is an exercise a link opened. */
+function openFlight(note = "") {
+  $("flightNote").textContent = note; $("flightNote").hidden = !note;
+  briefShown = true; briefOwn = false; before(true); showSheet("menu"); holdForBrief();
+}
+const before = (on) => document.body.classList.toggle("before", on);
+// The usage-data notice stands on it until the first flight, and its switch in Settings for good (usage.js).
 $("briefUsage").replaceChildren(noticeLine()); usageSwitch($("usageBtn"), $("usageNote"));
-function closeBrief() { if (briefShown) { noticeSeen(); $("briefUsage").replaceChildren(); } sheetOpen("brief", false); briefShown = false; if (briefHeld) { briefHeld = false; setPaused(false); } }
-// The flight waits while the briefing is up: reading it does not cost the take-off roll or the approach. Not under
-// automation (navigator.webdriver): the checks load the page and fly without dismissing anything.
-let briefHeld = false;
+function closeBrief() {
+  if (!briefShown) return;
+  noticeSeen(); $("briefUsage").replaceChildren(); $("flightNote").hidden = true; $("brief").classList.toggle("open", false);
+  briefShown = briefOwn = false; before(false); showSheet(null); hintStart();
+  if (briefHeld) { briefHeld = false; setPaused(false); }
+}
+// The flight waits while the sheet is up: choosing does not cost the take-off roll or the approach. Not under automation
+// (navigator.webdriver): the checks load the page and fly without dismissing anything.
 function holdForBrief() { if (navigator.webdriver || paused || !core) return; briefHeld = true; setPaused(true, true); settleUntil = performance.now() + 60000; }   // the world streams in behind the sheet
 tap("briefGo", () => { closeBrief(); setPaused(false); });
-// The key help (the ? key, F1, or the menu): every key of this aircraft, grouped, from the table the handler reads
-// (keys.js). It does not pause the flight; Escape, the same key, Done or a click on the view closes it.
-const helpOpen = () => $("help").classList.contains("open");
-function openHelp(on) {
-  if (on) {
-    openMenu(false);
-    const cells = [];
-    for (const g of helpGroups(runtime.vehicle)) {
-      const h = document.createElement("h2"); h.textContent = g.group; cells.push(h);
-      for (const r of g.rows) {
-        const k = document.createElement("span"), d = document.createElement("span");
-        k.className = "k"; k.textContent = r.keys; d.textContent = r.does; cells.push(k, d);
-      }
-    }
-    $("helpBody").replaceChildren(...cells);
-  }
-  sheetOpen("help", on);
+// How to fly, a line at a time as it is needed, on the first flight of a visit (fly.js hintsFor).
+let hints = null;
+function hintStart() {
+  if (hints || modelSeat || checkride || stateNote || forked) return;
+  const final = where === "final";
+  hints = hintsFor({ device: deviceNow(), start: where, vehicle: runtime.vehicle, runway: startName, finalKt: APPROACH.kias, flapsDeg: final ? [0, 10, 20, 30][cab.flaps] : 0 });
+}
+function hintNow() {
+  if (!hints?.length || paused || mode !== "live" || modelSeat) return;
+  if (dueHint(hints[0], { kias: core.get("indicated_airspeed") / KT, agl: core.get("agl"), contacts: core.get("contacts") })) say(hints.shift().text, "info", "hint");
+}
+// The Controls sheet (the ? key, F1, or Settings): what flies this vehicle with the device in hand, the dozen that matter
+// first, and every key folded under them, from the table the handler reads (keys.js). It does not pause the flight.
+function paintHelp() {
+  const cells = (rows) => rows.flatMap(([keys, does]) => { const k = document.createElement("span"), d = document.createElement("span"); k.className = "k"; k.textContent = keys; d.textContent = does; return [k, d]; });
+  const groups = helpGroups(runtime.vehicle), touch = deviceNow() === "touch";
+  $("helpMain").replaceChildren(...cells(touch ? TOUCH : groups.flatMap((g) => g.rows).filter((r) => r.main).map((r) => [r.keys, r.does])));
+  $("helpBody").replaceChildren(...groups.flatMap((g) => { const h = document.createElement("h2"); h.textContent = g.group; return [h, ...cells(g.rows.map((r) => [r.keys, r.does]))]; }));
 }
 
 // No page zoom, scroll, selection or callouts while flying; the menu and the log may still scroll.
-const scrollable = (t) => t instanceof Element && t.closest("#menu, #logbox, #help");
+const scrollable = (t) => t instanceof Element && t.closest(".sheet, #logbox");
 document.addEventListener("touchmove", (e) => { if (!scrollable(e.target)) e.preventDefault(); }, { passive: false });
 for (const ev of ["gesturestart", "gesturechange", "dblclick", "contextmenu", "selectstart"]) document.addEventListener(ev, (e) => { if (!scrollable(e.target)) e.preventDefault(); });
 
@@ -802,7 +856,7 @@ let liveTrace = null, traceState = null, traceDrawMs = 0;
 const frameClock = frameTimes(4), profile = frameProfile(4);
 // The recorder (gfx/recorder.js): what every feature spends, every frame, and whether the picture was on time. Always
 // on (?rec=0 turns it off), in memory only: nothing it holds is sent. The session's target is 60 pictures a second, or
-// 120 with ?hz=120, whatever the pacer settles for. The live view (gfx/budget-view.js): Menu, Graphics, or ?budget=1.
+// 120 with ?hz=120, whatever the pacer settles for. The live view (gfx/budget-view.js): ?budget=1.
 const targetHz = params.get("hz") === "120" ? 120 : 60;
 // `recording`: this frame is being recorded (flying, in view, the world loaded), from its start in frame() to endFrame().
 let meter = null, budgetView = null, splitEvery = 0, timedFrames = 0, recording = false, wasRecording = false;
@@ -814,7 +868,6 @@ function startRecorder() {
 }
 async function setBudgetView(on) {
   if (!meter) return;   // ?rec=0
-  $("budgetBtn").textContent = on ? "Frame budget on" : "Frame budget off"; $("budgetBtn").classList.toggle("on", on);
   if (on && !budgetView) { const { createBudgetView } = await import("./gfx/budget-view.js"); budgetView ??= createBudgetView(meter, { heap: pageMemory }); }
   budgetView?.show(on);
   // With the view open one timed frame in 30 is split, so that shared passes are measured by feature and not estimated.
@@ -850,10 +903,10 @@ for (const [k, name] of [["ab", "afterburner"], ["gear", "gear"], ["chute", "chu
 const work = { step: 0, autopilot: 0, panel: 0, hud: 0 };
 let countsBefore = { tiles: 0, cells: 0 };
 let fpsOn = params.get("fps") === "1";
-function setFps(on) { fpsOn = on; $("fpsBtn").textContent = on ? "Frame time on" : "Frame time off"; $("fpsBtn").classList.toggle("on", on); }
+const setFps = (on) => { fpsOn = on; };
 // The frame pacer (gfx/pacer.js) on every device: it draws on every nth refresh of the display, n held, so frames are
 // evenly spaced, and on a desktop it moves the scene's resolution to keep a frame inside that interval. The picture is
-// the pacer's to change unless a tier was asked for (?quality=, the menu, sim.tier) or ?governor=0: then the tier
+// the pacer's to change unless a tier was asked for (?quality=, sim.tier) or ?governor=0: then the tier
 // stays at full scale and only the rate is paced. On phones and tablets the picture is the frame-rate governor's
 // (gfx/governor.js: it sheds work down its ladder when frames are sustainedly late), and the pacer lowers the rate
 // only when that ladder is spent. Under automation (navigator.webdriver: the checks and captures draw every frame at
@@ -889,12 +942,10 @@ function setTier(name, byHand = true) {
   if (byHand) { governor?.disable(); pacing?.fix(name); }
   renderer.setTier(name, byHand ? null : govStep); meter?.setTier(name);
   renderer.setRenderScale?.(byHand || !paceStep ? 1 : paceStep.scale);
-  for (const b of document.querySelectorAll("#tiers button")) b.classList.toggle("on", b.dataset.tier === name);
 }
-setFps(fpsOn);
-// The device report (gfx/report.js): Menu, Graphics, "Device report", or ?report=1. Facts refreshed twice a second.
+// The device report (gfx/report.js): ?report=1. Facts refreshed twice a second.
 let reportOn = params.get("report") === "1", reportFacts = null, reportAt = 0;
-function setReport(on) { reportOn = on; $("reportBtn").textContent = on ? "Device report on" : "Device report off"; $("reportBtn").classList.toggle("on", on); hudClear = true; }
+function setReport(on) { reportOn = on; hudClear = true; }
 function drawDeviceReport(now) {
   if (!reportAt || now - reportAt > 500) {
     reportAt = now;
@@ -905,27 +956,14 @@ function drawDeviceReport(now) {
   const r = drawReportPanel(ctx, x, Math.max(insets().top, 4), w, lines);
   mark(r.x, r.y, r.w, r.h, 1);
 }
-// A desktop split pane is still a cockpit. Only upright touch devices
-// default to the unobstructed phone view with instrument tapes.
-function layoutView() { return defaultView(H > W && matchMedia("(pointer: coarse)").matches ? "portrait" : "landscape"); }
-let viewChosen = false;       // until the pilot picks a view, each layout gets its own default (camera.js defaultView)
+let viewChosen = false;       // the pilot, or the link, picked a view: then links name it
 function setView(mode) { if (focusName) selectLook(null); viewChosen = true; view.mode = mode; showView(); if (W) relayout(); noteFlight(); }
-function showView() { const mode = view.mode; $("closeLooks").style.display = VISUAL === "c172" ? "" : "none"; $("viewBtn").textContent = "View: " + mode; $("viewBtn").classList.toggle("on", mode !== "cockpit"); }
+/** Settings has two views, the seat and outside; the tower and the bare eye, on the C key, are listed while they are up. */
+const VIEW_WORDS = { cockpit: "Cockpit", chase: "Outside", tower: "Tower", eye: "No airplane" };
+function showView() { fill($("view"), VIEWS.filter((m) => m === "cockpit" || m === "chase" || m === view.mode).map((m) => [m, VIEW_WORDS[m]]), view.mode); }
 function cycleView() { setView(VIEWS[(VIEWS.indexOf(view.mode) + 1) % VIEWS.length]); }
 
-// ---- Menu, pause, instruments, altimeter ------------------------------------------------------------
-const menuOpen = () => $("menu").classList.contains("open");
-function openMenu(open) {
-  if (open) releaseGrip();
-  $("menu").classList.toggle("open", open); $("menuBtn").classList.toggle("on", open); $("menuBtn").setAttribute("aria-expanded", String(open));
-  // The controllers' binding screen (gamepad.js) lives in the menu's Controls section and runs only while it is open.
-  if (open) {
-    if (helpOpen()) openHelp(false);
-    bindScreen ??= createBindingScreen($("padScreen"), { getPads, storage: store, onChange: (all) => { padBindings = { ...padBindings, ...all }; } });
-    bindScreen.refresh(); paintControls(); paintFeel();
-    if (!bindTimer) bindTimer = setInterval(() => bindScreen.tick(), 50);
-  } else if (bindTimer) { clearInterval(bindTimer); bindTimer = 0; }
-}
+// ---- Pause, instruments, altimeter ------------------------------------------------------------------
 let paused = false;
 // The picture is up and the rest of the world is still coming in behind it (renderer.js finish). The flight does not wait for it: the core
 // flies on its own ground, weather and start (loadWorld), all in before the first picture, and nothing that comes in later is known to it,
@@ -966,8 +1004,15 @@ function humanSeat(freeze = false) {
   setPaused(freeze, true);
   pending?.resolve({ ...deckRead(), interrupted: true });
 }
+/** End the model's turn where it is, without taking its seat. */
+function suspendTurn() {
+  if (!turn) return;
+  const pending = turn; turn = null;
+  setPaused(true, true); seatLabel();
+  pending.resolve({ ...deckRead(), interrupted: true });
+}
 function modelReady() {
-  if (mode !== "live" || (sr71 && ap.on) || core.get("status") !== 0 || pressed.size || stick.id !== null || grasp || mouse.locked || menuOpen()) return false;
+  if (mode !== "live" || (sr71 && ap.on) || core.get("status") !== 0 || pressed.size || stick.id !== null || grasp || mouse.locked || (sheet && !briefShown)) return false;
   return true;
 }
 // Consecutive turns often arrive in the same microtask checkpoint.
@@ -975,7 +1020,8 @@ function modelReady() {
 // each time loses the cost of rendering the last frame of every command.
 let betweenTurns = null;
 function pilotStep(command) {
-  if (!modelSeat || turn || !paused || !modelReady()) throw new Error("Model does not have idle controls");
+  if (!modelSeat) throw new Error("The pilot has the controls. Press “Give controls to model” on the page to hand them back");
+  if (turn || !paused || !modelReady()) throw new Error("The model's last turn has not finished");
   const cmd = pilotCommand(command, core.schema.tick_hz, runtime);
   for (const { act, arg } of cmd.actions) KEY_ACTIONS[act](arg, false);
   for (const code of cmd.keys) for (const [name, dir] of holdPairs(code, runtime.vehicle)) if (name === "trim") nudgeTrim(trimTap(dir));
@@ -1005,8 +1051,9 @@ function enableDeck() {
   };
   tap("pilotSeat", () => modelSeat ? humanSeat() : offer());
   addEventListener("pointerdown", e => { if (e.target !== button && e.target !== $("returnLook")) humanSeat(e.target !== sceneCanvas); }, true);
-  addEventListener("blur", () => humanSeat(true));
-  document.addEventListener("visibilitychange", () => { if (document.visibilityState === "hidden") humanSeat(true); });
+  // Losing the window's focus takes nothing (until 31 December 2026 it took the seat, so a command typed into the browser's
+  // console could never fly). A hidden page draws no frames: the turn ends there, said to be interrupted, and the seat stays.
+  document.addEventListener("visibilitychange", () => { if (document.visibilityState === "hidden") suspendTurn(); });
   window.flightDeck = Object.freeze({ controls: () => structuredClone(runtime.bindings), read: deckRead, step: pilotStep, handoff: () => humanSeat() });
   seatLabel(); offer();
 }
@@ -1015,21 +1062,19 @@ const PAUSE_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6v12
 function setPaused(on, quiet = false) {
   if (on && !paused) liveTrace?.cut("paused");
   paused = on; $("pause").classList.toggle("on", on); $("pause").innerHTML = on ? PLAY_ICON : PAUSE_ICON; $("pause").setAttribute("aria-label", on ? "Resume the flight" : "Pause the flight");
-  $("pauseBtn").textContent = on ? "Resume" : "Pause";
   if (on) armPausePoll(); else if (pausePoll) { clearInterval(pausePoll); pausePoll = 0; }
   if (on && !quiet) noteFlight();
   if (on) { acc = 0; alpha = 1; }
   ensureFrame();
 }
 let instrumentsOn = true;
-function setInstruments(on) { instrumentsOn = on; $("instBtn").textContent = on ? "Instruments on" : "Instruments off"; $("instBtn").classList.toggle("on", on); resize(); }
+function setInstruments(on) { instrumentsOn = on; resize(); }
 let panelCfg = panelConfig(null), panelNow = null, readings = null;
 const radio = createRadio();
 function setSetting(hundredths) {
   const parsed = parseSetting(hundredths / 100);
   if (!parsed.ok) return;
   panelCfg = { ...panelCfg, hundredths: parsed.hundredths };
-  $("altVal").textContent = (parsed.hundredths / 100).toFixed(2);
 }
 const nudgeSetting = (d) => setSetting(panelCfg.hundredths + d);
 /** The local setting: the one that makes the altimeter read the aircraft's height above sea level where it is now. */
@@ -1052,13 +1097,13 @@ function readInput(dt, onGround) {
   const q = core.get("impact_pressure"), qRef = qRefFor(vehicle);
   stepYoke(yoke, { pitch: held.pitch, roll: held.roll, rudder: lim(held.rudder + pad.rates.rudder) }, dt, q, qRef, YOKES[vehicle]);
   // The Cessna's arrow keys hold the attitude they set (pilot.js stepKeyHold) while the keys alone are flying: no
-  // finger or mouse on the stick, no controller's stick, no autopilot. Otherwise the sprung yoke above is the keys'.
+  // finger or mouse on the stick, no controller's stick, no program. Otherwise the sprung yoke above is the keys'.
   // Whose stick it is: the last of the arrow keys, a hand (finger, dragging or locked mouse) or a controller's stick
   // to have moved it. A controller lying idle, or a finger that once touched a button, does not take it from the keys.
   const axes = turn?.axes, analog = axes?.pitch != null || axes?.roll != null;
   const handOn = stick.id !== null || mouse.locked || handYoke.pitch !== 0 || handYoke.roll !== 0, padOn = pad.axes.pitch !== 0 || pad.axes.roll !== 0;
   if (handOn) stickHands = "hand"; else if (padOn || analog) stickHands = "pad"; else if (held.pitch || held.roll) stickHands = "keys";
-  const holding = !sr71 && stickHands === "keys" && keyHoldIsOn() && !ap.on && !handOn && !padOn;
+  const holding = !sr71 && stickHands === "keys" && keyHoldIsOn() && !programs?.flies("pitch", "roll") && !handOn && !padOn;
   if (holding && flying) {
     stepKeyHold(keyHold, held, { pitch: core.get("pitch"), roll: core.get("roll"), pitchRate: core.get("pitch_rate"), rollRate: core.get("roll_rate"), yawRate: core.get("yaw_rate"),
       onGround, stall: core.get("stall_warning") > 0.5, agl: core.get("agl"), throttle: input.throttle }, dt, q, qRef);
@@ -1077,17 +1122,17 @@ function readInput(dt, onGround) {
   input.roll = lim(pad.axes.roll + hand.roll + yoke.roll);
   // The pedals. The auto-rudder holds the centreline on the ground and the ball in the air; the SR-71 has its own
   // yaw damper in the air (its SAS), so there it only holds the centreline. It learns nothing while the flight is
-  // paused or the autopilot has the aircraft.
-  const feet = lim(pad.axes.rudder + yoke.rudder), on = assistIsOn();
+  // paused or a program has the pedals.
+  const feet = lim(pad.axes.rudder + yoke.rudder), on = assistIsOn() && !programs?.flies("yaw");
   let rudder = feet, line = null;
-  if (on && !ap.on && (onGround || !sr71)) {
+  if (on && (onGround || !sr71)) {
     if (flying) {
       if (onGround) line = groundLine(localRunways(runways, core.get("lat"), core.get("lon")), [0, 0], core.get("heading"));
       rudder = stepAssist(assist, { onGround, heading: core.get("heading"), yawRate: core.get("yaw_rate"), groundSpeed: core.get("ground_speed"), ball: ballOf(core.get("specific_force_y")) }, line, feet, dt);
     } else rudder = Math.abs(feet) > ASSIST.takeover ? feet : assist.rudder;
   } else { assist.wasGround = onGround; assist.hold = null; assist.rudder = 0; }
   input.rudder = rudder;
-  Object.assign(pilot, { assistOn: on, assistFlying: on && !ap.on && (onGround || !sr71) && Math.abs(feet) <= ASSIST.takeover, assistRudder: assist.rudder, line: line !== null });
+  Object.assign(pilot, { assistOn: assistIsOn(), assistFlying: on && (onGround || !sr71) && Math.abs(feet) <= ASSIST.takeover, assistRudder: assist.rudder, line: line !== null });
   // The throttle: W and S or a controller's triggers at 0.6 of the travel per second (CHOSEN: idle to full in under two
   // seconds, slow enough to set a power), or a lever when it has moved (a parked lever does not fight the keys).
   const power = lim(held.throttle + pad.rates.throttle);
@@ -1118,10 +1163,11 @@ function flownNow() {
 let core = null, renderer = null, recorder = null, replay = null, world = null, deviceKind = "?";
 /** The checkride (checkride/page.js), when the link names a mission (`?mission=`) or carries a flight to verify (`#c=`). */
 let checkride = null;
-// The autopilot is a Tape program (autopilot.js). `stick` is its latest answer, in the core's wire units.
-let autopilot = null;
+// What flies, draws and talks from outside the page: the aircraft's own autopilot and whatever the visitor has loaded
+// (programs/page.js; docs/programs.md). `ap` is what the aircraft's own is doing now, for the readout and the heading bug.
+let programs = null;
 let sr71 = null;             // ?vehicle=sr71: the SR-71A's hooks (sr71-page.js), or null for the C172
-const ap = { on: false, heading: 0, pitch: 0, stick: null, asked: false, calls: 0, micros: 0, cpu: 0, wait: 0 };
+const ap = { on: false, heading: 0, pitch: 0, mach: NaN };
 let sky = null, skyNow = null, skyKey = -1;   // live Sun and Moon from DE440
 let epoch = new Date();        // UTC instant of tick zero
 let skyShift = 0;              // hours added by the Time button: changes the light, not the flight
@@ -1196,13 +1242,13 @@ function useCoreAnchor(place) {
 /**
  * Start the flight again from PLACES[where]. `old` is for links to flights that began on final before: "level", as it
  * was before the start was established, or "dec-9" and "dec-24", established by that day's rule (spawn-trim.js
- * APPROACH_DEC_9 and APPROACH_DEC_24; the downwind entry has only the second).
+ * APPROACH_DEC_9 and APPROACH_DEC_24; the downwind entry has only the second). `waiting`: under the Flight sheet still.
  */
-function reset(old = null) {
+function reset(old = null, waiting = false) {
   liveTrace?.cut("reset"); meter?.cut();
   if (focusName) selectLook(null);
   humanSeat(true);
-  if (briefShown && core) closeBrief();
+  if (briefShown && core && !waiting) closeBrief();
   renderer?.jumped?.();
   if (!core) return;
   land?.home(); landWait = false;
@@ -1272,7 +1318,6 @@ function reset(old = null) {
   });
   flownFrom = approach ? core.get("tick") : 0;
   view.towerEye = null;       // the tower is placed again, beside wherever this flight starts
-  setAutopilot(false);
   const airborne = PLACE.spawn?.kind === "airborne";
   // Cruise links hold the trim and throttle the spawn was solved with, instead of the final's nose-up trim and 25 percent.
   const cruise = PLACE.trimmed ?? null;
@@ -1283,15 +1328,14 @@ function reset(old = null) {
   yoke = createYoke(); handYoke = createHand(); assist = createAssist(); trimKey = createTrimKey(); mouse.pos = { x: 0, y: 0 }; parking = false; flownControls = null;
   keyHold = createKeyHold();
   assistSay = assistIsOn() ? ++assistSeq : 0;
-  paintControls();
+  paintBrake();
   sr71?.reset(input, airborne);
   // A new flight: flaps up, full rich, heat off, both magnetos, both tanks.
   Object.assign(cab, { flaps: approach ? approach.flaps : 0, mixture: 1, heat: 0, mags: "both", fuel: "both", startUntil: 0 });
-  if (!sr71) { paintCockpit(); syncControls(true); }
+  if (!sr71) syncControls(true);
   if (!sr71 && scenarioId === "hot") showMsg(`Density altitude ${Math.round(core.get("density_altitude") / FT / 100) * 100} ft`);
-  $("where").textContent = airborne ? "Runway" : "Final";
   checkride?.started();
-  $("altQnh").textContent = "QNH " + (localSetting() / 100).toFixed(2);
+  programs?.restart(core.get("tick")); notePrograms();
   showMsg("");
 }
 /** Start again on the runway or on final ("put me on final"), with a line that says what to do there. */
@@ -1306,6 +1350,18 @@ function practiceHint(kind) {
   return "LEFT DOWNWIND · " + landing.name + " · " + (kind === "power180" ? "IDLE" : "LEVEL") + " · TARGET +1,000 FT";
 }
 function switchStart() { startAt(where === "runway" ? "final" : "runway"); }
+/** This flight as a scene (scene.js buildUrl), but for its light and its state. */
+function sceneNow() {
+  const placed = where === "view" && flightScene.lat != null;
+  return {
+    kind: "flight", vehicle: flightScene.vehicle, installation: flightScene.installation, place: flightScene.place, airport: flightScene.airport, wx: flightScene.wx, wxs: flightScene.wxs,
+    start: where === "view" ? "runway" : where, scenario: sr71 ? "calm" : scenarioId, wet: flightScene.wet, view: viewChosen ? view.mode : null,
+    hide: flightLayers().filter((l) => !l.on && layerDefault[l.id]).map((l) => l.id),
+    show: flightLayers().filter((l) => l.on && layerDefault[l.id] === false).map((l) => l.id),
+    lat: placed ? flightScene.lat : null, lon: placed ? flightScene.lon : null, h: placed ? flightScene.h : null,
+    ref: placed ? flightScene.ref : "ellipsoid", tools: flightScene.tools,
+  };
+}
 /**
  * Write the flight into the address. The query is the scene as it starts; with `withState` (a pause, Copy link, the tab
  * going away) the fragment is this instant: the core's saved state and the page's own (state-url.js). Not per frame.
@@ -1318,37 +1374,28 @@ function noteFlight(withState = paused) {
   if (ms < lo) { skyShift = (lo - base) / 3600000; ms = lo; }
   else if (ms > hi) { skyShift = (hi - base) / 3600000; ms = hi; }
   const sec = Math.min(hi, Math.max(lo, Math.round(ms / 1000) * 1000));
-  const placed = where === "view" && flightScene.lat != null;
   let state = null;
   if (withState && core) {
     // A link to an instant pins the light too: `t` is the light at tick zero, and the fragment has it to the millisecond.
-    try { state = { ok: true, text: encodeState(core.saveState(), pageState(ms)) }; timeTouched = true; }
+    try { state = { ok: true, text: encodeState(core.saveState(), pageState(ms)) }; timeTouched = true; if (mode === "live") programs?.keep(core.fingerprint(), { assist }); }
     catch (err) { console.warn("no flight state for the link: " + err); }
     // How the flight got here, when the whole link still fits: a reader can then replay it from the spawn.
-    // (A link's log has the controls alone: a flight with a tank filled, or anything else set, is kept on the device.)
+    // (A link's log has the controls alone: a flight with a tank filled, or whose programs set panel items, is kept on the device.)
     if (state && !forked && mode === "live" && recorder.rows.length && !recorder.parts.length && !recorder.sets.length) { try { state.log = encodeLog(recorder.rows); } catch { /* the link goes without */ } }
   }
-  const url = (st) => buildUrl({
-    kind: "flight", vehicle: flightScene.vehicle, installation: flightScene.installation, place: flightScene.place, airport: flightScene.airport, wx: flightScene.wx, wxs: flightScene.wxs,
-    start: where === "view" ? "runway" : where, scenario: sr71 ? "calm" : scenarioId, wet: flightScene.wet, view: viewChosen ? view.mode : null,
-    hide: flightLayers().filter((l) => !l.on && layerDefault[l.id]).map((l) => l.id),
-    show: flightLayers().filter((l) => l.on && layerDefault[l.id] === false).map((l) => l.id),
-    // Always the light at tick zero: a link without it would show its reader their own wall clock.
-    time: new Date(sec).toISOString().replace(".000Z", "Z"),
-    lat: placed ? flightScene.lat : null, lon: placed ? flightScene.lon : null, h: placed ? flightScene.h : null,
-    ref: placed ? flightScene.ref : "ellipsoid", tools: flightScene.tools, state: st,
-  }, flightCatalog);
+  const url = (st) => buildUrl({ ...sceneNow(), time: new Date(sec).toISOString().replace(".000Z", "Z"), state: st }, flightCatalog);
+  // Always the light at tick zero: a link without it would show its reader their own wall clock.
   let next = url(state);
   linkLog = !!state?.log;
   if (state?.log && (location.origin + location.pathname + next).length >= URL_LIMIT) { next = url({ ...state, log: null }); linkLog = false; }
   if (state && !linkLog && !forked && mode === "live" && history_.save(recorder, core.get("tick"), core.fingerprint())) history_.pack().catch(() => {});
   if (location.search + location.hash !== next) history.replaceState(null, "", next);
 }
-/** What the page keeps outside the core, for a state link: the light, the look, the panel's gyros, the SR-71's SAS memory. */
+/** What the page keeps outside the core, for a state link: the light, the look, the panel's gyros, the autopilot. */
 function pageState(lightMs) {
   return {
-    // The vehicle's own numbers (the SR-71's six of SAS memory, or none), then the autopilot: engaged, and its targets.
-    paused, parkingBrake: parking, lightMs, instruments: sr71 ? [] : packPanel(panelNow), vehicle: [...(sr71 ? sr71.saved() : []), ap.on ? 1 : 0, ap.heading, ap.pitch],
+    // The SR-71 had six numbers of its SAS here, which now starts afresh; then the autopilot: engaged, and its targets.
+    paused, parkingBrake: parking, lightMs, instruments: sr71 ? [] : packPanel(panelNow), vehicle: [...(sr71 ? [0, 0, 0, 0, 0, 0] : []), ap.on ? 1 : 0, ap.heading, ap.pitch],
     view: { mode: view.mode, yaw: view.yaw, pitch: view.pitch, distance: view.distance, height: view.height, pinned: !!view.pinned, towerEye: view.mode === "tower" ? view.towerEye : null },
   };
 }
@@ -1413,18 +1460,22 @@ function restoreState(saved) {
   yoke = createYoke(); yoke.pitch = w[0] / scale; yoke.roll = w[1] / scale; handYoke = createHand();
   keyHold = createKeyHold(); keyHold.pitch = yoke.pitch; keyHold.roll = yoke.roll;
   // The last three of the vehicle's numbers are the autopilot (links before that have none: it stays off).
-  const own = page.vehicle.length % 6 === 3 ? page.vehicle.slice(0, -3) : page.vehicle, auto = page.vehicle.length % 6 === 3 ? page.vehicle.slice(-3) : null;
-  if (sr71) sr71.restore({ gear: w[7], chute: w[8], restart: w[10], sas: w[11] }, own);
+  const auto = page.vehicle.length % 6 === 3 ? page.vehicle.slice(-3) : null;
+  if (sr71) sr71.restore({ gear: w[7], chute: w[8], restart: w[10], sas: w[11] });
   else {
     const name = (list, i, start) => { const n = (core.schema[list] ?? [])[i]; return !n || n === "start" ? start : n; };
     Object.assign(cab, { flaps: w[7], mixture: w[8] / scale, heat: w[9] / scale, mags: name("magneto_positions", w[10], "both"), fuel: name("fuel_positions", w[11], "both"), startUntil: 0 });
-    setSetting(w[12]); paintCockpit();
+    setSetting(w[12]); syncControls(true);
   }
-  if (auto && auto[0] === 1 && autopilot && !approximate) { setAutopilot(true); ap.heading = auto[1]; ap.pitch = auto[2]; } else setAutopilot(false);
+  programs?.restart(core.get("tick"));
+  // Put away on this device, every program goes on where it was, and the page's own feet on the pedals.
+  const kept = approximate ? null : programs?.resume(core.fingerprint());
+  if (kept) { if (kept.assist) Object.assign(assist, kept.assist); notePrograms(); }
+  else if (auto && auto[0] === 1 && !approximate) { programs?.restore({ on: true, heading: auto[1], pitch: auto[2] }); Object.assign(ap, { on: programs?.aboard() ?? false, heading: auto[1], pitch: auto[2] }); paintPrograms(); } else notePrograms();
   Object.assign(view, { yaw: page.view.yaw, pitch: page.view.pitch, distance: page.view.distance, height: page.view.height, pinned: page.view.pinned, towerEye: page.view.towerEye });
   setView(page.view.mode);
   // The parking brake as the link has it (a link from before 7 December 2026 has none: off, as the page starts).
-  parking = page.parkingBrake === true; paintControls();
+  parking = page.parkingBrake === true; paintBrake();
   settleUntil = performance.now() + 30000;
   setPaused(true);
   const at = `${(st.header.tick / st.header.hz).toFixed(1)} s into the flight`;
@@ -1470,24 +1521,6 @@ function setFlightLayer(id, on) {
     displayTraining(trainingData);
   }
 }
-function toggleLayer(i, on) {
-  const layer = renderer && flightLayers()[i];
-  if (!layer) return;
-  setFlightLayer(layer.id, on ?? !layer.on);
-  buildLayerMenu();
-  ensureFrame();
-  noteFlight();
-}
-function buildLayerMenu() {
-  const box = $("layers");
-  box.replaceChildren(...flightLayers().map((layer, i) => {
-    const label = document.createElement("label"), box = document.createElement("input");
-    box.type = "checkbox"; box.checked = layer.on; box.title = layer.source;
-    box.addEventListener("change", () => toggleLayer(i, box.checked));
-    label.append(box, i < 10 && i < renderer.layers().length ? `${(i + 1) % 10} ${layer.label}` : layer.label);
-    return label;
-  }));
-}
 const NO_LOG = "This flight was opened from a link to an instant, so its log does not start at take-off.\nReplay and Log come back after Reset.";
 function sealed() {
   if (forked) return null;
@@ -1503,6 +1536,7 @@ function startReplay() {
   replay = new Replay(core, log); mode = "replay"; acc = 0; showMsg("");
   // An established start's settle is flown again at once, as it was the first time: the replay shows the pilot's flight.
   if (flownFrom && !forked) replay.advance(flownFrom);
+  programs?.restart(core.get("tick"));
   panelNow = null;
   useCoreAnchor(log.place);
   if (log.epoch) epoch = new Date(log.epoch);
@@ -1514,70 +1548,36 @@ function showLog() {
   if (!text) return;
   $("logtext").value = text; $("logcopy").textContent = "Copy"; $("logbox").style.display = "flex";
 }
-function setAutopilot(on, why) {
-  ap.on = on; ap.stick = null; ap.asked = false;
-  $("ap").classList.toggle("on", on);
-  if (why) { showMsg(why); setTimeout(() => { if ($("msg").textContent === why) showMsg(""); }, 3500); }
+/** Something the pilot should read now: a program's word, or why one stopped. It goes by itself. */
+function tellPilot(text) { showMsg(text); setTimeout(() => { if ($("msg").textContent === text) showMsg(""); }, 1500 + 60 * text.length); }
+/** What the aircraft's own autopilot is doing now. */
+function notePrograms() {
+  const was = ap.on, now = programs?.autopilot();
+  ap.on = now?.on ?? false;
+  if (Number.isFinite(now?.heading)) { ap.heading = now.heading; ap.pitch = now.pitch; ap.mach = now.mach; }
+  if (was !== ap.on) paintPrograms();
 }
-function toggleAutopilot() {
-  if (!autopilot || mode !== "live") return;
-  if (ap.on) return setAutopilot(false);
-  if (sr71) { const why = sr71.engage(); return setAutopilot(!why, why); }
-  if (core.get("contacts") > 0) return setAutopilot(false, "The autopilot engages once you are airborne.");
-  ap.heading = core.get("heading"); ap.pitch = Math.max(-0.05, Math.min(0.2, core.get("pitch")));
-  setAutopilot(true);
+function toggleAutopilot() { if (programs && mode === "live") { programs.toggle(); notePrograms(); } }
+/** A program has moved a lever or a switch: the pilot's own is there now. */
+function moveLever(name, wire) {
+  if (sr71) return sr71.lever(name, wire, input);
+  const scale = core.schema.control_scale, at = (list) => (core.schema[list] ?? [])[wire];
+  if (name === "throttle") input.throttle = wire / scale;
+  else if (name === "flaps") cab.flaps = wire;
+  else if (name === "mixture") cab.mixture = wire / scale;
+  else if (name === "carb_heat") cab.heat = wire / scale;
+  else if (name === "magnetos") { cab.mags = at("magneto_positions"); cab.startUntil = 0; }
+  else if (name === "fuel_selector") cab.fuel = at("fuel_positions");
+  else if (name === "altimeter") setSetting(wire);
+  syncControls();
 }
-/** With the autopilot on, the stick moves its targets and the Tape program's answer flies the aircraft. */
-function flown(analog, dt) {
-  const controls = quantise(core, analog);
-  if (!ap.on) return controls;
-  if (core.get("contacts") > 0) { setAutopilot(false, "Autopilot off: on the ground."); return controls; }
-  ap.heading = (ap.heading + analog[1] * dt * 0.35 + 2 * Math.PI) % (2 * Math.PI);
-  ap.pitch = Math.max(-0.1, Math.min(0.25, ap.pitch + analog[0] * dt * 0.05));
-  if (!ap.asked) {
-    ap.asked = true;
-    const started = performance.now();
-    autopilot.steer({ roll: core.get("roll"), pitch: core.get("pitch"), heading: core.get("heading"), target_heading: ap.heading, target_pitch: ap.pitch }).then((answer) => {
-      if (!ap.on) return;
-      // The call's own main-thread time (the synchronous part, autopilot.js), averaged over calls: a browser's clock may be
-      // coarse (Safari: 1 ms), and the time until this callback runs includes the rest of the frame (it is a microtask).
-      ap.asked = false; ap.calls++; ap.cpu += autopilot.cpuMs; ap.micros = ap.cpu / ap.calls * 1000; ap.wait = (performance.now() - started) * 1000;
-      if (answer.ok) ap.stick = answer;
-      else setAutopilot(false, answer.why === "disengaged" ? "The autopilot let go: banked past 60 degrees." : "Autopilot off: " + answer.why);
-    });
-  }
-  if (!ap.stick) return controls;
-  // Its pitch and roll, rudder to match, and no trim: the program's pitch law assumes a centred trim.
-  controls[0] = ap.stick.pitch; controls[1] = ap.stick.roll; controls[2] = Math.round(ap.stick.roll * 0.4); controls[3] = 0;
-  return controls;
-}
-/**
- * A live frame of `ticks` ticks. The pilot's part runs once per tick, not once per frame: the keys as they stood at
- * that tick (keytime.js; the frame's ticks stand for the page's clock from `from` to `to`), the yoke, the auto-rudder,
- * the levers and the control law each stepped by one tick, and that tick flown and noted. So what a held key, a tap
- * or the auto-rudder does is the same at 15 frames per second as at 120, and the log is what was flown, tick by tick.
- * (Positions that are sampled, a controller's axes, a finger, the mouse, are the frame's for all of its ticks. The
- * C172's autopilot is asked once per frame at most and answers after it.)
- *
- * The SR-71's SAS is a sampled law: asked every fourth tick, its answer flown for those four ticks (tape/sr71-flight.ts
- * flies it so). It answers on a microtask, so the tick it was asked for waits for it: `flyRun` then returns false with
- * the run unfinished, and the frame goes on when the law has answered (`frame`), before anything is drawn. Returns
- * the frame's run, or null when nothing is flown (paused, or the flight is over).
- */
-function beginLive(ticks, dt, from, to) {
-  if (modelSeat && !turn) return null;
-  if (paused || waiting || landWait || core.get("status") !== 0) {
-    // Nothing is flown. The controls still follow the hands (the levers can be set under a pause), a frame at a time.
-    const ta = performance.now();
-    settleKeys(keyline);
-    const analog = readInput(dt, core.get("contacts") > 0);
-    if (sr71) sr71.flown(analog, ap, dt, autopilotOff); else flown(analog, dt);
-    work.autopilot = performance.now() - ta;
-    return null;
-  }
-  work.autopilot = 0;
-  if (!markedFlown && ticks > 0) { markedFlown = true; performance.mark("sim:fly"); }
-  return { k: 0, ticks, from, to, analog: null, controls: null, recorder };
+/** The controls to fly this tick: the pilot's, with what the engaged programs hold in place of theirs. */
+function flown(analog) {
+  const pilots = sr71 ? sr71.wire(analog) : quantise(core, analog);
+  if (!programs) return pilots;
+  const out = programs.fly(core.get("tick"), pilots);
+  notePrograms();
+  return out;
 }
 /**
  * The core refused a step because the ground there has not come (GroundWanted): nothing was flown. The flight stands
@@ -1591,35 +1591,44 @@ function waitForGround(err) {
   of.wanted().then(() => { clearTimeout(told); if (land === of) landWait = false; }, () => { clearTimeout(told); say("The ground ahead did not load. Trying again.", "info", "ground"); setTimeout(() => { landWait = false; ensureFrame(); }, 3000); });
   return true;
 }
-const autopilotOff = (why) => setAutopilot(false, why);
-/** Fly the rest of a run. `wait`: stop (false) at a tick whose law has been asked and has not answered yet. */
-function flyRun(run, wait) {
+/**
+ * The tick that was refused, with the controls it was to be flown with: { tick, controls, recorder }. When its ground has come it is
+ * flown with those, so that no program is called twice for one tick.
+ */
+let held = null;
+/**
+ * A live frame of `ticks` ticks. The pilot's part runs once per tick, not once per frame: the keys as they stood at
+ * that tick (keytime.js; the frame's ticks stand for the page's clock from `from` to `to`), the yoke, the auto-rudder,
+ * the levers and the control law each stepped by one tick, and that tick flown and noted. So what a held key, a tap
+ * or the auto-rudder does is the same at 15 frames per second as at 120, and the log is what was flown, tick by tick.
+ * (Positions that are sampled, a controller's axes, a finger, the mouse, are the frame's for all of its ticks.) The
+ * programs aboard are called between those ticks (programs/host.js), at the ticks they asked for whatever the frame rate.
+ */
+function flyLive(ticks, dt, from, to) {
+  if (modelSeat && !turn) return;
+  if (paused || waiting || landWait || core.get("status") !== 0) {
+    // Nothing is flown. The controls still follow the hands (the levers can be set under a pause), a frame at a time.
+    settleKeys(keyline);
+    readInput(dt, core.get("contacts") > 0);
+    return;
+  }
+  if (!markedFlown && ticks > 0) { markedFlown = true; performance.mark("sim:fly"); }
   const step = 1 / core.schema.tick_hz;
-  // A flight that was reset, restored, paused or ended while a frame waited has no use for the rest of that frame.
-  while (run.k < run.ticks && run.recorder === recorder && mode === "live" && !paused) {
-    const ta = performance.now();
-    if (run.analog === null) {
-      advanceKeys(keyline, tickTime(run.k, run.ticks, run.from, run.to));
-      run.analog = readInput(step, core.get("contacts") > 0);
-      run.controls = sr71 ? sr71.flown(run.analog, ap, step, autopilotOff) : flown(run.analog, step);
-      work.autopilot += performance.now() - ta;
-      if (wait && sr71?.answering()) return false;
-    } else if (sr71 && !sr71.answering()) {
-      // The law has answered for this tick: the same hands, its surfaces.
-      run.controls = sr71.flown(run.analog, ap, 0, autopilotOff);
-      work.autopilot += performance.now() - ta;
-    }
-    const controls = run.controls;
-    run.analog = run.controls = null; run.k++;
-    recorder.note(core.get("tick"), controls);
+  for (let k = 0; k < ticks && mode === "live"; k++) {
+    advanceKeys(keyline, tickTime(k, ticks, from, to));
+    const tick = core.get("tick"), analog = readInput(step, core.get("contacts") > 0), again = held?.recorder === recorder && held.tick === tick;
+    const controls = again ? held.controls : flown(analog);
+    held = null;
+    if (programs && !again) work.autopilot += programs.ms;
+    recorder.note(tick, controls);
     flownControls = controls;
     core.pose(posePrev);
     try { core.step(1, controls); }
-    catch (err) { if (waitForGround(err)) return true; mode = "stopped"; showMsg("Simulation stopped: " + err.message + "\nTap Reset."); break; }
+    catch (err) { if (waitForGround(err)) { held = { tick, controls, recorder }; return; } mode = "stopped"; showMsg("Simulation stopped: " + err.message + "\nTap Reset."); break; }
     // Advance the mechanical instruments on the physics clock. paint()
     // samples the last tick. Missing the intermediate samples otherwise
     // changes the gyro and VSI indications a feedback pilot steers by.
-    if (!sr71 && run.k < run.ticks) {
+    if (!sr71 && k + 1 < ticks) {
       const s = core.snapshot();
       panelNow = readPanel(s, panelNow ?? panelState(s), panelCfg, core.schema.tick_hz).state;
     }
@@ -1627,16 +1636,19 @@ function flyRun(run, wait) {
     const status = core.get("status");
     if (status !== 0) { showMsg(core.statusLabel(status) + ".\nReset to fly again, or Replay to watch it back."); break; }
   }
-  return true;
 }
 function stepReplay(ticks) {
-  // All but the last tick, the eye before it (the frame is drawn between the two), then the last.
+  // All but the last tick, the eye before it (the frame is drawn between the two), then the last. Programs watch it go by.
   if (landWait) return;
-  let verdict;
-  try {
-    verdict = replay.advance(Math.max(0, ticks - 1));
-    if (ticks > 0) { core.pose(posePrev); verdict = replay.advance(1); }
-  } catch (err) { if (waitForGround(err)) return; throw err; }
+  let verdict = null;
+  for (let k = 0; k < ticks && verdict === null; k++) {
+    if (k === ticks - 1) core.pose(posePrev);
+    const tick = core.get("tick");
+    if (replay.controls && !(held?.recorder === replay && held.tick === tick)) programs?.fly(tick, replay.controls, true);
+    held = null;
+    try { verdict = replay.advance(1); }
+    catch (err) { if (waitForGround(err)) { held = { tick, controls: replay.controls, recorder: replay }; return; } throw err; }
+  }
   flownControls = sr71 ? replay.controls : c172Wire(core.schema, replay.controls);
   input.throttle = replay.controls[4] / core.schema.control_scale;
   if (verdict === null) return;
@@ -1663,7 +1675,8 @@ function place(el, r) {
 function resize() {
   // The scene canvas at the screen's own density (up to 3x), so the browser never stretches it: the scene itself is drawn
   // at up to 2x and brought up to it by the temporal filter (lab/hero/post.js).
-  DPR = Math.min(3, devicePixelRatio || 1);
+  // (A phone whose graphics have failed, again.js: 2x.)
+  DPR = Math.min(IS_SMALLER ? 2 : 3, devicePixelRatio || 1);
   W = innerWidth; H = innerHeight;
   // Even assigning the current width discards the canvas. Window and
   // visualViewport often announce the same resize.
@@ -1674,7 +1687,6 @@ function resize() {
   if (canvas.height !== 1) canvas.height = 1;
   F = Math.hypot(W, H) * 0.46;
   document.body.classList.toggle("portrait", H > W);
-  if (!viewChosen && !focusName) { view.mode = layoutView(); showView(); }
   relayout();
   // A settled, paused flight has no next frame. Reproject the same tick
   // and let the renderer finish rebuilding its targets and history.
@@ -1693,7 +1705,7 @@ function relayout() {
   // Keep the portrait thumb controls and engine strip, with the six
   // installed instruments filling the space between the stick and throttle.
   const eye = seat && H > W ? stationAt(pilotSeat.station.fs, pilotSeat.station.bl, pilotSeat.station.wl) : null;
-  layout = layoutPanel({ width: W, height: H, inset, instruments: instrumentsOn, sill, cy, weather: !!runtime?.aircraft?.weather,
+  layout = layoutPanel({ width: W, height: H, inset, instruments: instrumentsOn, sill, cy, systems: !!runtime?.aircraft?.systems,
     panel3d: view.mode === "cockpit" && (W >= H || (seat && hands !== "touch")), primary: eye && primaryBounds(W, cy, F, eye), dials: eye && dialsOnScreen(W, cy, F, eye) });
   layout.sill = sill;
   if (focusPose && H > W) {
@@ -1718,7 +1730,6 @@ function relayout() {
   hudClear = true;
   panel.setLayout(layout, Math.min(3, devicePixelRatio || 1));
   place($("quick"), layout.quick); place($("topright"), layout.topright); place($("thumbs"), hands === "touch" ? layout.thumbs : null); place($("trims"), hands === "touch" ? layout.trim : null);
-  place($("cockpit"), null);
   $("flaps").classList.toggle("grid", !!layout.flaps.grid);
   // The brake's own size, and the flap selector across (thumb row) or down (beside the 3D panel).
   $("thumbs").style.gap = layout.flaps.grid ? "4px" : "";
@@ -1747,6 +1758,7 @@ function hud(s, ys) {
   // on, and whenever it is switched), the brakes while held, the parking brake, and a take-off roll begun against it.
   const fl = flownNow(), braking = Math.max(fl.brakeLeft, fl.brakeRight) > 0, own = [];
   if (mode === "live") {
+    for (const p of programs?.host.programs ?? []) if (p.engaged && p !== programs.own()) own.push({ key: "program:" + p.name, text: p.name.toUpperCase().replaceAll("_", " ") + " IS FLYING", level: "info" });
     if (assistSay) own.push({ key: "assist:" + assistSay, text: assistIsOn() ? "AUTO RUDDER ON" : "AUTO RUDDER OFF", level: "info" });
     if (parking) own.push({ key: "park", text: "PARK BRAKE", level: "caution" });
     else if (braking) own.push({ key: "brakes", text: "BRAKES", level: "info" });
@@ -1786,7 +1798,7 @@ function hud(s, ys) {
       const w = profile.worst();
       if (w) cap(`worst ${w.interval.toFixed(0)} ms: ` + w.parts.slice(0, 3).map(([k, ms]) => `${k} ${ms.toFixed(1)}`).join(" ") + (w.counts.tiles ? ` +${w.counts.tiles} tiles` : "") + (w.counts.cells ? ` +${w.counts.cells} cells` : ""));
       cap(streamLine(renderer));
-      if (ap.on && ap.stick) cap(`Tape AP ${ap.micros.toFixed(0)} µs`);
+      if (programs?.host.programs.length) cap(`programs ${programs.ms.toFixed(2)} ms`);
     }
   }
   sound.step(s.engine_rpm ?? 0, (s.indicated_airspeed ?? 0) / KT, s.mach ?? 0, (s.afterburner_left > 0.5) || (s.afterburner_right > 0.5), horn, {
@@ -1918,7 +1930,7 @@ function paint(a = 1) {
   if (hudClear) { hudRects = [{ x: 0, y: 0, w: W, h: H }]; hudClear = false; panel.invalidate(); }
   for (const r of hudRects) ctx.clearRect(r.x, r.y, r.w, r.h);
   panel.invalidateRects(hudRects);
-  panel.draw(readings, paletteFor(seen.sun.altitude), { sys: systems, apHeading: ap.on ? ap.heading / DEG - (panelCfg.variationEast ?? 0) : null });
+  panel.draw(readings, paletteFor(seen.sun.altitude), { sys: systems, apHeading: headingBug() });
   ctx.setTransform(pr, 0, 0, pr, 0, 0);
   work.panel = performance.now() - t0;
   cost.panelMs += work.panel; cost.frames++;
@@ -1935,10 +1947,11 @@ function paint(a = 1) {
     }
     displayTraining(trainingData);
   }
-  const jet = sr71?.draw(ctx, s, mark, ap.on);
+  const jet = sr71?.draw(ctx, s, mark, ap);
   if (dual) deckPanel = runtime.observe({ readings: instrumentsOn ? readings : null, jet, sas: !!sr71?.state().sas });
   hudRects = drawn.splice(0);
-  syncControls();
+  syncControls(); hintNow();
+  programs?.show(sheet === "programs", t1);
   work.hud = performance.now() - t1;
   if (recording) meter.leave();
 }
@@ -1959,7 +1972,7 @@ function capture() {
 }
 
 // One frame queued at a time. A paused flight draws the frame that shows the pause, then stops, so a screenshot is
-// not waiting on a software renderer that never goes idle. Looking around, or the gyro, keeps the frames coming.
+// not waiting on a software renderer that never goes idle. Looking around keeps the frames coming.
 let frameQueued = false;
 function ensureFrame(converge = true) {
   // The renderer's picture converges over frames (temporal AA, auto exposure). A frame asked for while paused
@@ -1969,7 +1982,6 @@ function ensureFrame(converge = true) {
   frameQueued = true;
   requestAnimationFrame((t) => { frameQueued = false; frame(t); });
 }
-let liveRun = null;                  // a frame's ticks still to fly, while the SR-71's law answers (flyRun)
 let frameTicks = 0;                  // the ticks this frame flies (for the frame log)
 /** Whether the head is still on its way back to looking ahead. Paused too it gets there: the loop runs until it has. */
 const recentring = () => !focusName && !head.held && view.mode === "cockpit" && !view.pinned && (view.yaw !== FRAMING[VISUAL].rest.yaw || view.pitch !== FRAMING[VISUAL].rest.pitch);
@@ -2031,9 +2043,6 @@ function frame(now) {
   if (gpuTimer?.begin(token) && recording && splitEvery && ++timedFrames % splitEvery === 0) { token.split = true; renderer.splitNext?.(); }
   if (recording && planted?.cpu) { meter.enter(planted.feature); planted.cpu(); meter.leave(); }
   if (recording) meter.enter("flight");
-  // A frame that was still waiting for the law when the next one came (a script stepping frames with no pause
-  // between them; a browser runs the answer first): fly what is left of it with the law's last answer.
-  if (liveRun) { const run = liveRun; liveRun = null; flyRun(run, false); }
   // The frame timestamp can predate `last` on the first frame, so clamp both ways. A frame's timestamp wanders a
   // millisecond or two about the refresh it belongs to; the time the picture is shown for does not. So the flight is
   // advanced by the whole number of refreshes the frame spans when it is within 0.4 of a refresh of one: at 120, 60, 40
@@ -2050,14 +2059,6 @@ function frame(now) {
   const dt = span / 1000;
   paintSpan = dt;
   frameClock.tick(now);
-  const turned = gyro.turn();
-  if (turned && !focusName) {
-    const rest = FRAMING[VISUAL].rest;
-    view.pinned = true;
-    if (view.mode === "chase") view.yaw = turned.yaw;
-    else { view.yaw = Math.max(-2.36, Math.min(2.36, rest.yaw + turned.yaw)); view.pitch = Math.max(-0.96, Math.min(1.05, rest.pitch + turned.pitch)); }
-    if (view.mode === "cockpit") relayout();
-  }
   if (recentring()) Object.assign(view, recentre(view, FRAMING[VISUAL].rest, dt));
   if (pacing) {
     const step = pacing.drawn(now);
@@ -2083,20 +2084,7 @@ function frame(now) {
     const budget = turn ? Math.min(ticks, turn.end - core.get("tick")) : ticks;
     if (turn) turn.unusedMs = (ticks - budget) * 1000 / hz;
     frameTicks = budget;
-    const run = beginLive(budget, dt, keysFrom, keyWall);
-    if (run && !flyRun(run, true)) {
-      liveRun = run;
-      ensureFrame();                                                  // the flight is live: there is a next frame whatever the law does
-      const resume = () => {
-        if (liveRun !== run) return;                                  // the next frame took it over
-        if (!flyRun(run, true)) return void sr71.answering().then(resume);
-        liveRun = null;
-        if (recording) meter.resume();
-        endFrame(now, t0);
-      };
-      if (recording) meter.idle();
-      return void sr71.answering().then(resume);
-    }
+    flyLive(budget, dt, keysFrom, keyWall);
   } else if (mode === "replay") stepReplay(ticks);
   if (++drawnFrames % 32 === 0) {
     land?.follow(core.get("lat") / DEG, core.get("lon") / DEG);
@@ -2106,9 +2094,6 @@ function frame(now) {
     // A long flight's log goes to the device as it fills, so that leaving the page has only the end of it to write.
     if (mode === "live" && !forked && recorder.parts.length > history_.parts && history_.save(recorder, core.get("tick"), core.fingerprint(), false)) history_.pack().catch(() => {});
   }
-  endFrame(now, t0);
-}
-function endFrame(now, t0) {
   work.step = performance.now() - t0 - work.autopilot;
   if (recording) meter.leave();
   // "late" only while the loop is sure to run again on the next refresh: flying, paced, more than one refresh a frame.
@@ -2159,13 +2144,13 @@ function endFrame(now, t0) {
   }
   if (waiting && !paused && !briefShown && !saidWaiting) { saidWaiting = true; showMsg("The land is still coming in.\nYour flight starts when it's all there."); }
   // A flight opened paused from a link keeps drawing until the world it shows has streamed in.
-  if (!paused || arriving || gyro.on || head.held || recentring() || (now < settleUntil && !renderer.settled())) ensureFrame(false);
+  if (!paused || arriving || head.held || recentring() || (now < settleUntil && !renderer.settled())) ensureFrame(false);
 }
 
 /** Benchmark mode (bench.js): runs every scenario at every tier, then shows the report; Close resumes flying. */
 async function startBench() {
   if (arriving) return void showMsg("The benchmark can start once the whole world is in.");
-  benchActive = true; openMenu(false);
+  benchActive = true; showSheet(null);
   const { runBench, showReport, SCENARIOS } = await import("./bench.js");
   gpuCounts ??= (await import("./lab/hero/gate-hooks.js")).installGpuCounters();
   // For quick runs (and this machine's checks): ?benchTiers=low,high, ?benchFrames=n (measured frames per scenario).
@@ -2182,6 +2167,26 @@ async function startBench() {
   showReport(doc, { again: startBench, close: () => { benchActive = false; setPaused(false); last = performance.now(); ensureFrame(); } });
 }
 
+/** The programs aboard, the aircraft's own autopilot among them. The page flies without them too: a failure here is a warning. */
+async function boardPrograms() {
+  try {
+    const { createProgramsPage } = await import("./programs/page.js");
+    programs = await createProgramsPage({ core, vehicle: runtime.vehicle, manifest: aboardFields ?? world.manifest, bearingAndDistance, bytes, box: $("aboard"), glass: $("pictures"),
+      wind: () => ({ from: flightWind.surface.dir * DEG, speed: flightWind.surface.speed }), utc: (tick) => epoch.getTime() / 1000 + tick / core.schema.tick_hz,
+      set: (name, value) => { core.set(name, value); recorder.noteSet(core.get("tick"), name, value); }, lever: moveLever, message: tellPilot, changed: () => { notePrograms(); paintPrograms(); ensureFrame(); }, store,
+      // Another Cessna, three miles out on this runway's final, for whoever works the tower.
+      arrival: sr71 ? null : async () => {
+        const second = await loadCore(await bytes("sim.wasm"));
+        second.setTerrainTile(world.tileBytes);
+        const wire = quantise(second, [0, 0, 0, FINAL.trim, FINAL.throttle, 0, 0, 2, 1, 0, 3, 2, 2992]);
+        return { core: second, wire, start: () => { second.setScenario?.(scenarioText(scenarioId)); second.init(finalPlace(3 * 1852)); } };
+      } });
+    if (recorder) programs.restart(core.get("tick"));
+  } catch (err) { console.warn("no programs: " + err); }
+  paintPrograms();
+}
+/** The heading a program aboard says it holds, magnetic degrees, or null. */
+function headingBug() { const v = programs?.host.bus("heading_bug") ?? NaN; return Number.isFinite(v) ? v / DEG - (panelCfg.variationEast ?? 0) : null; }
 const drawModules = () => Promise.all([import("./lab/hero/renderer.js"), import("./lab/hero/world/index.js"), params.get("veg") !== "0" ? import("./lab/hero/veg/index.js") : null]);
 /** Let a frame be drawn, then go on. A hidden tab draws none: go on anyway. */
 const nextFrame = () => new Promise((done) => { const t = setTimeout(done, 100); requestAnimationFrame(() => setTimeout(() => { clearTimeout(t); done(); }, 0)); });
@@ -2196,6 +2201,7 @@ export async function bootFlight(scene, catalog = null) {
   const device = deviceClass({ coarse: matchMedia("(pointer: coarse)").matches, anyCoarse: matchMedia("(any-pointer: coarse)").matches,
     touchPoints: navigator.maxTouchPoints ?? 0, ua: navigator.userAgent, shortSide: Math.min(screen.width || Infinity, screen.height || Infinity) });
   deviceKind = device;
+  const again = watchGraphics({ save: () => noteFlight(true), say: showMsg, phone: device !== "desktop" });
   resize();
   // Observer mode is started by index.html, which loads this module only for a flight. The splash (gradsimBoot) is already painted.
   window.gradsimBoot?.mark("modules");
@@ -2207,11 +2213,11 @@ export async function bootFlight(scene, catalog = null) {
     const field = scene.airport ? fieldOf(await json(COUNTRY.base + COUNTRY.airports), scene.airport) : null;
     const { base: worldBase, start: from } = flightWorld(field ? nearestWorld(regions, field.end) : scene.place, regions);
     if (from) { START.airport = from.airport; START.runway = from.runway; }
-    askForFlight(worldBase, runtime.vehicle).catch(() => {});   // index.html has asked already; a file that fails is told by the loader that needs it
-    // The renderer's hundred modules and the autopilot are asked for now, beside the core and the terrain, not after them.
-    const drawing = drawModules(), pilotBytes = bytes("ext/autopilot.wasm");
+    askForFlight(worldBase).catch(() => {});   // index.html has asked already; a file that fails is told by the loader that needs it
+    // The renderer's hundred modules are asked for now, beside the core and the terrain, not after them.
+    const drawing = drawModules();
     const prepared = drawing.then(([hero]) => hero.prepareAircraft?.(VISUAL, { late: params.get("late") !== "0" }));   // the first picture waits longest for its meshes
-    for (const p of [drawing, pilotBytes, prepared]) p.catch(() => {});   // each is awaited, and its failure told, below
+    for (const p of [drawing, prepared]) p.catch(() => {});   // each is awaited, and its failure told, below
     window.gradsimBoot?.working("wasm");
     window.gradsimBoot?.working("terrain");
     window.gradsimBoot?.working("ephemeris");
@@ -2227,8 +2233,6 @@ export async function bootFlight(scene, catalog = null) {
     core = coreChoice.core; wasm = coreChoice.bytes;
     runtime.validate(core.schema);
     sound.stations(core.schema.stations ?? []);
-    // The autopilot is optional: without it the page still flies, and the AP button is hidden.
-    try { autopilot = createAutopilot(await pilotBytes); } catch (err) { console.warn("no autopilot: " + err); $("ap").hidden = true; }
     // The Cessna's ground is the whole country's where that has been made (country.js). A checkride's is the airport's own
     // tile, and so is that of a flight whose link was saved over it. A start on the runway waits for the tile it stands on.
     const task = scene.tools?.mission || /[#&]c=/.test(location.hash), begun = field ?? runwayEnd(world.manifest, START.airport, START.runway), begin = scene.lat != null ? { ...begun.end, lat: scene.lat, lon: scene.lon } : begun.end;
@@ -2253,8 +2257,10 @@ export async function bootFlight(scene, catalog = null) {
     }).catch(() => {});
     // The weather (web/wx/flight.js), fetched alongside the rest and resolved before the renderer exists, so no frame
     // runs against an unstarted core while it is fetched: today's at the station nearest the start for wx=live.
-    const wxReady = runtime.aircraft.weather ? prepareFlightWeather(scene, { at: { lat: scene.lat ?? end.lat, lon: scene.lon ?? end.lon }, panel: document.body }) : null;
+    const wxReady = runtime.aircraft.weather ? prepareFlightWeather(scene, { at: { lat: scene.lat ?? end.lat, lon: scene.lon ?? end.lon }, panel: $("weatherReport") }) : null;
     startName = end.id;
+    if (field && !elsewhere) aboardFields = { airports: [...world.manifest.airports.filter((a) => a.id !== airport.id), airport] };
+    if (field && !elsewhere) startField = { id: scene.airport, name: airport.name, runway: end.id };
     landing = { threshold: end.displaced_threshold ?? end, bearing: bearingAndDistance(end.lat, end.lon, other.lat, other.lon).bearing };
     // The landing distance available and the width, for the landing's verdict (feel.js gradeLanding).
     { const rw = airport.runways.find((r) => r.ends.includes(end)), thr = landing.threshold; landing.widthFt = rw?.width_ft ?? 0;
@@ -2282,8 +2288,6 @@ export async function bootFlight(scene, catalog = null) {
     };
     const station = APPROACHES.find(a => a.runway === landing.name);
     const practice = runtime.vehicle === "c172" && !scene.tools?.mission && !/[#&]c=/.test(location.hash);
-    $("practiceStarts").hidden = !practice;
-    $("start-ils").hidden = !station;
     if (practice) {
       PLACES.downwind = PLACES.power180 = { downwind: true };
       if (station) {
@@ -2313,7 +2317,6 @@ export async function bootFlight(scene, catalog = null) {
       }
       $("thumbs").appendChild(sw);
       setInterval(() => { for (const c of sw.children) c.paint(); }, 500);   // keys and resets change them too
-      $("keys").textContent += " · " + sr71.keys;
     }
     // The scene is built in the local frame of the runway threshold, on the ground.
     if (wxReady) wxFlight = await wxReady;
@@ -2390,8 +2393,6 @@ export async function bootFlight(scene, catalog = null) {
     const noLayer = [...(scene.hide ?? []), ...(scene.show ?? [])].filter((id) => !(known(id) in layerDefault));
     for (const id of scene.hide ?? []) if (known(id) in layerDefault) setFlightLayer(known(id), false);
     for (const id of scene.show ?? []) if (known(id) in layerDefault) setFlightLayer(known(id), true);
-    buildLayerMenu();
-    if (!sr71 && core.schema.c172_systems) buildScenarioMenu(); else $("scenarios").previousElementSibling.style.display = "none";
     relayout();
     sky = createSky(world.ephemerisBytes, world.manifest.ephemeris);
     window.gradsimBoot?.working("buildings");
@@ -2415,6 +2416,10 @@ export async function bootFlight(scene, catalog = null) {
     }, { missionId: flightScene.tools?.mission ?? null, hash: location.hash });
     const established = await solve;
     if (established) initialPlace.established = { ...established, scenario: initialScenario };
+    // The SR-71 flies with its stability system from the first tick, and a link may have the autopilot on. Otherwise programs come
+    // aboard behind the first picture, which doesn't wait for them.
+    const atOnce = !!(sr71 || scene.state);
+    if (atOnce) await boardPrograms();
     performance.mark("sim:spawn-start");
     reset();
     performance.mark("sim:spawn-ready");
@@ -2431,7 +2436,7 @@ export async function bootFlight(scene, catalog = null) {
       PLACES.view = { lat: scene.lat, lon: scene.lon, heading: end.true_heading, spawn: { kind: "airborne", height: agl, speed }, cruise: high && !sr71 };
       where = "view"; reset();
     }
-    if (scene.time) { timeTouched = true; skyShift = (Date.parse(scene.time) - epoch.getTime()) / 3600000; }
+    if (scene.time) { timeTouched = true; timeName = "set"; skyShift = (Date.parse(scene.time) - epoch.getTime()) / 3600000; }
     if (scene.view) setView(scene.view);
     // A link to an instant (`#s=`): continue from it, paused, or say why not and stay on the query's start.
     const restored = scene.state ? restoreState(scene.state) : false;
@@ -2443,28 +2448,20 @@ export async function bootFlight(scene, catalog = null) {
     }
     noteFlight();
     if (sr71) setInstruments(false);
-    // The briefing sheet (the data's credits are in the menu, About). A state link shows its instant, or its refusal, instead.
+    // The Flight sheet, over the flight it describes. A state link shows its instant, or its refusal, instead.
     // The tab says what is flown and where, not the default place.
     document.title = `${sr71 ? "SR-71A" : "Cessna 172"}: ${airport.name}`;
+    $("sysBtn").hidden = !runtime.aircraft.systems;
+    const exercise = { ils: "Established on the final segment, with NAV 1 tuned. Fly by hand, or use the autopilot for heading and pitch. It does not capture the beam.",
+      power180: "Abeam the target, 1,000 ft up, 85 KIAS, flaps up. Power starts at idle, and stays yours.",
+      downwind: "Abeam the target, 1,000 ft up, 85 KIAS, flaps up. Fly a touch-and-go and carry on round." }[where];
     if (checkride && (checkride.verifyHash() || checkride.briefing())) { /* the checkride's own sheet */ }
-    else if (!scene.state && (initialPlace?.downwind || where === "ils")) {
-      const task = where === "ils" ? "Established on the final segment. NAV 1 is tuned. Fly by hand or use Q for heading and pitch hold. No automatic localizer or glide slope capture."
-        : "Abeam the target, 1,000 ft above threshold level, 85 KIAS, flaps up. " +
-          (where === "power180" ? "Power starts at idle. You retain full control." : "Fly a touch-and-go and continue the circuit.");
-      openBrief(practiceHint(where), [task, "Optional energy and circuit displays are in Layers. Reset repeats this exercise.",
-        deviceNow() === "touch" ? "Drag to fly. Tap Fly to begin." : "Arrows fly · W/S power · R repeat · Enter begin"]);
-    }
-    else if (!scene.state) {
-      // The instructions of the device in hand and of this start (fly.js briefFor): a controller, the keys where there is
-      // a keyboard and a fine pointer, touch otherwise; the runway, final, or in the air somewhere.
-      const kind = where === "runway" || where === "final" ? where : "air";
-      openBrief(kind === "final" ? `Final, runway ${end.id}, ${airport.name}` : kind === "air" ? `In flight near ${airport.name}` : `Runway ${end.id}, ${airport.name}`,
-        briefFor({ device: deviceNow(), start: kind, vehicle: "c172", assist: assistIsOn(), elevationFt: airport.elevation_ft, runway: end.id, finalKt: kind === "final" ? APPROACH.kias : Math.round(FINAL.speed / KT), flapsDeg: kind === "final" ? [0, 10, 20, 30][APPROACH.flaps] : 0 }));
-      if (sr71) openBrief("SR-71A", sr71.brief(deviceNow(), assistIsOn()));
-    }
+    else if (!scene.state) openFlight(exercise);
+    if (!briefShown) before(false);
     if (!briefShown) showNotice({ above: $("thumbs") });   // a link to an instant, or a checkride's own sheet, has no briefing
     if (stateNote) showMsg(stateNote.text);
     else if (elsewhere) showMsg(elsewhere);
+    else if (again) showMsg(again);
     else if (noLayer.length) showMsg(`This place has no layer “${noLayer.join("”, “")}”. The rest of the link was opened.`);
     else setTimeout(() => { if (mode === "live" && core.get("status") === 0) showMsg(""); }, 7000);
     // The first picture: the airport, the land, the sky and the aircraft, and a flight from the runway can begin. Everything else comes in
@@ -2475,15 +2472,18 @@ export async function bootFlight(scene, catalog = null) {
       arriving = true; waiting = !!navigator.webdriver || (!(s.contacts > 0) && s.agl < LOW);
       last = performance.now(); ensureFrame();
       await nextFrame();
+      if (!atOnce) await boardPrograms();
       // While nothing is flown (the briefing, a pause) a part may take its time; in flight its work is cut so that a frame keeps its rate.
       await renderer.finish(nextFrame, { slice: () => (paused || waiting ? 24 : 5) });
       arriving = waiting = false; settleUntil = performance.now() + 60000; forget();
       if (saidWaiting) showMsg("");
-    }
+    } else if (!atOnce) await boardPrograms();
     // For automated checks: the same objects the page flies with.
     window.sim = {
-      /** The Tape autopilot: toggle it, and read what it is doing. */
-      autopilot: () => toggleAutopilot(), ap: () => ({ loaded: autopilot !== null, on: ap.on, calls: ap.calls, micros: ap.micros, heading: ap.heading, stick: ap.stick }),
+      /** The programs aboard (programs/page.js): programs.load(bytes, name), programs.host.engage(program), programs.airspace. */
+      programs,
+      /** The aircraft's own autopilot: toggle it, and read what it is doing. */
+      autopilot: () => toggleAutopilot(), ap: () => { const p = programs?.own() ?? null; return { loaded: p !== null, on: ap.on, calls: p?.calls ?? 0, ms: p?.ms ?? 0, heading: ap.heading, pitch: ap.pitch }; },
       sr71: () => sr71?.state() ?? null,
       /** The address of this instant, written now (Copy link without the clipboard), and what became of the state this page was opened with. */
       link: () => { noteFlight(true); return location.href; }, linkLog: () => ({ carried: linkLog, rows: recorder.count }),
@@ -2498,7 +2498,7 @@ export async function bootFlight(scene, catalog = null) {
         parkingBrake: parking, device: deviceNow(), stall: pilot.horn, mouseYoke: { on: mouse.want, locked: mouse.locked } }),
       /** Switch the auto-rudder for this page load only (nothing is stored); returns its state. */
       assist: (on) => {
-        if (typeof on === "boolean") { assistSet.session = on; assistSay = ++assistSeq; paintControls(); ensureFrame(); }
+        if (typeof on === "boolean") { assistSet.session = on; assistSay = ++assistSeq; paintBrake(); ensureFrame(); }
         return { on: assistIsOn(), rudder: pilot.assistRudder, line: pilot.line };
       },
       /** What the pilot feels (feel.js, sound.js), for checks: the head's offsets, the chase camera's, the result card, the sound's levels and events, the settings. */
@@ -2507,7 +2507,7 @@ export async function bootFlight(scene, catalog = null) {
       motion: (m) => { if (m !== undefined) setMotion(m); return feel.motion; }, sound,
       /** The keys' attitude hold (pilot.js stepKeyHold): switch it for this page load only (nothing is stored); returns its state. */
       keyHold: (on) => {
-        if (typeof on === "boolean") { holdSet.session = on; paintControls(); ensureFrame(); }
+        if (typeof on === "boolean") { holdSet.session = on; paintBrake(); ensureFrame(); }
         return { on: keyHoldIsOn(), flying: !!pilot.hold, pitch: keyHold.p.target, roll: keyHold.r.target };
       },
       /** The key help: its content (keys.js helpGroups for this aircraft), and open or close the sheet. */
@@ -2539,7 +2539,7 @@ export async function bootFlight(scene, catalog = null) {
         if (used !== want) showMsg("Outside the ephemeris (" + sky.from.toISOString().slice(0, 10) + " to " + sky.to.toISOString().slice(0, 10) + ").\nShowing the nearest covered instant.");
         ensureFrame();
       },
-      layers: () => flightLayers(), layer: (id, on) => { setFlightLayer(id, on); buildLayerMenu(); ensureFrame(); noteFlight(); },
+      layers: () => flightLayers(), layer: (id, on) => { setFlightLayer(id, on); paintPrograms(); ensureFrame(); noteFlight(); },
       /** Graphics quality tier ("low", "medium", "high"), and the frame-time statistics shown by the readout. */
       tier: (name) => { if (name) setTier(name); return renderer.tier(); }, frameTimes: () => frameClock.stats(), fps: (on) => setFps(on),
       /** The recorder (gfx/recorder.js; null with ?rec=0): features(), slo.state(), overruns(), rows(), gpuRows(), blocks(), cost(); `memory`: the page's heap and wasm bytes; `budget(on)`: the live view. */
@@ -2627,17 +2627,6 @@ export async function bootFlight(scene, catalog = null) {
     performance.mark("sim:ready");
     if (!renderer.finish) last = performance.now();   // the first frame: the flight's time begins here (else at the first picture, above)
     if (params.get("bench")) startBench(); else ensureFrame();
-    // The menu's other flights.
-    {
-      const go = (q, text) => { const b = document.createElement("button"); b.textContent = text; b.addEventListener("click", (e) => { e.preventDefault(); location.search = q; }); return b; };
-      const aircraft = fleet.flatMap(({ id, starts }) => Object.entries(starts)
-        .filter(([start]) => id !== runtime.vehicle || start !== "runway")
-        .map(([start, label]) => go("?mode=flight&vehicle=" + id + "&start=" + start, label)));
-      $("places").replaceChildren(
-        go("?mode=flight&place=kjac&start=ils&wx=marine-layer", "KJAC · ILS 19 in cloud"),
-        go("?mode=flight&place=kjac&start=ils", "KJAC · ILS 19"),
-        ...aircraft);
-    }
   } catch (err) {
     showMsg("Could not start.\n" + err);
     document.getElementById("boot")?.classList.add("is-done");

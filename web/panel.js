@@ -23,10 +23,11 @@ const GAP = 6;
  *   trim      a rocker (nose down above, nose up below) in the bottom right corner, under the right thumb
  *   lever     the throttle, a lever on the right edge above the trim rocker
  */
-export function controlRects(W, H, { top: T, right: R, bottom: B, left: L }, weather = false) {
+export function controlRects(W, H, { top: T, right: R, bottom: B, left: L }, systems = false) {
   const top = T + GAP2;
-  const quick = { x: L + GAP2, y: top, w: 44 + GAP2 + 52, h: 44, direction: "row" };
-  const tw = (weather ? 3 : 2) * (44 + GAP2) - GAP2, topright = { x: W - R - GAP2 - tw, y: top, w: tw, h: 44, direction: "row" };
+  const quick = { x: L + GAP2, y: top, w: 72, h: 44, direction: "row" };
+  // Systems (an airplane that has a sheet of them), Programs (its word where there is room: index.html, 1000 px) and Pause.
+  const tw = (systems ? 44 + GAP2 : 0) + (W >= 1000 ? 96 : 44) + GAP2 + 44, topright = { x: W - R - GAP2 - tw, y: top, w: tw, h: 44, direction: "row" };
   const rowH = 52, rowY = H - B - GAP2 - rowH;
   const trim = { x: W - R - GAP2 - 56, y: H - B - GAP2 - (2 * 44 + 4), w: 56, h: 2 * 44 + 4, direction: "column" };
   const brakeW = W - L - R < 360 ? 56 : 84;
@@ -48,12 +49,12 @@ const GAP2 = 8;
  * clear for the runway on final, `cy` the boresight's height (45 % down), where the status caption, the mode line (FMA)
  * and the annunciation go.
  */
-export function layoutPanel({ width: W, height: H, inset = { top: 0, right: 0, bottom: 0, left: 0 }, instruments = true, sill: sillIn = null, panel3d = false, primary = null, dials = null, cy: cyIn = null, weather = false }) {
+export function layoutPanel({ width: W, height: H, inset = { top: 0, right: 0, bottom: 0, left: 0 }, instruments = true, sill: sillIn = null, panel3d = false, primary = null, dials = null, cy: cyIn = null, systems = false }) {
   const { top: T, right: R, bottom: B, left: L } = inset;
   const cy = cyIn ?? H * 0.45, cx = W / 2, portrait = H > W;
   const half = Math.min(90, W * 0.22);
   const runway = { x: cx - half, y: cy - 30, w: 2 * half, h: 30 + Math.min(140, H * 0.23) };
-  const C = controlRects(W, H, inset, weather);
+  const C = controlRects(W, H, inset, systems);
   const base = { width: W, height: H, cy, runway, quick: C.quick, topright: C.topright, trim: C.trim, brake: C.brake, flaps: C.flaps, thumbs: C.thumbs, cockpit: null };
   // (14 pt short of its right edge: the trim rocker's scale stands left of the rocker, beside the strip's end.)
   const engineAbove = (rightEdge) => ({ x: L + GAP2, y: C.brake.y - GAP2 - 52, w: Math.min(rightEdge - 14 - (L + GAP2), 420), h: 52 });

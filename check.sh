@@ -64,6 +64,12 @@ node scripts/archive-core.mjs
 
 # The node tests load web/sim.wasm and check web/cores/ against it, so they run after the core is built and archived:
 # run before, they would test the previous build's binary.
+echo "== programs (programs/*.rs): the ones the page ships are these sources, and the kits are the names'"
+node programs/sdk.mjs > /dev/null
+before="$(cat web/programs/*.wasm | shasum -a 256)"
+programs/build.sh
+if [ "$before" != "$(cat web/programs/*.wasm | shasum -a 256)" ]; then echo "web/programs/*.wasm was built from other sources: commit the new ones"; exit 1; fi
+
 echo "== visual-aid model and host geodesy (node --test)"
 mkdir -p out
 if node --test --test-reporter=tap test/*.test.mjs > out/node-test.txt 2>&1; then grep -E "^# (tests|pass|fail) " out/node-test.txt; else cat out/node-test.txt; exit 1; fi

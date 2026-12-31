@@ -18,12 +18,13 @@ export function paintButtons(g, layout, { W, H, hands, make, flaps = 0 }) {
     for (const [, x, y, k] of svg.matchAll(/<circle cx="([\d.]+)" cy="([\d.]+)" r="([\d.]+)"/g)) { g.beginPath(); g.arc(+x, +y, +k, 0, 2 * Math.PI); g.stroke(); }
     g.restore();
   };
-  const { quick, topright, trim } = layout, at = (r, k) => ({ x: r.x + k * 52, y: r.y, w: 44, h: 44 });
+  const { quick, topright, trim } = layout;
   g.save();
-  const ap = { ...quick, x: quick.x + (quick.w + 8) / 2, w: (quick.w - 8) / 2 }, menu = { ...quick, w: ap.w };
-  box(menu); drawing("menuBtn", menu); box(ap); text("AP", ap, "600 15px");
-  const names = topright.w > 100 ? ["wxToggle", "sysBtn", "pause"] : ["sysBtn", "pause"];
-  names.forEach((id, k) => { box(at(topright, k)); drawing(id, at(topright, k)); });
+  box(quick); text("Flight", quick, "600 15px");
+  // From the right: Pause, Programs (its word where there is room), and Systems where the airplane has them.
+  const wide = W >= 1000, pause = { ...topright, x: topright.x + topright.w - 44, w: 44 }, programs = { ...pause, x: pause.x - 8 - (wide ? 96 : 44), w: wide ? 96 : 44 };
+  box(pause); drawing("pause", pause); box(programs); text(wide ? "Programs" : "{ }", programs, "600 15px");
+  if (programs.x > topright.x + 1) { const systems = { ...topright, w: 44 }; box(systems); text("SYS", systems, "600 15px"); }
   if (hands === "touch") {
     const t = touchControls(layout, W, H), f = t.flaps, half = (trim.h - 4) / 2;
     box(t.brake); text("BRAKE", t.brake, "700 15px"); box(f);

@@ -102,7 +102,7 @@ fn woodOpen(p: vec3f) -> f32 { return smoothstep(0.105, 0.150, luma(p)); }
 /** Its lightness and warmth about the mean, 0.5 each there: what a single tree takes of it (veg/shaders.js crownTint). */
 fn woodTone(p: vec3f) -> vec2f { let w = woodLook(p); return clamp(vec2f(log2(max(luma(w), 1e-4) / WOOD_MEAN) * 0.45 + 0.5, (w.r / max(w.g, 1e-4) - 0.68) * 1.6 + 0.5), vec2f(0.0), vec2f(1.0)); }
 /** The same wood without its leaves: grey-brown twigs over litter, lighter and darker where the crowns were. CHOSEN. */
-fn woodBare(p: vec3f) -> vec3f { return vec3f(0.066, 0.057, 0.050) * mix(1.0, clamp(luma(woodLook(p)) / WOOD_MEAN, 0.4, 1.9), 0.6); }
+fn woodBare(p: vec3f) -> vec3f { return vec3f(0.080, 0.070, 0.061) * mix(1.0, clamp(luma(woodLook(p)) / WOOD_MEAN, 0.4, 1.9), 0.6); }
 `;
 
 /**
@@ -753,7 +753,8 @@ struct VOut {
     if (cov.has < 0.5) { trust = 1.0 - hidden * havePhoto; }
     var base = mix(own * (0.8 + 0.4 * fbm(xz / 4.1)), albedo, trust);
     // Season: the photograph is high summer. Living cover re-greens (spring, autumn rain), goes dormant (winter).
-    let live = row2.y * (1.0 - inWater) * alive;
+    // (The floor of a wood is litter in shade, no sward: greened or gone to straw with the lawns, it showed pale between the bare crowns.)
+    let live = row2.y * (1.0 - inWater) * alive * ground;
     if (live > 0.0) {
       let green = ra.c0.rgb * (luma(base) / max(luma(ra.c0.rgb), 1e-3));
       base = mix(base, green, live * T.seas.x * 0.65);
@@ -780,8 +781,8 @@ struct VOut {
       if (fM > 0.0) {
         let n2 = (fbm(xz / 13.0 + 7.7) - 0.47) * (1.0 - smoothstep(4.0, 12.0, fpMax)); let n3 = (fbm(xz / 43.0 + 1.9) - 0.47) * (1.0 - smoothstep(12.0, 40.0, fpMax)) + 0.4 * (vnoise(xz / 118.0 + 5.3) - 0.5) * (1.0 - smoothstep(40.0, 120.0, fpMax));
         let rel = xz - F.camPos.xz;
-        let t1 = viewGrain(xz, rel, 0.58 * gx, 0.58 * gy, 0.05); let t2 = viewGrain(xz + 311.0, rel, gx, gy, 0.6);
-        let tuft = mix(0.26, 0.38, T.seas.y) * pow(t1.y, -0.10) * t1.x * (1.0 - under); let clump = 0.12 * pow(t2.y, -0.10) * t2.x * (1.0 - smoothstep(0.8, 2.5, fpMax));     // (a pixel longer than a clump: its cells would be dashes, six pixels wide and one high)
+        let t1 = viewGrain(xz, rel, 0.80 * gx, 0.80 * gy, 0.05); let t2 = viewGrain(xz + 311.0, rel, gx, gy, 0.6);
+        let tuft = mix(0.26, 0.38, T.seas.y) * pow(t1.y, -0.17) * t1.x * (1.0 - under); let clump = 0.12 * pow(t2.y, -0.10) * t2.x * (1.0 - smoothstep(0.8, 2.5, fpMax));     // (a pixel longer than a clump: its cells would be dashes, six pixels wide and one high)
         let dry = n2 * 0.9 + n3 * 1.1 + 0.45 * clump + 0.2 * tuft;
         // Where the sward is thin or the ground drains it is straw, in the hollows and where it was fed it is dark and green: more so out of season,
         // when only part of it is dormant (cool-season turf: fescue stays a dull green, crabgrass and bent go to straw).

@@ -72,7 +72,7 @@ def main(folder):
              ("lines beside the compass", lines, {**meta, "moving": True}, geo, {"comb"}), ("squares beside the compass", squares, {**meta, "moving": True}, geo, {"comb"}),
              ("no smoothing", steps, meta, geo, {"edges"}),
              ("out of focus", blur(good, 2), meta, geo, {"blurred"}), ("a lever over a dial", good, {**meta, "overlays": lever}, geo, {"covered"}),
-             ("a button over the throttle", good, {**meta, "crowded": ["button wxToggle and lever"]}, geo, {"crowded"}),
+             ("a button over the throttle", good, {**meta, "crowded": ["button sysBtn and lever"]}, geo, {"crowded"}),
              ("a black picture", good * 0, meta, geo, {"missing", "empty"}), ("the renderer gave up", good, {**meta, "errors": ["draw failed"]}, geo, {"errors"})]
     with ProcessPoolExecutor(min(4, os.cpu_count() or 1)) as e: found = list(e.map(one, ((lin, m, g, art, title, bare) for title, lin, m, g, _, *bare in cases)))
     failed = 0

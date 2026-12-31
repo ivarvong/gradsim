@@ -74,7 +74,16 @@ const here = () => {
   return { search: location.search, coarse: media("(pointer: coarse)"), anyCoarse: media("(any-pointer: coarse)"), touchPoints: globalThis.navigator?.maxTouchPoints ?? 0,
     ua: globalThis.navigator?.userAgent ?? "", shortSide: globalThis.screen ? Math.min(screen.width || Infinity, screen.height || Infinity) : Infinity };
 };
-export const FIT_NAME = fitName(here()), FIT = FITS[FIT_NAME];
+/**
+ * One size down, for a page whose graphics have failed on this device (again.js): a computer takes a phone's sizes, a phone
+ * these in place of its own. Read from the page's session, or from a worker's address (gfx/jobs.js).
+ */
+export const SMALLER = { maxPixels: 7e5, workers: 1, shadow: 1024, photo: 96, materials: 96, cityPhoto: 112, trees: { levels: 0.5, reach: 0.6, under: 0.5, lists: 0.35 }, city: 60,
+  occlusion: { directions: 64, size: 1536, cabin: 1024 } };
+export const SMALLER_KEY = "gradsim.smaller";
+const smaller = () => { try { return new URLSearchParams(here().search).has("smaller") || sessionStorage.getItem(SMALLER_KEY) === "1"; } catch { return false; } };
+const own = fitName(here());
+export const IS_SMALLER = smaller(), FIT_NAME = IS_SMALLER ? "phone" : own, FIT = IS_SMALLER && own === "phone" ? { ...FITS.phone, ...SMALLER } : FITS[FIT_NAME];
 
 /** Every second post (or k-th) of a square or rectangular field of `n` numbers a post: box averages of k x k. */
 export function thin(src, w, h, n, k) {

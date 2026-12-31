@@ -176,6 +176,8 @@ export async function loadCore(bytes) {
     },
     /** One named value from the current snapshot. Angles are radians, the rest SI. */
     get(name) { return wire()[field[name]]; },
+    /** The current snapshot's numbers in the order of schema.fields: the core's own memory, live. Take it again after a step. */
+    values: () => wire(),
     /** The whole snapshot as an object. */
     snapshot() { const w = wire(), names = schema.fields, out = {}; for (let i = 0; i < names.length; i++) out[names[i]] = w[i]; return out; },
     /**

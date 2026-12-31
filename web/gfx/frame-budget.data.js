@@ -33,7 +33,7 @@ export default {
     "lights":     { "label": "Airport lights, glass, propeller", "passes": ["forward"], "code": ["lab/hero/lights.js"] },
     "post":       { "label": "Antialiasing, bloom, tone", "passes": ["taa", "dof-pre", "dof-gather", "dof-fill", "dof-comp", "mb", "meter", "ltm", "bloom", "lens", "final"], "code": ["lab/hero/post.js", "lab/hero/dof.js", "lab/hero/camera.js"] },
     "panel":      { "label": "Instruments and HUD", "passes": ["glass-v", "glass-h"], "code": ["lab/hero/control-glass.js", "panel.js", "pfd.js", "instruments.js", "hud-status.js", "fly.js"] },
-    "flight":     { "label": "Flight physics and controls", "passes": [], "code": ["sim-host.js", "sim.wasm", "autopilot.js", "pilot.js", "feel.js", "gamepad.js", "keys.js", "wx/"] },
+    "flight":     { "label": "Flight physics and controls", "passes": [], "code": ["sim-host.js", "sim.wasm", "programs/host.js", "programs/page.js", "pilot.js", "feel.js", "gamepad.js", "keys.js", "wx/"] },
     "frame":      { "label": "Frame set-up and shared targets", "passes": [], "code": ["lab/hero/renderer.js", "lab/hero/gpu.js", "flight-page.js"] },
     "profiler":   { "label": "This recorder", "passes": ["plant"], "code": ["gfx/recorder.js", "gfx/slo.js", "gfx/frame-budget.js", "gfx/gpu-ledger.js", "gfx/budget-view.js", "gfx/otlp.js", "gfx/plant.js"] }
   },

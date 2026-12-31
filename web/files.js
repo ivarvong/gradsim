@@ -62,7 +62,7 @@ export function nearestWorld(regions, { lat, lon }) {
 /** Ask for a flight's files (`base`: flightWorld's), once. A file that fails is left to the loader that needs it. */
 export function askForFlight(base, vehicle = "c172") { if (!flights.has(base)) flights.set(base, askAll(base, vehicle)); return flights.get(base); }
 async function askAll(base, vehicle) {
-  const first = [ask("sim.wasm"), ask("ext/autopilot.wasm")], baked = [];
+  const first = [ask("sim.wasm")], baked = [];
   if (vehicle === "c172" && COUNTRY.under[base]) first.push(...[COUNTRY.base + COUNTRY.index, COUNTRY.coarse, COUNTRY.base + COUNTRY.under[base]].map((f) => ask(f)));
   const far = askJson(base + "farfield.json").then((f) => Promise.all([f.tiers.inner.heights, f.tiers.outer.heights, f.tiers.inner.colour, f.tiers.outer.colour, f.detail.file].map((n) => ask(`${base}${f.dir}/${n}`))));
   const world = await askJson(base + "world.json");

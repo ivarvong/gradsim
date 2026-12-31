@@ -57,7 +57,7 @@ async def main():
             async def go(q):
                 await page.goto(base + q)
                 await page.wait_for_function("window.sim && sim.core", timeout=150000)
-                await ev("document.getElementById('briefGo').click()")
+                await ev("document.getElementById('fly').click()")
                 await page.wait_for_timeout(300)
             res["renderer"] = None
             shot = lambda name: page.screenshot(path=os.path.join(out, name + ".jpg"), type="jpeg", quality=82)
@@ -169,8 +169,8 @@ async def main():
                 # Pause: silence.
                 await page.keyboard.press("Space"); await page.wait_for_timeout(500); L["pausedLevel"] = await ev("__lvl()"); L["pausedMaster"] = await ev("sim.feel().sound.master"); await page.keyboard.press("Space")
                 # Mute and volume persist.
-                await ev("(sim.menu(true), document.getElementById('muteBtn').click(), 1)"); L["stored"] = await ev("({ mute: localStorage.getItem('gradsim.mute.v1'), muted: sim.feel().muted })")
-                await ev("(document.getElementById('muteBtn').click(), sim.menu(false), 1)")
+                await ev("((v, e = document.getElementById('volume')) => { e.value = v; e.dispatchEvent(new Event('input')); return 1; })(0)"); L["stored"] = await ev("({ mute: localStorage.getItem('gradsim.mute.v1'), muted: sim.feel().muted })")
+                await ev("((v, e = document.getElementById('volume')) => { e.value = v; e.dispatchEvent(new Event('input')); return 1; })(70)")
                 res["landing"] = L
 
             if "crash" in what:

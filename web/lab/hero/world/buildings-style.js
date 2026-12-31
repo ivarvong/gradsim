@@ -60,7 +60,7 @@ const NORTHEAST = {
     office: [{ w: 5, mat: "curtain", colours: [DARKGLASS, [0.07, 0.09, 0.1], [0.1, 0.1, 0.09]] }, { w: 3, mat: "panel", colours: [CONCRETE, [0.6, 0.58, 0.53]] }, { w: 2, mat: "brick", colours: [BRICK2, BUFF] }],
     retail: [{ w: 4, mat: "stucco", colours: [CREAM, [0.6, 0.56, 0.5], WHITE] }, { w: 3, mat: "brick", colours: [BRICK, BUFF] }, { w: 3, mat: "panel", colours: [CONCRETE, [0.55, 0.52, 0.47]] }],
     industrial: [{ w: 6, mat: "corrugated", colours: [[0.55, 0.56, 0.56], [0.62, 0.6, 0.52], [0.25, 0.33, 0.42], [0.3, 0.36, 0.3]] }, { w: 3, mat: "panel", colours: [CONCRETE] }, { w: 1, mat: "brick", colours: [BRICK2] }],
-    hangar: [{ w: 1, mat: "corrugated", colours: [[0.50, 0.50, 0.48], [0.47, 0.44, 0.36], [0.36, 0.40, 0.43], [0.42, 0.42, 0.40], [0.55, 0.54, 0.50], [0.28, 0.33, 0.38], [0.44, 0.41, 0.33]] }],   // factory paint, chalked and dusty: none is white
+    hangar: [{ w: 1, mat: "corrugated", colours: [[0.33, 0.33, 0.315], [0.30, 0.27, 0.21], [0.25, 0.29, 0.33], [0.26, 0.26, 0.245], [0.40, 0.39, 0.36], [0.15, 0.20, 0.26], [0.35, 0.31, 0.24], [0.22, 0.25, 0.22]] }],   // factory paint, chalked and dusty: none is white
     institutional: [{ w: 7, mat: "brick", colours: [BRICK, BRICK2, BUFF] }, { w: 3, mat: "panel", colours: [CONCRETE, [0.6, 0.58, 0.53]] }],
     church: [{ w: 4, mat: "stone", colours: [[0.4, 0.38, 0.35], [0.33, 0.31, 0.3]] }, { w: 3, mat: "lap", colours: [WHITE] }, { w: 3, mat: "brick", colours: [BRICK] }],
   },

@@ -61,7 +61,7 @@ export async function hashCode(dir) {
   const mode = process.env.PRELOAD ?? "none"; // measured 2026-11-29: neither preload mode beat none (notebook)
   if (!["none", "modules", "wasm"].includes(mode)) throw new Error("PRELOAD must be none, modules or wasm");
   const preload = (mode === "none" ? [] : [...seen].sort().map((d) => `<link rel="modulepreload" href="/${out.get(d)}">`)).concat(
-    mode === "wasm" ? ["sim.wasm", "ext/autopilot.wasm"].map((w) => `<link rel="preload" as="fetch" crossorigin href="/${out.get(w)}">`) : [])
+    mode === "wasm" ? ["sim.wasm"].map((w) => `<link rel="preload" as="fetch" crossorigin href="/${out.get(w)}">`) : [])
     .map((l) => l + "\n").join("");
   const map = `<script type="importmap">\n${JSON.stringify({ imports })}\n</script>\n`;
   const head = /<script async src="\/code\//;

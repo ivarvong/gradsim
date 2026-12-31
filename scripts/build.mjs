@@ -17,7 +17,7 @@
 //  3. the classic <script src="telemetry.js"> is rewritten to its hashed URL (import maps do not cover classic scripts).
 //  4. checks: every relative import specifier in every module resolves to a known file; no *.js/*.wasm is left outside
 //     /code/; PRELOAD=none|modules|wasm (default none: measured, no win) adds <link rel=modulepreload> for the page's static module graph,
-//     and with wasm also <link rel=preload as=fetch> for sim.wasm and ext/autopilot.wasm.
+//     and with wasm also <link rel=preload as=fetch>.
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { hashCode } from "./hash-code.mjs";
 import { join, posix, resolve } from "node:path";

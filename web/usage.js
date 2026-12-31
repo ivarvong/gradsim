@@ -1,6 +1,6 @@
-// What the page says about the data it sends (web/telemetry.js), and the switch that stops it. The switch is in the
-// flight's menu, the observer's menu, the launcher's footer, orbit's bar and on /privacy; the notice is one line on the
-// flight's briefing, and a small card anywhere else until it has been answered once. privacy.html is the full text.
+// What the page says about the data it sends (web/telemetry.js), and the switch that stops it. The switch is in
+// Settings, the observer's menu, orbit's bar and on /privacy; the notice is one line on the
+// Flight sheet, and a small card anywhere else until it has been answered once. privacy.html is the full text.
 // telemetry.js is async and may load after this, or never (a content blocker stops it: then nothing is sent, and the
 // switch says so). Everything here follows its "gradsim:usage" event.
 
@@ -35,10 +35,10 @@ export function usageSwitch(button, note = null) {
   paint();
 }
 
-/** The notice has been read (Fly on the briefing, OK on the card): it does not come back. Not while it said nothing. */
+/** The notice has been read (Fly on the Flight sheet, OK on the card): it does not come back. Not while it said nothing. */
 export function noticeSeen() { if (api()?.state().on) see(); }
 
-/** One line for a sheet that is read before the flight (the briefing): what is measured, and off in one press. */
+/** One line for a sheet that is read before the flight (the Flight sheet): what is measured, and off in one press. */
 export function noticeLine() {
   const line = el("p", "", "usageLine"), off = el("button", "Turn off"), text = el("span"), read = seen();
   let shown = false;

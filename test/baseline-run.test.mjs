@@ -61,7 +61,7 @@ test("the flags for measuring are accepted and never go into a link; every flag 
   assert.ok(p.ok, p.error?.message);
   const link = new URLSearchParams(buildUrl(p.scene, catalog)); assert.equal(link.get("quality"), "high");
   for (const k of MEASURE_KEYS) { assert.ok(!link.has(k), k); assert.ok(!(k in p.scene.tools), k); assert.ok(!TOOL_KEYS.includes(k), k); }
-  assert.equal(parseScene("?budget=1", catalog).scene.kind, "flight", "as a query of only tool flags always was"); assert.equal(parseScene("", catalog).scene.kind, "home");
+  assert.equal(parseScene("?budget=1", catalog).scene.kind, "flight", "as a query of only tool flags always was"); assert.equal(parseScene("", catalog).scene.kind, "flight");
   assert.equal(parseScene("?mode=flight&hz=", catalog).ok, false); assert.equal(parseScene("?mode=flight&hzz=60", catalog).error.code, "unknown-parameter");
   const read1 = [...read("web/flight-page.js").matchAll(/\bparams\.(?:get|has)\("([^"]+)"\)/g)].map((m) => m[1]), keys = [...new Set(read1)];
   assert.ok(keys.length > 15 && keys.includes("hz"));

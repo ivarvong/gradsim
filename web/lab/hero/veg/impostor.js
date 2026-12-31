@@ -149,7 +149,7 @@ struct IOut {
   @location(2) x0: vec3f,                        // the fragment's point on the quad, form space (m), relative to the sphere's centre
   @location(3) @interpolate(flat) eye: vec4f,    // the eye in form space relative to the centre; w: 1 perspective, 0 parallel (shadow)
   @location(4) @interpolate(flat) frames: vec4f, // weights of the three views blended, the heaviest first; mip level
-  @location(5) @interpolate(flat) cells: vec4u,  // those views (row * VIEWS + column); form | 256 if leaves may be down on this date
+  @location(5) @interpolate(flat) cells: vec4u,  // those views (row * VIEWS + column); form | 256 if leaves may be down on this date | 512 if they are
   @location(6) @interpolate(flat) tree: vec4f,   // vigour, red gene, lateness, random
   @location(7) @interpolate(flat) rot: vec4f,    // heading cos, sin; scales xz, y
   @location(8) rel: vec3f,
@@ -244,7 +244,7 @@ fn build(vi: u32, ii: u32, toEye: vec3f, parallel: bool) -> IOut {
   // scraps, dark against a bright sky. A photograph shows a haze that thickens toward the foot.
   let bare = !parallel && bareness(SP[u32(Fm.b.x + 0.5)], V.season.x, I.c.z) > 0.6;
   o.frames = vec4f(w, min(mip + select(0.0, 0.6, bare), 3.0));
-  o.cells = vec4u(cells, form | select(0u, 256u, mayShed(SP[u32(Fm.b.x + 0.5)], V.season.x, I.c.z)));
+  o.cells = vec4u(cells, form | select(0u, 256u, mayShed(SP[u32(Fm.b.x + 0.5)], V.season.x, I.c.z)) | select(0u, 512u, bare));
   o.fade = meshFade(d, V);
   o.tint = tintOf(slot, I.b.z);
   // w: how far the canopy sheet has taken over (canopy.js fades in by the same horizontal distance).
@@ -318,7 +318,7 @@ fn wood(p: vec2f, f: f32) -> f32 {
   // the pixel, over the frames the temporal filter holds; leaves keep the half.
   // (A tree that has shed: a fifth denser than its painted twigs, for the finest ones no texel holds. Its few dead leaves are the wood's company, a dot
   // each if they were cut at the half.)
-  let shed = (i.cells.w & 256u) != 0u && bareness(SP[u32(FM[i.cells.w & 255u].b.x + 0.5)], V.season.x, i.tree.z) > 0.6;
+  let shed = (i.cells.w & 768u) == 768u;
   let share = (0.04 + 0.92 * wood(i.pos.xy, F.misc.y)) * select(1.0, 0.82, shed); let least = min(share, 0.5);
   let t = cover(i, least);
   // Leaves: half way between a cut at the half and their share. Cut hard, a crown against the sky was a blob of paper scraps; a real one's rim and its
