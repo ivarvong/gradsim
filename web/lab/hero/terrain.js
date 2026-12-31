@@ -563,7 +563,7 @@ struct VOut {
   // +-900 m (a 4 km noise), so no rectangle shows from altitude. wA <= wR: the far field is wanted wherever wA < 1.
   let wA = smoothstep(0.0, 2500.0, insideBox(xz, T.bounds) - 400.0 + (fbm(xz / 4000.0) - 0.5) * 1800.0) * wR;
   var farS: FarS;
-  if (wA < 1.0) {
+  if (wA < 1.0 || T.vt2.w < 0.5) {      // (all of a place that has no photograph: data/made.js)
     farS = farSurface(xz, gx, gy, i.h);
     // Round a city the far field is suburb to the horizon, which a colour a pixel of 500 m draws as bands of sand: roofs and the trees between them, as fine as the pixel
     // can hold, about that colour's own lightness and greyer. CHOSEN against the photographs' far fields (tools/city).
@@ -650,6 +650,7 @@ struct VOut {
   // The photograph gives way to the far ground over a few kilometres along a ragged line, not at the region's straight edge.
   let wC = smoothstep(0.0, 2600.0, insideBox(xz, T.bounds) + (fbm(xz / 1700.0 + 2.2) - 0.47) * 2600.0);
   let havePhoto = sat(ph.a) * wC;
+  let seen = max(havePhoto, farS.near);      // the near ground's satellite picture (globe.js) says as well as the photograph what is green and what is paved
   albedo = mix(farC, albedo, havePhoto);
 
   // Open water is world/water.js's (its own pass over the lit HDR, the bed carved here from its field); the terrain's
@@ -701,11 +702,11 @@ struct VOut {
     if (cov.has < 0.5) {
       // No map here (or no bake at all): meadow where the photograph is green, pavement where it has next to no colour of
       // its own, dry grass and soil otherwise; beyond the region, by relief.
-      let green = sat((albedo.g - max(albedo.r, albedo.b)) * 14.0 + 0.35 * (1.0 - havePhoto));
+      let green = sat((albedo.g - max(albedo.r, albedo.b)) * 14.0 + 0.35 * (1.0 - seen));
       let hi = max(albedo.r, max(albedo.g, albedo.b)); let grey = 1.0 - smoothstep(0.14, 0.28, (hi - min(albedo.r, min(albedo.g, albedo.b))) / max(hi, 1e-3));
-      let paved = grey * smoothstep(0.045, 0.08, hi) * havePhoto;
+      let paved = grey * smoothstep(0.045, 0.08, hi) * seen;
       a = select(3u, 2u, green > 0.4); b = select(5u, select(8u, 9u, hi > 0.14), paved > 0.3); wb = select(0.35 * (1.0 - green), paved, paved > 0.3);
-      if (havePhoto <= 0.0) { a = 2u; b = 0u; wb = 1.0 - green; }
+      if (seen <= 0.0) { a = 2u; b = 0u; wb = 1.0 - green; }
       alive = green;
       if (steep > 0.9) { b = 13u; wb = smoothstep(0.9, 1.3, steep); }
     }
@@ -771,7 +772,7 @@ struct VOut {
     // patches of a field (10-30 m), darker and greener or paler and yellower together, as a sward is from 100 ft. Faded
     // in as the pixel shrinks below a metre (beyond, the photograph carries it). (Round m01 final: an even green felt.)
     // (Turf the map calls soil or gravel, as it does along an airfield's edges, is known by the photograph's own hue: green over blue, and as green as red.)
-    let turfy = havePhoto * (1.0 - inWater) * smoothstep(0.15, 0.28, 1.0 - albedo.b / max(albedo.g, 1e-3)) * smoothstep(0.90, 0.99, albedo.g / max(albedo.r, 1e-3));
+    let turfy = seen * (1.0 - inWater) * smoothstep(0.15, 0.28, 1.0 - albedo.b / max(albedo.g, 1e-3)) * smoothstep(0.90, 0.99, albedo.g / max(albedo.r, 1e-3));
     let sod = max(smoothstep(0.0, 0.3, live), turfy);
     if (sod > 0.0) {
       // The patches are wide enough to be seen at a slant long after a pixel is longer than a metre; what is finer than the pixel is the grain's
@@ -1227,7 +1228,7 @@ export async function createTerrain(gpu, frameBuffer, shadowFrameBuffers, world,
     setCityLight, setCityNight(v, strength = 1) { TU[(uCity + 1) * 4] = v; TU[(uCity + 1) * 4 + 1] = strength; },
     /** The view the streaming follows: { eye, pixel (radians a pixel), planes }. Without it the eye alone is used. */
     setView(v) { S.view = v; },
-    stats: () => ({ photo: S.photo?.stats() ?? null, materials: S.mats?.stats() ?? null }),
+    stats: () => ({ photo: S.photo?.stats() ?? null, materials: S.mats?.stats() ?? null, near: far.near() }),
     /** Per frame: clip centres about the camera; the tiles the view needs; the far shadow when the sun has moved. */
     update(cam, sunDir, view) {
       footprint = view;
