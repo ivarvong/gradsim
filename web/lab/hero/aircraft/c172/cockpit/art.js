@@ -250,18 +250,18 @@ const DRAW = {
   },
   paper(c, w, h) {
     // A page of a checklist: a heading, short lines in pairs, a box, a coffee ring's arc. Words too small to read from a seat, so bars of a word's length.
-    c.fillStyle = "#b9b29c"; c.fillRect(-w / 2, -h / 2, w, h); c.fillStyle = "#5d5a50"; c.fillRect(-w * 0.44, -h * 0.44, w * 0.42, h * 0.045); c.fillRect(w * 0.20, -h * 0.44, w * 0.22, h * 0.03);
+    c.fillStyle = "#b2afa5"; c.fillRect(-w / 2, -h / 2, w, h); c.fillStyle = "#5d5a50"; c.fillRect(-w * 0.44, -h * 0.44, w * 0.42, h * 0.045); c.fillRect(w * 0.20, -h * 0.44, w * 0.22, h * 0.03);
     c.fillStyle = "#858071"; let r = 5; const next = () => (r = (r * 73 + 41) % 199) / 199;
     for (let j = 0; j < 24; j++) { const y = -h * 0.36 + j * h * 0.034; if (j % 6 === 5) { c.fillStyle = "#55524a"; c.fillRect(-w * 0.44, y, w * (0.18 + 0.12 * next()), h * 0.019); c.fillStyle = "#858071"; continue; }
       for (let x = -0.44; x < -0.05 - 0.12 * next();) { const l = 0.03 + 0.07 * next(); c.fillRect(x * w, y, l * w, h * 0.012); x += l + 0.014; } c.fillRect(w * 0.20, y, w * (0.06 + 0.16 * next()), h * 0.012); }
     c.strokeStyle = "#8d3a30"; c.lineWidth = h * 0.012; c.strokeRect(-w * 0.45, h * 0.26, w * 0.88, h * 0.18);
     c.strokeStyle = "rgba(120,86,48,0.35)"; c.lineWidth = h * 0.02; c.beginPath(); c.arc(w * 0.28, h * 0.10, h * 0.24, 0.4, 5.1); c.stroke();
     c.strokeStyle = "rgba(255,255,255,0.4)"; c.lineWidth = h * 0.01; c.beginPath(); c.moveTo(w * 0.05, -h / 2); c.lineTo(w * 0.052, h / 2); c.stroke();   // its fold
-    aged(c, w, h, "#d2cbbb");
+    aged(c, w, h, "#e6e3da");
   },
   tape(c, w, h, T) {
     // Embossed label tape: the letters are the tape itself, stretched white, each struck a little differently; the feed's teeth mark the edges.
-    c.fillStyle = "#5c1311"; c.fillRect(-w / 2, -h / 2, w, h); c.fillStyle = "#7a231e"; c.fillRect(-w / 2, -h / 2, w, h * 0.07); c.fillStyle = "#3c0a09"; c.fillRect(-w / 2, h * 0.42, w, h * 0.08);
+    c.fillStyle = "#6e1714"; c.fillRect(-w / 2, -h / 2, w, h); c.fillStyle = "#7a231e"; c.fillRect(-w / 2, -h / 2, w, h * 0.07); c.fillStyle = "#3c0a09"; c.fillRect(-w / 2, h * 0.42, w, h * 0.08);
     const t = [...T.registration]; t.forEach((ch, k) => { const x = (k - (t.length - 1) / 2) * w * 0.135, y = h * (0.03 + 0.03 * Math.sin(k * 2.7)); lines(c, ch, x + h * 0.02, y + h * 0.03, h * 0.66, "#4a0b09", "center", 700); lines(c, ch, x, y, h * 0.66, ["#ddd3c8", "#c9b4a9", "#e2dad0"][k % 3], "center", 500); });
     c.strokeStyle = "rgba(220,205,195,0.35)"; c.lineWidth = h * 0.03; c.beginPath(); c.moveTo(w * 0.40, -h * 0.4); c.lineTo(w * 0.47, h * 0.42); c.stroke();
   },
@@ -271,7 +271,7 @@ const DRAW = {
     c.strokeStyle = "#7c2a20"; c.lineWidth = h * 0.022; c.strokeRect(-w * 0.44, -h * 0.40, w * 0.88, h * 0.80); c.fillStyle = "#7c2a20"; c.fillRect(-w * 0.44, -h * 0.40, w * 0.88, h * 0.26);
     lines(c, "NO SMOKING", 0, -h * 0.26, h * 0.17, "#d9cfa9", "center", 700); lines(c, "FASTEN\nSEAT BELTS", 0, h * 0.13, h * 0.17, "#4a3d2a", "center", 700);
     c.strokeStyle = "rgba(70,55,30,0.55)"; c.lineWidth = h * 0.010; for (const [a, b, e] of [[-0.31, -0.24, 0.05], [0.18, 0.12, -0.07], [0.36, 0.33, 0.04]]) { c.beginPath(); c.moveTo(a * w, -h / 2); c.lineTo((a + e) * w, -h * 0.1); c.lineTo(b * w, h / 2); c.stroke(); }
-    aged(c, w, h, "#c2bcae");
+    aged(c, w, h, "#d6d2c8");
   },
   notice(c, w, h) {
     // An owner's notice, typed, under clear film that has gone brown from its edges inward. (The words and the speed are the placard's: c172 POH section 2.)

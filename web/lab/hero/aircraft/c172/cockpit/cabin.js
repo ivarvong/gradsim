@@ -83,7 +83,7 @@ function paper(part, f, hx, hy, mat, M, ear) {
   part.rbox([0, 0, 0], [hx - 0.0004, hy - 0.0004, 0.0010], 0.0005, { frame: f, mat: M(mat), segs: 1 });
   const e = 0.017, z = 0.0013, uv = (x, y) => [...cellUV("paper", 0.5 + x / (2 * hx) * (mat === "cabCard" ? 0.6 : 0.98), 0.5 - y / (2 * hy) * 0.98), 1, 1], L = (x, y, h = z) => toFrame(f, [x, y, h]);
   const c = [[-hx, -hy], [hx, -hy], [hx, hy - e], [hx - e, hy], [-hx, hy]].map(([x, y]) => [x * ear, y]);
-  const id = c.map(([x, y]) => part.v(L(x, y), f.z, M("artCard"), uv(x * ear, y)));
+  const id = c.map(([x, y]) => part.v(L(x, y), f.z, M("artPaper"), uv(x * ear, y)));
   const tri = (i, j, k, w) => (ear > 0 ? part.tri(w[i], w[j], w[k]) : part.tri(w[i], w[k], w[j]));
   tri(0, 1, 2, id); tri(0, 2, 3, id); tri(0, 3, 4, id);
   const n = unit(add(f.z, mul(add(f.x.map((v) => v * ear), f.y), 0.35))), g = [[hx, hy - e, z], [hx - e, hy, z], [hx - e * 0.94, hy - e * 0.90, z + 0.0022]].map(([x, y, h]) => part.v(L(x * ear, y, h), n, M(mat)));
@@ -252,7 +252,7 @@ export function generate(model) {
       const w = W(DECAL.fs, DECAL.wl), up = w.y[1] < 0 ? mul(w.y, -1) : w.y, right = cross(up, w.z), c = Math.cos(DECAL.turn), n = Math.sin(DECAL.turn), hw = 0.56 * IN, hh = 0.38 * IN;
       const X1 = add(mul(right, c), mul(up, n)), Y1 = cross(w.z, X1), high = (x, y) => 0.0004 + 0.0042 * Math.max(0, x / hw * 0.6 - y / hh * 0.6 - 0.62) ** 1.5;
       const at = (x, y) => { const q = add(w.o, add(mul(X1, x), mul(Y1, y))); return mad(skinWall(q, s), w.z, high(x, y)); };
-      S(trim, (x, y) => at(x, y), linspace(-hw, hw, 9), linspace(-hh, hh, 7), { mat: M("artCard"), uv: (x, y) => [...cellUV("decal", 0.5 + x / (2 * hw), 0.5 - y / (2 * hh)), 1, 1] }, w.z);
+      S(trim, (x, y) => at(x, y), linspace(-hw, hw, 9), linspace(-hh, hh, 7), { mat: M("artPaper"), uv: (x, y) => [...cellUV("decal", 0.5 + x / (2 * hw), 0.5 - y / (2 * hh)), 1, 1] }, w.z);
     }
     // Armrest: a padded rail with the pull moulded over it.
     let f = W(47.5, 2.2);

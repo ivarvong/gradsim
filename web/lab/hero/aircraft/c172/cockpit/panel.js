@@ -70,6 +70,7 @@ export const MATERIALS = [
   { name: "artFace", baseColor: [0.035, 0.035, 0.038], metallic: 0, roughness: 0.6, coat: 0, kind: "art" },         // matt printed dials and cards
   { name: "artPlate", baseColor: [0.03, 0.03, 0.032], metallic: 0, roughness: 0.46, coat: 0, kind: "art" },          // satin plastic overlays, radio faces
   { name: "artCard", baseColor: [0.55, 0.53, 0.45], metallic: 0, roughness: 0.7, coat: 0, kind: "art" },             // paper
+  { name: "artPaper", baseColor: [0.45, 0.43, 0.36], metallic: 0, roughness: 0.6, coat: 0, kind: "art", sort: 2 },          // loose paper, stickers, tape
   { name: "artHorizon", baseColor: [0.2, 0.3, 0.5], metallic: 0, roughness: 0.5, coat: 0, kind: "art" },
   { name: "artLit", baseColor: [0.35, 0.10, 0.02], metallic: 0, roughness: 0.3, coat: 0, kind: "art", emissive: 2600 },   // the radios' gas-discharge displays (cd/m^2 at full)
   { name: "artLitDim", baseColor: [0.35, 0.10, 0.02], metallic: 0, roughness: 0.3, coat: 0, kind: "art", emissive: 1700 },   // an older one, on its last years
@@ -473,8 +474,8 @@ export function generate(model) {
       for (let k = 0; k + 1 < rows.length; k++) fixed.quad(rows[k][0], rows[k + 1][0], rows[k + 1][1], rows[k][1]);
       for (const [p, q, nn] of [[[-hw, -hh], [hw, -hh], [0, -1, 0]], [[hw, -hh], [hw, hh], [1, 0, 0]]]) fixed.polygon([at(p[0], p[1], 0), at(q[0], q[1], 0), at(q[0], q[1], h(q[0])), at(p[0], p[1], h(p[0]))], nn, M(back));
     };
-    sticker("tape", BLANK.bl - 0.05, BLANK.wl + 0.34, 0.5, 1.12, 0.19, -0.028, 0.0, "artPlate", "tapeRed");
-    sticker("notice", -5.92, 15.24, 0, 1.18, 0.17, 0.014, 1.6, "artCard", "panelDirt");
+    sticker("tape", BLANK.bl - 0.05, BLANK.wl + 0.34, 0.5, 1.12, 0.19, -0.028, 0.0, "artPaper", "tapeRed");
+    sticker("notice", -5.92, 15.24, 0, 1.18, 0.17, 0.014, 1.6, "artPaper", "panelDirt");
     // The control wheels' bushings (the shafts are the controls module's).
     for (const s of [-1, 1]) lathe(fixed, lp(s * YOKE.bl, YOKE.wl, s < 0 ? PLATE_Z : 0), [[0.95 * IN, 0], [0.95 * IN, 1.2 * MM], [0.88 * IN, 2.2 * MM], [0.64 * IN, 2.6 * MM], [0.62 * IN, -3 * MM]], M("bezelBlack"), 48);
     // The engine controls' panel nuts.

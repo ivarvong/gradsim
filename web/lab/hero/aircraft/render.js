@@ -541,7 +541,7 @@ override LOD_FADE: bool = false;
     id = ${MAT.cabin}.0;
     // Cabin-only material channel: printed faces / pointers at 1, the
     // stationary fittings' local obstruction at 0..0.5 everywhere else.
-    // inkOnly: a painted plate, whose lettering counts as printed and whose paint does not.
+    // inkOnly: a painted plate, whose lettering counts as printed and whose paint does not. (sort 2: paper and stickers, lit as what they lie on is.)
     // A print's own share of the light (panelLight) goes in the top quarter of the channel: lighting.js.
     let share = panelLight(i.local);
     // The sheets.
@@ -549,7 +549,7 @@ override LOD_FADE: bool = false;
     occ *= mix(select(0.40, 0.80, kind == ${KIND.art}), 1.0, share);
     // (A dial keeps most of the light wherever it is: its marks are there to be read, tools/realism/dials.py holds them to it. The sheet takes the shade.)
     let read = mix(0.92, 1.0, share);
-    param = select(0.5 * i.ao.y, 0.76 + 0.24 * read, (kind == ${KIND.art} && (m.fx.w < 0.5 || luma(albedo) > 0.10)) || m.fx.z > 0.5);
+    param = select(0.5 * i.ao.y, 0.76 + 0.24 * read, (kind == ${KIND.art} && (m.fx.w < 0.5 || (m.fx.w < 1.5 && luma(albedo) > 0.10))) || m.fx.z > 0.5);
   }
   if (coat > 0.0) { id = ${MAT.clearcoat}.0; param = coat; }
   if (m.surf.w > 0.0) {
