@@ -159,7 +159,8 @@ To have somebody to talk to: Programs, Add an airplane. Another Cessna joins, th
 
 `draw.frame(width, height)` starts a new picture in units of your own, x right and y down; what you draw after it replaces the
 last one when the call ends. Colours are `0xRRGGBB`. `push`, `shift`, `turn`, `clip` and `pop` work like a canvas. Not calling
-`frame` leaves the last picture up. `--picture out.svg` in the runner saves it. [programs/pfd.rs](../programs/pfd.rs) is a
+`frame` leaves the last picture up. The page shows it in its own shape, at most 300 pixels wide
+(40 % of a narrow window) and 60 % of the window high. `--picture out.svg` in the runner saves it. [programs/pfd.rs](../programs/pfd.rs) is a
 whole flight display.
 
 `knob.altitude(value, least, most, step)` is a knob in your part of the page: pass the value you have, use the one it answers,
