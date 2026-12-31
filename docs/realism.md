@@ -49,3 +49,16 @@ python3 tools/realism/blind.py sheet --photos <set> --ours out/realism --regions
 Any change to `measure.py`, `judge.py`, `limits.json`, `boxes.json` or `views.mjs` after that day is listed here with its reason:
 
 - none
+
+## Results since
+
+The same six views, marks by region (100: the middle photograph, 50: the limit):
+
+| | paint | grass | whole | glass | far | clouds | trim | asphalt | yoke | glareshield | panel |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| Before | 47 | 60 | 61 | 62 | 67 | 67 | 68 | 71 | 73 | 73 | 82 |
+| 31 December | 76 | 68 | 87 | 77 | 74 | 83 | 74 | 91 | 73 | 72 | 72 |
+
+**It still does not pass.** In two more blind rounds (three new judges each, 95 and 104 crops of ours) every crop of ours was told from the photographs, 1.00 as before. What
+they name now: trees as speckle and pasted clumps, land from the air as mottling without roads or fields, one spotless cabin with a blank yoke hub and dials that share one
+glare, hangars still plain, clouds of similar puffs. The panel's mark fell when hard white print and even light went, which the photographs do not have either.
