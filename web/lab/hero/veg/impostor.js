@@ -225,7 +225,7 @@ fn build(vi: u32, ii: u32, toEye: vec3f, parallel: bool) -> IOut {
   // crown's leaves already do (crownSun): twice shaded, the woods from the air were near black out to the last fine cascade and pale beyond. So the
   // card stands on the crown's far side, where it shades the ground and the neighbours only.
   var world = centre + off;
-  if (parallel) { world -= bz * (0.9 * Fm.a.z * pl.sxz); }
+  if (parallel) { world -= bz * (1.3 * Fm.a.z * pl.sxz); }
   let rel = curve(world - F.camPos.xyz);
   o.pos = F.viewProj * vec4f(rel, 1.0);
   o.cur = F.viewProjNJ * vec4f(rel, 1.0);
@@ -240,7 +240,10 @@ fn build(vi: u32, ii: u32, toEye: vec3f, parallel: bool) -> IOut {
   var cells = vec3u(c0 + u32(s.upper) * (W1 + 1u), c0 + 1u, c0 + W1);
   if (w.y > w.x) { w = w.yxz; cells = cells.yxz; }
   if (w.z > w.x) { w = w.zyx; cells = cells.zyx; }
-  o.frames = vec4f(w, min(mip, 3.0));
+  // A bare crown is read half a level coarser: its twigs are a tenth of a texel, and at the pixel's own size what is seen is the painted sprays' holes and
+  // scraps, dark against a bright sky. A photograph shows a haze that thickens toward the foot.
+  let bare = !parallel && bareness(SP[u32(Fm.b.x + 0.5)], V.season.x, I.c.z) > 0.6;
+  o.frames = vec4f(w, min(mip + select(0.0, 0.6, bare), 3.0));
   o.cells = vec4u(cells, form | select(0u, 256u, mayShed(SP[u32(Fm.b.x + 0.5)], V.season.x, I.c.z)));
   o.fade = meshFade(d, V);
   o.tint = tintOf(slot, I.b.z);
@@ -313,11 +316,14 @@ fn wood(p: vec2f, f: f32) -> f32 {
   if ((i.fade > 0.0 && dn <= i.fade) || dn <= i.tree.w) { discard; return; }
   // Twigs are thinner than a texel, and cut at a half they fall into pieces that hang in the air. So wood is drawn by its share of
   // the pixel, over the frames the temporal filter holds; leaves keep the half.
-  let share = 0.04 + 0.92 * wood(i.pos.xy, F.misc.y); let least = min(share, 0.5);
-  let t = cover(i, least);
-  // (The few dead leaves of a tree that has shed are wood's company, a dot each if they were cut at the half.)
+  // (A tree that has shed: a fifth denser than its painted twigs, for the finest ones no texel holds. Its few dead leaves are the wood's company, a dot
+  // each if they were cut at the half.)
   let shed = (i.cells.w & 256u) != 0u && bareness(SP[u32(FM[i.cells.w & 255u].b.x + 0.5)], V.season.x, i.tree.z) > 0.6;
-  if (t.A.a < select(share, 0.5, t.A.b > 0.5 * t.A.a && !shed)) { discard; return; }
+  let share = (0.04 + 0.92 * wood(i.pos.xy, F.misc.y)) * select(1.0, 0.82, shed); let least = min(share, 0.5);
+  let t = cover(i, least);
+  // Leaves: half way between a cut at the half and their share. Cut hard, a crown against the sky was a blob of paper scraps; a real one's rim and its
+  // holes are finer than a pixel and let light through.
+  if (t.A.a < select(share, 0.25 + 0.5 * share, t.A.b > 0.5 * t.A.a && !shed)) { discard; return; }
   if ((i.cells.w & 256u) != 0u && t.A.b > 0.5 * t.A.a) {
     let N = normals(i, t) / t.A.a; let Fm = FM[i.cells.w & 255u];
     if (pigments(i, Fm, placeIn(i, Fm, N.b), N.a, t.A.g / t.A.a).present < 0.5 && hash21(floor(t.a * CELL * VIEWS) + i.tree.w) > BARE) { discard; return; }

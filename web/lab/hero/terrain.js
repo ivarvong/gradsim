@@ -102,7 +102,7 @@ fn woodOpen(p: vec3f) -> f32 { return smoothstep(0.105, 0.150, luma(p)); }
 /** Its lightness and warmth about the mean, 0.5 each there: what a single tree takes of it (veg/shaders.js crownTint). */
 fn woodTone(p: vec3f) -> vec2f { let w = woodLook(p); return clamp(vec2f(log2(max(luma(w), 1e-4) / WOOD_MEAN) * 0.45 + 0.5, (w.r / max(w.g, 1e-4) - 0.68) * 1.6 + 0.5), vec2f(0.0), vec2f(1.0)); }
 /** The same wood without its leaves: grey-brown twigs over litter, lighter and darker where the crowns were. CHOSEN. */
-fn woodBare(p: vec3f) -> vec3f { return vec3f(0.088, 0.071, 0.057) * mix(1.0, clamp(luma(woodLook(p)) / WOOD_MEAN, 0.4, 1.9), 0.6); }
+fn woodBare(p: vec3f) -> vec3f { return vec3f(0.066, 0.057, 0.050) * mix(1.0, clamp(luma(woodLook(p)) / WOOD_MEAN, 0.4, 1.9), 0.6); }
 `;
 
 /**

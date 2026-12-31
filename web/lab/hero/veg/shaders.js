@@ -49,7 +49,7 @@ fn openSky(leafed: f32, bare: f32) -> f32 { return pow(max(leafed, 1e-3), 1.0 - 
  * Neighbours in a photograph from the air differ by a third in lightness and from blue green to yellow green. CHOSEN spread.
  */
 fn crownTint(tone: vec2f, rnd: f32) -> vec3f {
-  let warm = (tone.y - 0.5) * 0.5 + (fract(rnd * 53.17) - 0.5) * 0.30;
+  let warm = clamp((tone.y - 0.5) * 0.45, -0.16, 0.07) + fract(rnd * 53.17) * 0.18 - 0.12;
   return exp2((tone.x - 0.5) * 1.5 + (fract(rnd * 97.31) - 0.5) * 0.75) * vec3f(1.0 + warm, 1.0, 1.0 - 0.7 * warm);
 }
 /** Leaves out of season: needles dull and dark (winter takes the green to brown and wax), the dead leaves an oak or a beech holds weathered

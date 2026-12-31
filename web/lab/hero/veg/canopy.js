@@ -152,18 +152,25 @@ fn crownField(xz: vec2f, H: f32, cover: f32) -> Crown {
   let Vv = normalize(-i.rel);
   let px = length(i.rel) * F.proj.y * 2.0 / F.res.y;   // metres a pixel, across the view
   // Past two to five metres a pixel no crown can be drawn, only averaged: the wood is the photograph's own colour and mottling there.
-  let mass = smoothstep(2.0, 5.0, px) * ph.a;
+  let mass = smoothstep(2.2, 6.0, px) * ph.a;
   let summer = 1.0 - max(smoothstep(300.0, 330.0, V.season.x), 1.0 - smoothstep(115.0, 140.0, V.season.x));
-  let look = mix(woodBare(ph.rgb), woodLook(ph.rgb), summer);
+  // (The photograph's texels are 5 to 7 m, soft where a pixel is finer than that: the groups of crowns, 12 and 31 m, are put back as far as the pixel holds them.)
+  let fp = px * inverseSqrt(max(Vv.y, 0.05)); let groups = (vnoise(i.xz / 12.0) - 0.5) * (1.0 - smoothstep(0.4, 1.2, fp / 12.0)) + 0.8 * (vnoise(i.xz / 31.0 + 7.0) - 0.5) * (1.0 - smoothstep(0.4, 1.2, fp / 31.0));
+  let look = mix(woodBare(ph.rgb), woodLook(ph.rgb), summer) * exp2(1.3 * groups);
+  // Without leaves a crown is no dome with a lit and a dark side but a haze of twigs over the next one: hardly any relief is left.
+  let soft = max(mass, 0.85 * (1.0 - summer) * ph.a);
   // Relief: where the view ray, entering at the sheet, meets the crown surface (two secant steps).
   let zs = sheetLift(c) - H;
   let slope = Vv.xz / max(Vv.y, 0.22);
   var xz = i.xz;
-  var cr = crownField(xz, H, cover);
-  xz = i.xz - slope * (zs - cr.z) * 0.6;
-  cr = crownField(xz, H, cover);
-  xz = i.xz - slope * (zs - cr.z) * 0.85;
-  cr = crownField(xz, H, cover);
+  var cr: Crown; cr.id = vec2i(floor(xz / 8.0)); cr.n = vec3f(0.0, 1.0, 0.0); cr.hit = 1.0; cr.dome = 0.8; cr.r = 4.0; cr.th = H;   // (all photograph: no crown is looked for)
+  if (mass < 1.0) {
+    cr = crownField(xz, H, cover);
+    xz = i.xz - slope * (zs - cr.z) * 0.6;
+    cr = crownField(xz, H, cover);
+    xz = i.xz - slope * (zs - cr.z) * 0.85;
+    cr = crownField(xz, H, cover);
+  }
   // Between crowns, the ground shows (and the roads and buildings drawn on it): on the footprints of roads and houses,
   // and where the cover is thin (the edges of clearings and yards, where the gap floor is open ground in the sun). The
   // dark gap floor held at the lifted sheet's height made a dark moat round every clearing, stepped by the 15 m
@@ -173,7 +180,7 @@ fn crownField(xz: vec2f, H: f32, cover: f32) -> Crown {
   o.motion = vec4f(motionOf(i.cur, i.prev), 0.0, 0.0);
   if (cr.hit < 0.5) {
     // Between crowns: the understory in deep shade.
-    o.albedo = vec4f(mix(vec3f(0.035, 0.03, 0.02), look * mix(0.5, 1.0, mass), ph.a), 0.9);
+    o.albedo = vec4f(mix(vec3f(0.035, 0.03, 0.02), look * mix(0.5, 1.0, soft), ph.a), 0.9);
     o.normal = vec4f(0.0, 1.0, 0.0, 0.0);
     o.mat = vec4f(0.0, 0.22, 0.0, 0.5);
     return o;
@@ -192,11 +199,11 @@ fn crownField(xz: vec2f, H: f32, cover: f32) -> Crown {
   let pg = leafPigments(sp, V.season.x, late, sunny, lr, pow(h4, 1.7), 0.9 + 0.3 * h3);
   let clump = vnoise(xz * 0.9 + 3.0) * 0.6 + vnoise(xz * 2.3 + 11.0) * 0.4;
   var N = normalize(cr.n + (vec3f(vnoise(xz * 1.1), 0.5, vnoise(xz * 1.1 + 19.0)) - 0.5) * 0.7 * fine);
-  if (pg.present < 0.5) {
+  if (pg.present < 0.5 || (summer < 0.5 && sp.fall.w <= 0.5)) {
     // A bare crown: twigs against the floor.
-    o.albedo = vec4f(mix(mix(vec3f(0.05, 0.04, 0.03), sp.bark.rgb, 0.5) * (0.7 + 0.6 * clump), look, max(mass, 0.5 * ph.a)), 0.9);
-    o.normal = vec4f(normalize(mix(N, vec3f(0.0, 1.0, 0.0), 0.75 * mass)), 0.0);
-    o.mat = vec4f(0.0, mix(mix(0.4, 0.9, cr.dome), 0.75, mass), 0.0, 0.5);
+    o.albedo = vec4f(mix(mix(vec3f(0.05, 0.04, 0.03), sp.bark.rgb, 0.5) * (0.7 + 0.6 * clump), look * mix(0.8 + 0.4 * h3, 1.0, mass), soft), 0.9);
+    o.normal = vec4f(normalize(mix(N, vec3f(0.0, 1.0, 0.0), 0.85 * soft)), 0.0);
+    o.mat = vec4f(0.0, mix(mix(0.4, 0.9, cr.dome), 0.75, soft), 0.0, 0.5);
     return o;
   }
   // The sun through this crown (a dome of uniform leaf-area density), and the neighbour toward the sun.
@@ -204,10 +211,12 @@ fn crownField(xz: vec2f, H: f32, cover: f32) -> Crown {
   let ndl = dot(cr.n, sun);
   var beam = exp(-0.55 * cr.r * max(-ndl, 0.0)) * mix(0.75, 1.0, sat(ndl * 2.0 + 0.5));
   let sh = normalize(sun.xz + vec2f(1e-4, 0.0));
-  let reach = cr.r * 1.6;
-  let nb = crownField(xz + sh * reach, H, cover);
-  let rise = sun.y / max(length(sun.xz), 1e-3) * reach;
-  beam *= mix(1.0, 0.3, smoothstep(0.0, 2.5, nb.z - (cr.z + rise)));
+  if (mass < 1.0) {
+    let reach = cr.r * 1.6;
+    let nb = crownField(xz + sh * reach, H, cover);
+    let rise = sun.y / max(length(sun.xz), 1e-3) * reach;
+    beam *= mix(1.0, 0.3, smoothstep(0.0, 2.5, nb.z - (cr.z + rise)));
+  }
   // The tree's own tone and the wood's (shaders.js crownTint, from the photograph as the single trees have it), then the photograph.
   var tint = crownTint(vec2f(0.5), h4);
   if (ph.a > 0.5) { tint = crownTint(woodTone(ph.rgb), h4); }

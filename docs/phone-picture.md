@@ -65,6 +65,10 @@ five steps) fail; the seventeen drawings of `selftest.py` come out as they shoul
   are 3 to 4 arc minutes on a phone.
 - **Bare trees** (`veg/impostor.js`): a twig is thinner than a texel of the tree's picture, and cut at half of one it fell into pieces that
   hung in the air. Wood is now drawn by its share of the pixel, a different draw each frame, which the temporal filter averages. Leaves keep the half.
+  Since the photoreal work leaves are cut half way between the half and their share (a hard cut made a lone tree a blob of scraps), a tree that has shed is drawn by its share
+  whole, held leaves too, and its picture is read half a level coarser: a haze of twigs.
+- **The woods' colour** (`terrain.js` WOOD_WGSL): the aerial photograph gives the ground under the trees, the far canopy (`veg/canopy.js`) and each tree's own tone
+  (`veg/shaders.js` cull, kept in the half of the root's offset that was spare: no memory) one colour, so nothing shows where one hands over to the next.
 - **How much wood a bare tree has** (`veg/atlas.js` BARE, TWIG): our stems came to 0.05 to 0.3 of the ground under the crown, real ones to 0.5
   to 1.8, and the twigs painted under the leaves went with the leaves. Each spray now has its bare twigs in the free channel of the normals'
   atlas, 15 % of the card, which brings the trees to 0.36 to 1.55. They are grey brown, lit as the round things they are, under the open sky a
