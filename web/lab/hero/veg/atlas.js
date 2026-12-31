@@ -80,9 +80,10 @@ function tracePath(ctx, pts) { ctx.beginPath(); ctx.moveTo(pts[0][0], pts[0][1])
  */
 export const BARE = 0.15;
 
-/** What a twig reflects (red, green, blue): paler and browner than the furrowed bark of a trunk. Set so that bare woods stand to the grass
- *  beside them as in a photograph from the air (Brookville, New York, 17 January 2014): 0.3 to 0.5 of its red, and 1.3 times as red as blue. */
-export const TWIG = [0.092, 0.082, 0.072];
+/** What a twig in a crown gives back (red, green, blue): bark's 0.09, less the third that the twigs round it keep from the sun when it is low.
+ *  Set so that bare woods stand to the grass beside them, through the film, as in a photograph from the air (Brookville, New York,
+ *  17 January 2014): 0.3 to 0.5 of its red. The far woods (terrain.js woodBare) have the same tone, or a line shows where they take over. */
+export const TWIG = [0.062, 0.056, 0.050];
 
 /** Paint one tile. Returns { A: Uint8ClampedArray, N: Uint8ClampedArray } (size^2 RGBA each). */
 function paintTile(sp, size, seed) {
