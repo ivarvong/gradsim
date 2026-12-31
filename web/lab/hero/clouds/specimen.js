@@ -108,19 +108,28 @@ export const SLOT_BASE = [0, 10, 20, 26], SLOT_COUNT = [10, 10, 6, 6];
  *  Returns { kind, H, box, spheres: [x, y, z, r][], levels: [end of plumes, end of lobes] }. */
 export function growSkeleton(kind, seed) {
   const K = KINDS[kind], rnd = rng(seed * 7919 + 13), R = (a, b) => a + (b - a) * rnd();
-  const spheres = [], lean = [R(-0.06, 0.06), R(-0.06, 0.06)], LIM = 0.74;
+  const spheres = [], lean = [R(-0.14, 0.14), R(-0.14, 0.14)], LIM = 0.74;
   // The plan is a ragged oval, no disc: the plumes and heaps stand along it (towers stay round).
   const oval = K.H > 2 ? 1 : R(0.45, 0.95);
   const scale = Math.min(1, 0.45 + 0.35 * K.H);
+  // Three forms (the towers have only the first): a heap about its middle; a bank, thermals strung along a line and each at its own
+  // stage, so its outline is a skyline of unequal heads with a long low shoulder; and litter, a few parcels of very unequal size
+  // with sky between them. One shape of heap, whatever its size and turn, made a fair-weather sky a field of the same puffball.
+  const form = K.H > 2 ? 0 : seed % 3;
   const CEIL = K.H * 1.3 + 0.2 - 0.12;   // the volume's top, less room for the march's billows: nothing may be cut flat by it   // low clouds: smaller plumes (a humilis is a heap of small mounds)
+  const cores = form === 2 ? Array.from({ length: 4 }, (_, k) => { const a = R(0, 6.2832), d = k ? R(0.4, 0.62) : R(0, 0.25); return [d * Math.cos(a), d * Math.sin(a) * 0.8, k ? R(0.1, 0.24) : R(0.3, 0.42)]; }) : null;
+  const high = R(-0.45, 0.45), drawn = R(0.5, 1);   // a bank's highest head, and how far its shoulders reach
   for (let i = 0; i < K.plumes; i++) {
     const nSh = K.H > 1.2 ? 4 : 2;   // tall clouds: more shoulders, so the crown is broad (a congestus is wide at the top, not a cone)
     const main = i === 0, shoulder = i > 0 && i <= nSh;
     const d = K.H > 2 ? (main ? R(0, 0.12) : shoulder ? R(0.22, 0.4) : R(0.3, 0.52)) : main ? R(0, 0.4) : R(0.15, 0.6);
     const a = main ? R(0, 6.2832) : i * 2.39996 + R(-0.4, 0.4);
-    const top = K.H * (main ? R(0.9, 0.97) : shoulder ? (K.H > 1.2 ? R(0.68, 0.9) : R(0.55, 0.85)) : R(0.25, 0.55));
-    const r0 = R(...K.r0) * scale * (main ? 1.12 : shoulder ? 1.0 : 0.85);
+    const core = cores?.[main ? 0 : i % cores.length];
+    const top = core ? K.H * R(0.5, 0.95) * core[2] / 0.42 : form === 1 && !main ? K.H * (0.25 + 0.6 * rnd() ** 1.5) : K.H * (main ? R(0.9, 0.97) : shoulder ? (K.H > 1.2 ? R(0.68, 0.9) : R(0.55, 0.85)) : R(0.25, 0.55));
+    const r0 = Math.min(R(...K.r0) * scale * (main ? 1.12 : shoulder ? 1.0 : 0.85), core ? core[2] * 0.8 : 1);
     let x = d * Math.cos(a), z = d * Math.sin(a) * oval, y = r0 * 0.6;
+    if (form === 1) { x = main ? high : (i / K.plumes * 1.3 - 0.65) * drawn; z = R(-0.12, 0.12); }
+    if (core) { x = core[0] + R(-0.4, 0.4) * core[2]; z = core[1] + R(-0.4, 0.4) * core[2]; }
     const yHead = Math.max(Math.min(top - r0 * 1.2, CEIL - r0 * 1.2 - 0.25), y);
     while (spheres.length < MAX_SPHERES * 0.12) {
       const f = Math.min(1, y / Math.max(top, 1e-3));
@@ -137,7 +146,10 @@ export function growSkeleton(kind, seed) {
   // The heaps: low, wide, cut by the condensation level near their widest, so the cloud is broadest at its base.
   for (let i = 0; i < K.mounds; i++) {
     const d = 0.72 * Math.sqrt((i + 0.5) / K.mounds), a = i * 2.39996 + R(-0.5, 0.5), r = Math.min(0.3, K.H * 0.42) * R(0.5, 1.05) * (1.15 - 0.6 * d);
-    spheres.push([d * Math.cos(a), r * R(0, 0.45), d * Math.sin(a) * oval, r]);
+    const core = cores?.[i % cores.length];
+    if (core) { const e = core[2] * 0.75; spheres.push([core[0] + R(-e, e), r * R(0, 0.45), core[1] + R(-e, e), Math.min(r, core[2] * R(0.4, 0.8))]); }
+    else if (form === 1) { const u = R(-1, 1); spheres.push([0.68 * u, r * R(0, 0.45), R(-0.2, 0.2) * (1 - 0.5 * Math.abs(u)), r * (1.05 - 0.55 * Math.abs(u))]); }
+    else spheres.push([d * Math.cos(a), r * R(0, 0.45), d * Math.sin(a) * oval, r]);
   }
   const n0 = spheres.length;
   // Distance from p to the union of spheres [0, n): a lobe is kept only where it stands out of what is there.

@@ -31,7 +31,7 @@ export const PRESETS = {
 };
 export const DEFAULT_STATE = {
   ...PRESETS.scattered, preset: "scattered",
-  base: 1500, deckBase: 1700, deckThick: 450, cirrusAlt: 9800, seed: 7, variability: 0.85,
+  base: 1500, deckBase: 1700, deckThick: 450, cirrusAlt: 9800, seed: 23, variability: 0.85,
   wind: [250, 9], shear: 0.25,           // shear: extra metres of downwind drift per metre of height (dimensionless)
   density: 1.0,                         // multiplies the extinction (0.05 /m in a core)
   offset: [0, 0],                       // slides the whole field (m east, m south): pick the sky over a shot
@@ -78,6 +78,13 @@ fn regional(c: vec2f, seed: u32) -> f32 {
   let across = dot(c, vec2f(-G.c.y, G.c.x)) + (fbm2(c / 9000.0 + 1.3, seed + 960u) - 0.5) * 5200.0;
   let street = 0.5 + 0.5 * cos(across / 5100.0 * 6.2832);
   return clamp(((r - 0.5) * 4.6 + 1.0) * mix(1.0, 0.35 + 1.3 * street * street, 0.7), 0.0, 2.4);
+}
+/** Where the clouds stand closer: the air sinks over whole stretches between the streets and gathers under others, so a
+ *  cloud is moved from its cell's middle up the slope of a smooth field two cells across, by up to s. */
+fn drawn(c: vec2f, cell: f32, seed: u32) -> vec2f {
+  let e = 0.25 * cell; let l = 2.3 * cell;
+  let g = vec2f(vn((c + vec2f(e, 0.0)) / l, seed) - vn((c - vec2f(e, 0.0)) / l, seed), vn((c + vec2f(0.0, e)) / l, seed) - vn((c - vec2f(0.0, e)) / l, seed));
+  return clamp(g * 1.6, vec2f(-0.35), vec2f(0.35)) * cell;
 }
 /** Thermals: where the small cumulus cluster, 0..1. Updrafts are a cellular field a few km across (Worley), drawn
  *  out along the wind so they line up into streets, with a mesoscale fbm deciding which of them are active. The
@@ -126,25 +133,27 @@ fn cand(s: i32, id: vec2i) -> vec3f {
   let r = h2(id, seed + u32(s) * 977u);
   // Wide jitter for the small clouds, so no lattice shows; the big ones stay nearer their cell centres.
   let off = (r.xy - 0.5) * select(select(0.6, 0.7, s == 1), 0.85, s == 0);
-  let c = (vec2f(id) + 0.5 + off) * cell;
+  var c = (vec2f(id) + 0.5 + off) * cell;
+  if (s <= 1) { c += drawn(c, cell, seed + 1300u + u32(s)); }
   let reg = mix(1.0, regional(c, seed), G.b.z);
   let local = amount * reg;
   var th = 0.0;
   if (s <= 1) { th = thermals(c, seed); }
   var p = local * (0.4 + 2.8 * th) + 0.006;                                    // humilis: on the thermals, with gaps
-  if (s == 1) { p = local * (0.5 + 3.4 * th); }                                 // mediocris: the body of a fair-weather sky
-  if (s == 2) { p = (local - 0.12) * 1.1 * clamp(growth - 0.35, 0.0, 1.3); }   // congestus: only an active sky grows them
+  if (s == 1) { p = min(local * (0.4 + 3.4 * th), 0.85); }                                 // mediocris: the body of a fair-weather sky
+  if (s == 2) { p = (local - 0.14) * 3.2 * clamp(growth - 0.35, 0.0, 1.3); }   // congestus: only an active sky grows them
   if (s == 3) { p = local * 0.75; }
   if (r.z >= p) { return vec3f(0.0); }
   // Sizes skewed small within each population (many small, few large: r.w cubed), and the populations kept apart
   // in size so the sky has a hierarchy, not one scale of cloud (r27).
   // (The smallest are fractus: shreds of 100 m that the octaves tear to nothing solid.)
   var R = cell * mix(0.13, 0.62, r.w * r.w) * (0.8 + 0.4 * min(local, 1.0));
-  if (s == 1) { R = cell * mix(0.2, 0.62, r.w * r.w); }
+  if (s == 1) { R = cell * mix(0.1, 0.72, r.w * r.w); }
   if (s <= 1) { R *= 0.8 + 0.5 * th; }                // bigger at a thermal's core, smaller at its fringe
-  if (s == 2) { R = cell * mix(0.16, 0.3, r.w); }
+  if (s == 2) { R = cell * mix(0.14, 0.36, r.w * r.w); }
   if (s == 3) { R = cell * mix(0.15, 0.3, r.w); }
-  R = min(R, cell * (0.62 - max(abs(off.x), abs(off.y))));
+  // (The mediocris may reach into the next cell: where the field draws them together they touch and pile up in one bank.)
+  R = min(R, cell * (select(0.62, 0.86, s == 1) - max(abs(off.x), abs(off.y))));
   return vec3f(c, R);
 }
 fn scan(q: vec2f) -> Scan {
@@ -192,17 +201,18 @@ fn scan(q: vec2f) -> Scan {
       // No overlaps, so a texel never needs more than the two instances its maps hold (r33's curtains were the third
       // cloud dropped there): a smaller cloud whose column meets a bigger population's cloud is not placed. The bigger
       // one's column lies inside its own cell (cand), so only the cell c falls in can hold it.
+      // (The small ones may hang on one bigger cloud, as scraps do; the two the maps hold are then that cloud and the scrap.)
       var hit = false;
       for (var s2 = s + 1; s2 < 4; s2++) {
         let o = cand(s2, vec2i(floor(c / cellOf(s2))));
-        if (o.z > 0.0 && length(c - o.xy) < 0.85 * (R + o.z)) { hit = true; }
+        if (o.z > 0.0 && length(c - o.xy) < 0.85 * (R + o.z)) { hit = s2 > 1 || R > 0.3 * o.z; }
       }
       if (hit) { continue; }
       let r2 = h2(id, seed + u32(s) * 977u + 331u);
       R = max(floor(R / 8.0), 1.0) * 8.0;             // 8 m steps: R / 8 * 4 + the slot's high bits fits f16's exact integers
       // Vertical development: the specimen's own proportions, stretched by the day's growth, kept inside the shell.
       // (Kept near 1: a modelled cloud stretched or squashed much further draws its lobes as ellipsoids, r20.)
-      var vs = (0.9 + 0.2 * r2.x) * select(clamp(growth, 0.85, 1.1), 1.0, s == 3);
+      var vs = select(mix(0.68, 1.12, r2.x) * clamp(growth, 0.9, 1.1), 0.9 + 0.2 * r2.x, s == 3);   // (a fair day's clouds are mostly low and wide, a few heaped up)
       if (thm) { vs = G.e.w / (Hs * R); }             // the core's cloud depth: LCL to the mixed layer's top
       vs = min(vs, shell * 0.97 / (Hs * 1.15 * R));
       let vi = clamp(round((vs - 0.55) / 0.05), 0.0, 15.0);
@@ -270,7 +280,9 @@ export const WX_SAMPLE_WGSL = /* wgsl */`
 const SDF_M: f32 = ${SDF_M}.0;
 /** The clouds at q, from the instance maps: a and b = centre xz (advected m), column radius (0: none), code;
  *  body = how much of the far field's plain body stands in for them (1 beyond where the maps resolve a cloud). */
-struct Inst { a: vec4f, b: vec4f, body: f32, o: f32, fine: bool }
+struct Inst { a: vec4f, b: vec4f, body: f32, fine: bool, tc: vec2i }
+/** How far the nearest cloud that the maps do not list at I's texel is: read only where a stride through clear air asks. */
+fn unlisted(I: Inst) -> f32 { return textureLoad(instCT, I.tc, select(1, 0, I.fine), 0).r; }
 fn instLevel(q: vec2f, k: i32) -> Inst {
   let r = CU.wx[k];
   let tc = clamp(vec2i(floor((q - r.xy) * r.z * ${Math.max(...WX_N)}.0)), vec2i(0), vec2i(${Math.max(...WX_N) - 1}));
@@ -279,7 +291,7 @@ fn instLevel(q: vec2f, k: i32) -> Inst {
   // Unpack (weather.js scan): R = floor(z / 4) * 8, the slot's high bits z mod 4 back into the code.
   let za = floor(a.z / 4.0 + 0.01); let zb = floor(b.z / 4.0 + 0.01);
   a = vec4f(a.xy + c, za * 8.0, a.w + round(a.z - za * 4.0) * 2048.0); b = vec4f(b.xy + c, zb * 8.0, b.w + round(b.z - zb * 4.0) * 2048.0);
-  return Inst(a, b, 0.0, textureLoad(instCT, tc, k, 0).r, k == 0);
+  return Inst(a, b, 0.0, k == 0, tc);
 }
 fn instAt(q: vec2f) -> Inst {
   let c0 = CU.wx[0]; let c1 = CU.wx[1];
@@ -287,7 +299,7 @@ fn instAt(q: vec2f) -> Inst {
   let m1 = max(abs((q.x - c1.x) * c1.z - 0.5), abs((q.y - c1.y) * c1.z - 0.5)) * 2.0;
   // The second level carries clouds only while its texels are finer than the smallest of them.
   let two = c1.w <= 300.0;
-  var I = Inst(vec4f(0.0), vec4f(0.0), 1.0, 0.0, false);
+  var I = Inst(vec4f(0.0), vec4f(0.0), 1.0, false, vec2i(0));
   if (m0 < 0.94) { I = instLevel(q, 0); I.body = select(smoothstep(0.8, 0.94, m0), 0.0, two); }
   else if (two && m1 < 0.94) { I = instLevel(q, 1); I.body = smoothstep(0.8, 0.94, m1); }
   return I;

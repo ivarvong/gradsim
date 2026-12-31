@@ -174,6 +174,8 @@ var<private> gBody: f32;
 var<private> gInst: Inst;
 /** The nearer of the two. */
 var<private> gNear: vec4f;
+/** How far gone it is (0: growing, 1: dissolving), its light then too even to need the finest looks. */
+var<private> gOld: f32;
 /** The bake's own reading (VOL_FIELD_CS): no cap on the clear distance (it builds occupancy, not a stride). */
 var<private> gNoCap: bool;
 /** The march's choice (VU.e.w): cap the clear distance by the nearest unlisted cloud, not by the texel. */
@@ -204,7 +206,7 @@ fn octave(s: f32, thick: f32, spacing: f32) -> f32 { return smoothstep(0.35, 0.7
  *  Outside cloud the value is negative: minus the distance (m) to the nearest cloud surface, which the view march
  *  strides over clear air by (callers that integrate take max(d, 0)). */
 fn cloudDensity(q: vec2f, h: f32, w: vec4f, spacing: f32, fine: bool) -> f32 {
-  gVis = vec2f(1.0); gBody = 1.0;
+  gVis = vec2f(1.0); gBody = 1.0; gOld = 0.0;
   let hr = h - CU.layer.x;
   let top = w.g * CU.layer.y;
   let inCu = top > 1.0 && hr > -70.0 && hr < cuReach(top);
@@ -218,7 +220,7 @@ fn cloudDensity(q: vec2f, h: f32, w: vec4f, spacing: f32, fine: bool) -> f32 {
   // The smooth body: a distance outside it, in metres.
   var D = 1e4; var thick = 1.0; var baseH = CU.layer.z; var dens = select(CU.dens.z, 0.0, standard);
   let tower = smoothstep(1200.0, 3000.0, top);
-  var body = 1.0; var Rm = 1e5; var cap = 1e5;
+  var body = 1.0; var Rm = 1e5; var cap = 1e5; var old = 0.0;
   if (inCu) {
     // The modelled clouds here (Nubis-style: each a baked distance volume grown from a plume skeleton), the two
     // whose columns this point is deepest in, joined.
@@ -227,13 +229,18 @@ fn cloudDensity(q: vec2f, h: f32, w: vec4f, spacing: f32, fine: bool) -> f32 {
     gInst = I;
     gBody = body;
     if (body < 1.0) {
-      let sa = specAt(q, hr, I.a); let sb = specAt(q, hr, I.b);
+      let ta = specTransform(I.a); let tb = specTransform(I.b);
+      let sa = sampleSpec(q, hr, ta); let sb = sampleSpec(q, hr, tb);
       // A texel knows its own two clouds only: the clear distance it reports must not reach past the next texel's.
       // (CU... VU.e.w, perf: no closer than the nearest cloud the maps do not list, from anywhere in the texel.)
-      if (I.b.z <= 0.0 && !gNoCap) { cap = w.a * SDF_M + 0.75 * CU.wx[0].w; if (gOtherCap) { cap = max(cap, I.o - 0.75 * CU.wx[0].w); } }
+      // (Well inside a cloud no stride is asked for.)
       D = smin(sa.x, sb.x, 60.0);
+      if (I.b.z <= 0.0 && !gNoCap && D > -60.0) { cap = w.a * SDF_M + 0.75 * CU.wx[0].w; if (gOtherCap) { cap = max(cap, unlisted(I) - 0.75 * CU.wx[0].w); } }
       gVis = select(sb.yz, sa.yz, sa.x < sb.x); gNear = select(I.b, I.a, sa.x < sb.x);
       Rm = select(max(I.a.z, I.b.z), I.a.z, sa.x < sb.x);
+      // Its age: a cumulus lives some twenty minutes, and at any time a part of a field is dissolving, thin veils with no crown (CHOSEN: a
+      // quarter of them, the small ones sooner).
+      old = smoothstep(0.5, 0.78, select(tb.seed.w, ta.seed.w, sa.x < sb.x) + 0.14 * (1.0 - smoothstep(150.0, 600.0, Rm))); gOld = old;
     }
     // Clear air beside a modelled cloud is settled here, before the noise is read: the world's octaves only move its
     // surface out by this much at the most (billow: 0.45 of amplitude x cell, each octave at its weight; the fray), and not at all
@@ -264,7 +271,9 @@ fn cloudDensity(q: vec2f, h: f32, w: vec4f, spacing: f32, fine: bool) -> f32 {
     thick = max(thick, dTop - CU.layer.z);
     if (!inCu) { baseH = CU.layer.z; }
   }
-  let nb = textureSampleLevel(baseT, linR, pn, max(ls - 6.6, 0.0));       // base voxel 47 m (2^5.55): a level sharp
+  // (The coarse field of a modelled cloud, all that the light and the shadows march through, takes the noise's mean: it would move its base by 35 m at the most.)
+  var nb = vec4f(0.5, 0.42, 0.5, 0.42);
+  if (fine || body > 0.0 || inDeck) { nb = textureSampleLevel(baseT, linR, pn, max(ls - 6.6, 0.0)); }       // base voxel 47 m (2^5.55): a level sharp
   // Cauliflower, coarse to fine: 4 km lumps on towers, then 1500, 750 and 375 m from the base volume.
   let reach = CU.shape.z;
   if (tower > 0.0 && body > 0.0) {
@@ -277,7 +286,7 @@ fn cloudDensity(q: vec2f, h: f32, w: vec4f, spacing: f32, fine: bool) -> f32 {
   let lim = 0.4 * Rm;
   // How torn the cloud is here: whole stretches of margin are crisp and others fray to nothing over a hundred metres, most
   // of them low on the flanks, where the cloud evaporates; a small cloud is torn all through.
-  let tear = smoothstep(0.44, 0.6, nb.b + 0.12 * (1.0 - smoothstep(150.0, 500.0, Rm))) * (1.0 - body) * (1.0 - 0.6 * smoothstep(150.0, 500.0, hr));
+  let tear = max(0.9 * old, smoothstep(0.44, 0.6, nb.b + 0.12 * (1.0 - smoothstep(150.0, 500.0, Rm))) * (1.0 - 0.6 * smoothstep(150.0, 500.0, hr))) * (1.0 - body);
   D = puff(D, nb.r, 1500.0, reach * 0.8, body * octave(1500.0, thick, spacing));
   D = puff(D, nb.g, 750.0, reach, body * octave(750.0, thick, spacing));
   D = puff(D, nb.a, 375.0, reach, body * octave(375.0, thick, spacing));
@@ -311,8 +320,8 @@ fn cloudDensity(q: vec2f, h: f32, w: vec4f, spacing: f32, fine: bool) -> f32 {
   // Liquid water grows with height above the base (adiabatic): bases are thin, cores dense. The edge is crisp on
   // the growing crown and soft low on the flanks and under the base, where the cloud is evaporating.
   let up = (h - baseH) / max(thick, 1.0);
-  let ramp = max(CU.misc.z + CU.shape.w * (1.0 - smoothstep(0.02, 0.2, up)) * (0.4 + 1.2 * nb.b) + 110.0 * tear * min(Rm / 500.0, 1.0), spacing * 0.5);
-  return sat(-D / ramp) * lwc(h - baseH) * dens;
+  let ramp = max(CU.misc.z + CU.shape.w * (1.0 - smoothstep(0.02, 0.2, up)) * (0.4 + 1.2 * nb.b) + (110.0 * tear + 130.0 * old) * min(Rm / 500.0, 1.0), spacing * 0.5);
+  return sat(-D / ramp) * lwc(h - baseH) * dens * (1.0 - 0.6 * old);
 }
 `;
 
@@ -582,7 +591,7 @@ struct Strip { row: vec4i, shift: vec4i }
     if (d <= 0.0 && CU.dens.z <= 0.0) {
       let hr = h - CU.layer.x;
       // (No further than the nearest cloud the maps do not list where they list two.)
-      let air = select(-d, min(-d, max(gInst.o - 0.75 * CU.wx[select(1, 0, gInst.fine)].w, 0.0)), gInst.b.z > 0.0);
+      let air = select(-d, min(-d, max(unlisted(gInst) - 0.75 * CU.wx[select(1, 0, gInst.fine)].w, 0.0)), gInst.b.z > 0.0);
       clear = h - h0 + select(air / (1.4 * length(vec2f(across, 1.0))), select(0.0, 250.0 / across, hr > 0.0), hr <= -70.0 || hr >= cuReach(w.g * CU.layer.y));
     }
     if (d > 0.0) { let t = d * dh / sy; sum += t; m1 += t * um * um; m2 += t * um * um * um * um; }
@@ -652,18 +661,18 @@ fn airT(dir: vec3f, t: f32, alt: f32) -> vec3f {
   return exp(-tau);
 }
 /** Optical depth toward the sun from (q advected, h): a short march, then the shadow map from where it ends. */
-fn sunTau(q: vec2f, h: f32, s0: f32, jit: f32) -> f32 {
+fn sunTau(q: vec2f, h: f32, s0: f32, jit: f32, soft: f32) -> f32 {
   let sun = F.sunDir.xyz;
   var sum = 0.0; var d = 0.0;
   var qe = q; var he = h;
-  // Billow scale first: four steps of 5, 10, 20 and 40 m through the full detail (every octave the eye sees), so a
+  // Billow scale first: three steps of 5, 10 and 20 m through the full detail (every octave the eye sees), so a
   // billow shadows the one behind it and its lit side is crisp; the march below sees only the coarse cloud.
   var dsf = 5.0;
   // (VU.e.z, perf: where the step is longer than that many metres the billow-scale steps are below the pixel: none.)
   // (Faded out from a fifth short of it to a quarter past, so that no line of brightness runs through a cloud as it comes
   // near. A deck keeps every look unless its tier says 100 m or more: its long level base shows the smallest difference.)
   var far = 0.0;
-  if (VU.e.z > 0.0 && (standard || VU.e.z >= 100.0)) { far = smoothstep(0.8, 1.25, s0 / VU.e.z); }
+  if (VU.e.z > 0.0 && (standard || VU.e.z >= 100.0)) { far = max(smoothstep(0.8, 1.25, s0 / VU.e.z), smoothstep(0.2, 0.7, soft)); }
   let nf = select(i32(CU.opt.w), 0, far >= 1.0);
   for (var k = 0; k < nf; k++) {
     let dm = d + dsf * jit;
@@ -689,7 +698,7 @@ fn sunTau(q: vec2f, h: f32, s0: f32, jit: f32) -> f32 {
     let w = wxAt(qe);
     // (Light diffuses over a transport mean free path, some 150 m: the sun sees the cloud without its finest puffs.)
     sum += max(cloudDensity(qe, he, w, max(ds, 120.0), false), 0.0) * ds * select(1.0, 1.0 - far, k > 2 && standard);
-    ds *= 1.75;
+    ds *= select(1.75, 2.0, standard);
   }
   var tau = sum * CU.dens.x;
   if (CU.light.w > 0.0) {
@@ -784,11 +793,11 @@ struct RayQueue { count: atomic<u32>, rays: array<vec4u> }
       // (that drew brush strokes with an edge all round).
       let bend = textureSampleLevel(baseT, linR, vec3f(al / 83000.0, 0.31, ac / 67000.0), 1.0).bg - vec2f(0.5, 0.42);
       let a1 = ac + bend.x * 11000.0; let l1 = al + bend.y * 9000.0;
-      let f1 = textureSampleLevel(baseT, linR, vec3f(l1 / 56000.0, 0.63, a1 / 7000.0), clamp(log2(wide * 128.0 / 7000.0), 0.0, 5.0));
-      let f2 = textureSampleLevel(baseT, linR, vec3f(l1 / 15000.0 + bend.y, 0.17, (a1 + (f1.b - 0.5) * 2600.0) / 1700.0), clamp(log2(wide * 128.0 / 1700.0), 0.0, 5.0));
+      let f1 = textureSampleLevel(baseT, linR, vec3f(l1 / 21000.0, 0.63, a1 / 13000.0), clamp(log2(wide * 128.0 / 13000.0), 0.0, 5.0));
+      let f2 = textureSampleLevel(baseT, linR, vec3f((l1 + (f1.g - 0.42) * 6000.0) / 6100.0 + bend.y, 0.17, (a1 + (f1.a - 0.42) * 6000.0) / 4300.0), clamp(log2(wide * 128.0 / 4300.0), 0.0, 5.0));
       let patchy = textureSampleLevel(baseT, linR, vec3f(qc.x / 121000.0 + 0.4, 0.83, qc.y / 97000.0), 1.0).b - 0.5;
       let much = sat(1.2 * cirAmt - 0.2 + 1.9 * patchy + 1.3 * (f1.b - 0.5) + 1.3 * (f2.b - 0.5) * smoothstep(-0.2, 0.2, 1.2 * cirAmt - 0.2 + 1.9 * patchy));
-      let dens = 0.5 * much * much * max(0.35 + 2.2 * (f2.b - 0.35), 0.0);
+      let dens = 0.5 * much * much * max(0.5 + 1.6 * (f2.b - 0.4) + 0.8 * (f2.g - 0.42), 0.0);
       if (dens > 0.002) {
         let pr = vec3f(p.x, EARTH_R + alt + p.y, p.z); let up = normalize(pr);
         let muP = dot(up, dir);
@@ -927,7 +936,7 @@ struct RayQueue { count: atomic<u32>, rays: array<vec4u> }
       if (phase != 2u || s != start) { d = cloudDensity(q, h, w, sp, fine); }
       if (d <= 0.0) {
         // Clear air inside a column: the field is a distance (its slope is about 1; 1.4 for the squashed domes).
-        tPrev = t; prevEmpty = true; skin = 0; nNear += 1.0; t += max(dtSkin * 2.0, -d / 1.4); continue;
+        tPrev = t; prevEmpty = true; skin = 0; nNear += 1.0; t += max(dtSkin * 3.0, -d / 1.4); continue;
       }
       if (phase == 1u) {
         let slot = atomicAdd(&queue.count, 1u);
@@ -948,19 +957,20 @@ struct RayQueue { count: atomic<u32>, rays: array<vec4u> }
         dt = dtSkin;
         t = tb + dt * 0.5 * jit;
         p = dir * t; h = heightOf(p, alt); q = camAdv + p.xz; w = wxAt(q);
-        // The forward rim (R01): how much cloud lies ahead along the ray from here, eight coarse looks over a
+        // The forward rim (R01): how much cloud lies ahead along the ray from here, six coarse looks over most of a
         // kilometre. Where the ray only grazes the cloud, the sun's light carried forward through it reaches the eye.
         // (r46: from 8 m with the coarse field, every rim came out the same width, a sticker's stroke. CU.opt.x, WIP: from the
         // pixel's footprint, through the fine field while the looks are short: the rim is as wide as the edge is
         // thin, wisps glow and solid edges do not.)
         let rimFine = !standard && CU.opt.x > 0.5;
         var cs = 0.0; var dc = select(8.0, max(t * CU.pad.z * 0.7, 1.0), rimFine); var tc = 0.0;
+        let grow = select(2.2, 1.8, rimFine);
         // (Only toward the sun: elsewhere nothing of it reaches the eye.)
-        for (var c = 0; c < select(select(8, 10, rimFine), 0, rim <= 0.0); c++) {
+        for (var c = 0; c < select(select(6, 10, rimFine), 0, rim <= 0.0); c++) {
           let pc = dir * (t + tc + 0.5 * dc); let hc = heightOf(pc, alt); let qc = camAdv + pc.xz;
-          if (!standard && VU.d.w > 0.5 && volIn(qc, hc)) { cs += textureSampleLevel(volF, linV, volUvw(qc, hc), 0.0).g * dc; tc += dc; dc *= 1.8; continue; }
+          if (!standard && VU.d.w > 0.5 && volIn(qc, hc)) { cs += textureSampleLevel(volF, linV, volUvw(qc, hc), 0.0).g * dc; tc += dc; dc *= grow; continue; }
           cs += max(cloudDensity(qc, hc, wxAt(qc), select(max(dc, 20.0), dc, rimFine), rimFine && dc < 90.0), 0.0) * dc;
-          tc += dc; dc *= 1.8;
+          tc += dc; dc *= grow;
         }
         chord = cs * CU.dens.x; tauIn = 0.0; nrmAge = 1000.0; tauAge = 1000.0; nIn = 0.0;
         d = max(cloudDensity(q, h, w, sp, fine), 0.01);
@@ -968,7 +978,7 @@ struct RayQueue { count: atomic<u32>, rays: array<vec4u> }
       prevEmpty = false; nLit += 1.0;
       if (debug > 7.5 && debug < 8.5 && front < 0.0) { dbgC = vec3f(gBody, 1.0 - gBody, 0.2); }
       if (debug > 10.5 && debug < 11.5 && front < 0.0) { dbgC = vec3f(min(t / 5000.0, 1.0), fract(t / 500.0), 0.0); }   // 11: distance to the first cloud, r = t / 5 km, g = t mod 500 m
-      let vis = 0.25 + 0.75 * gVis; let instV = gInst; let bodyV = gBody;   // (a cleft is never as dark as six straight rays say: light comes round its corners; the light march below overwrites these)
+      let vis = 0.25 + 0.75 * gVis; let instV = gInst; let bodyV = gBody; let oldV = gOld; let nearR = gNear.z;   // (a cleft is never as dark as six straight rays say: light comes round its corners; the light march below overwrites these)
       if (debug > 1.5 && debug < 2.5 && front < 0.0) { dbgC = textureSampleLevel(baseT, linR, vec3f(q.x, h, q.y) / CU.shape.x, 0.0).rgb * 0.05; }
       if (debug > 0.5 && debug < 1.5) { dbgC += vec3f(0.002); }
       // Extinction: physical near the eye; where a step is longer than a few free paths the cloud is opaque within
@@ -988,7 +998,7 @@ struct RayQueue { count: atomic<u32>, rays: array<vec4u> }
       if (luma(Esun) > 1e-5) {
         // Each look toward the sun is a march of its own, most of the pass's cost. Behind the skin the light changes
         // slowly from step to step (and counts by what transmittance is left): one look serves CU.lit.x steps.
-        if (tauAge >= select(1.0, CU.lit.x, nIn >= CU.lit.y)) { tauC = sunTau(q, h, max(30.0, dtFull * 0.4), jit); tauAge = 0.0; }
+        if (tauAge >= select(1.0, CU.lit.x, nIn >= CU.lit.y)) { tauC = sunTau(q, h, max(30.0, dtFull * 0.4), jit, oldV); tauAge = 0.0; }
         tauAge += 1.0; nIn += 1.0;
         let tau = tauC;
         // First scattering with the droplet phase function; then the low orders that stay near the surface, as an
@@ -1025,6 +1035,9 @@ struct RayQueue { count: atomic<u32>, rays: array<vec4u> }
         if (debug > 8.5 && debug < 10.5 && front < 0.0) { dbgC = select(specNormal(q, h - CU.layer.x, instV) * 0.5 + 0.5, vec3f(ns), debug > 9.5); }
         if (debug > 2.5 && debug < 3.5) { dbgC += T * (1.0 - Tstep) * vec3f(tau / 40.0); }
       }
+      // The underside of a wide cloud stands in the shade of all that is above it, wider than the six baked rays and the fit's lone cloud say:
+      // photographs have such a base at two fifths of its crown and less (CHOSEN), and a dissolving one hardly darker than its top.
+      let below = 1.0 - 0.5 * (1.0 - smoothstep(30.0, 60.0 + 0.45 * nearR, h - CU.layer.x)) * smoothstep(250.0, 900.0, nearR) * (1.0 - oldV) * (1.0 - bodyV);
       if (debug > 4.5) { S = vec3f(0.0); }
       // Ambient: the sky's irradiance from above through what is overhead, the ground's and the low air's from below.
       let hr = h - CU.layer.x;
@@ -1038,8 +1051,10 @@ struct RayQueue { count: atomic<u32>, rays: array<vec4u> }
       // Energy-conserving integration of the step; the air between the eye and the step dims it and adds its own light
       // in proportion to the opacity gained here (integration by parts of the air's in-scatter behind the cloud).
       if (debug > 3.5 && debug < 4.5) { S = S - S; }
-      let Sint = S * (1.0 - Tstep);
-      let Ta = airT(dir, t, alt);
+      let Sint = S * below * (1.0 - Tstep);
+      // (Its own colour kept only by half: the light that air scatters out of the path on the way is mostly scattered on toward the eye by the haze
+      // about it. With all of it the far rows were yellow-green on a grey-blue horizon, where photographs have them grey-white.)
+      let Tc = airT(dir, t, alt); let Ta = mix(Tc, vec3f(luma(Tc)), 0.5 * smoothstep(4000.0, 25000.0, t));
       let ap = apLut(apT, linC, uv, t);
       let far = smoothstep(6000.0, 20000.0, t);
       let inFar = skyS.rgb * clamp((1.0 - luma(Ta)) / max(1.0 - skyS.a, 1e-3), 0.0, 1.0);
@@ -1068,14 +1083,14 @@ struct RayQueue { count: atomic<u32>, rays: array<vec4u> }
   // Distances in km, weighted by opacity so they filter correctly.
   // Crepuscular rays: how much of the air's in-scattered light along this ray comes from air in a cloud's shadow,
   // within 4 km and within 40 km (the composite takes that share back out of what the scene's aerial perspective
-  // put in). Ten looks at the shadow maps, spaced geometrically, weighted by the froxel volume's own increments.
+  // put in). Seven looks at the shadow maps, spaced geometrically, weighted by the froxel volume's own increments.
   var gN = 0.0; var gF = 0.0;
   if (CU.pad.w > 0.0 && CSU.on.x > 0.5) {
     var tMaxG = 40000.0;
     if (alt > 0.0 && tGnd.x > 0.0) { tMaxG = min(tMaxG, tGnd.x); }
     var prevL = 0.0; var acc = 0.0; var accN = 0.0; var lN = 0.0; var ta = 0.0;
-    for (var k = 0; k < 10; k++) {
-      let tb = 60.0 * pow(tMaxG / 60.0, (f32(k) + 1.0) / 10.0);
+    for (var k = 0; k < 7; k++) {
+      let tb = 60.0 * pow(tMaxG / 60.0, (f32(k) + 1.0) / 7.0);
       let pg = dir * mix(ta, tb, 0.25 + 0.5 * jit);   // (half a step's jitter: the whole of it showed as grain on a clear sky)
       let V = exp(-cloudShadowTau(F.camPos.xz + pg.xz, heightOf(pg, alt)));
       let lb = luma(apLut(apT, linC, uv, tb).rgb);
@@ -1185,7 +1200,10 @@ const COMPOSITE_FS = FRAME_WGSL + ATMOS_WGSL + /* wgsl */`
 @group(0) @binding(5) var apT: texture_3d<f32>;
 @fragment fn fs(i: FsOut) -> @location(0) vec4f {
   let uv = i.pos.xy * F.res.zw;
-  let c = textureSampleLevel(cloudT, linC, uv, 0.0);
+  // The picture is half the size of this target: between its texels the weights go by a smooth step and not a straight line, which keeps an
+  // edge within a pixel or two for no further look.
+  let cs = vec2f(textureDimensions(cloudT)); let ct = uv * cs - 0.5; let cf = fract(ct);
+  let c = textureSampleLevel(cloudT, linC, (floor(ct) + 0.5 + cf * cf * (3.0 - 2.0 * cf)) / cs, 0.0);
   let aux = textureSampleLevel(auxT, linC, uv, 0.0);
   if (c.a < -0.5) { return vec4f(c.rgb, 0.0); }   // a debug view (resolve): display-referred, opaque
   let A = 1.0 - c.a;
@@ -1215,11 +1233,11 @@ export const WGSL = { ...Object.fromEntries(Object.entries(NOISE_WGSL).map(([k, 
 const FULL = { nrmEvery: 1, lightEvery: 1, lightSkin: 1e9, lightLod: 0, tEnd: 0.004 };
 // high: the light a little cheaper where it cannot be seen (a normal serves two steps; past 7 km, where the step toward the sun
 // is longer than 45 m, no billow-scale looks and half the coarse ones).
-const NEAR = { nrmEvery: 2, lightEvery: 2, lightSkin: 3, lightLod: 45, tEnd: 0.015 };
+const NEAR = { nrmEvery: 2, lightEvery: 2, lightSkin: 3, lightLod: 45, tEnd: 0.025 };
 const REUSE = { nrmEvery: 3, lightEvery: 3, lightSkin: 2, lightLod: 100, tEnd: 0.02 };
 export const CLOUD_TIERS = {
   ultra: { div: 4, hf: 4, steps: 384, lightSteps: 8, skin: 12, gCap: 0.95, ...FULL },
-  high: { div: 4, hf: 2, steps: 160, lightSteps: 6, skin: 8, gCap: 0.9, ...NEAR },
+  high: { div: 4, hf: 2, steps: 160, lightSteps: 5, skin: 6, gCap: 0.9, ...NEAR },
   medium: { div: 4, hf: 2, steps: 128, lightSteps: 5, skin: 6, gCap: 0.9, ...REUSE },
   low: { div: FIT_NAME === "phone" ? 4 : 5, hf: 2, steps: 96, lightSteps: 4, skin: 4, gCap: 0.9, ...REUSE },
 };
@@ -1344,7 +1362,7 @@ export async function createClouds(gpu, frameBuffer, atmo, { depthView, hdrView 
   // "high" marches at quarter resolution with a third of the steps (the frame-budget tier, to be earned back).
   // "medium" and "low" march fewer steps and reuse the light, on a render scale of 0.8 and 0.55 (renderer.js tierScale):
   // half and a seventh of high's work. (A sixteenth of the pixels a frame, hf 4, smeared the edges at these sizes.)
-  const Qd = { lwc: [0, 0.667, 0.4, 3.0], thin: 1, tEnd: 0.004, nrmEvery: 1, lightEvery: 1, lightSkin: 1e9, rimFine: 0, vol: 0, volLight: 0, volFrom: 0, volRim: 0, lightLod: 0, otherCap: 1, volTexel: 96, coarseFirst: 0, fineMargin: 120, lightFine: 4, minStep: 36, growth: 0.014, tauCap: 3.0, ramp: 4, billow: 0.28, soft: 12, ms: 1.25, ambient: 2.0, farShadow: 1.0, sigma: 0.05, blend: 0.22, rays: 0.55, on: true,
+  const Qd = { lwc: [0, 0.667, 0.4, 3.0], thin: 1, tEnd: 0.004, nrmEvery: 1, lightEvery: 1, lightSkin: 1e9, rimFine: 0, vol: 0, volLight: 0, volFrom: 0, volRim: 0, lightLod: 0, otherCap: 1, volTexel: 96, coarseFirst: 0, fineMargin: 120, lightFine: 3, minStep: 36, growth: 0.014, tauCap: 3.0, ramp: 4, billow: 0.28, soft: 12, ms: 1.25, ambient: 2.0, farShadow: 1.0, sigma: 0.05, blend: 0.22, rays: 0.55, on: true,
     ...CLOUD_TIERS[quality.tier ?? "ultra"], ...quality };
 
   // The core's thermals (web/wx/thermals.js), when the air has them: the humilis sit on its living updrafts, the
