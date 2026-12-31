@@ -1,12 +1,12 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { boot, frames, press, $, windowEvent, drawn } from "./support/page.mjs";
+import { boot, frames, press, $, windowEvent, drawn, clock } from "./support/page.mjs";
 import { leverDrag, LEVER_TRAVEL, LEVER_STROKE } from "../web/fly.js";
 
-test("phone close views clear the thumb throttle and return to the portrait eye", async () => {
+test("phone close views clear the thumb throttle and return to the seat", async () => {
   const sim = await boot("?mode=flight&pilot=dual&place=kjac&start=ils", { width: 390, height: 844, coarse: true });
   frames(2);
-  assert.equal(sim.camera().mode, "eye");
+  assert.equal(sim.camera().mode, "cockpit", "an upright phone starts in the seat");
   window.flightDeck.handoff(); frames(2);
   const throttle = sim.controls().flown.throttle;
   press("F3"); frames(2);
@@ -22,7 +22,19 @@ test("phone close views clear the thumb throttle and return to the portrait eye"
   assert.equal(sim.controls().flown.flaps, 10);
   assert.equal(sim.controls().flown.throttle, throttle);
   $("returnLook").fire("click"); frames(2);
-  assert.equal(sim.camera().mode, "eye");
+  assert.equal(sim.camera().mode, "cockpit"); assert.equal(window.flightDeck.read().focus, null);
+  // A tap on the panel comes closer to the part under it; a drag or a long press there is a hand on the yoke.
+  const touch = { pointerId: 9, pointerType: "touch", button: 0, clientX: 150, clientY: Math.round(sim.layout().sill) + 60 }, on = (type, at = {}) => $("c").fire(type, { ...touch, type, ...at });
+  on("pointerdown"); on("pointermove", { clientY: touch.clientY + 40 }); frames(2); on("pointerup", { clientY: touch.clientY + 40 }); frames(1);
+  assert.equal(window.flightDeck.read().focus, null, "a drag flies");
+  on("pointerdown"); clock(600); on("pointerup"); frames(1);
+  assert.equal(window.flightDeck.read().focus, null, "a thumb left resting is not a tap");
+  on("pointerdown", { clientY: 200 }); clock(80); on("pointerup", { clientY: 200 }); frames(1);
+  assert.equal(window.flightDeck.read().focus, null, "nor is a tap on the sky");
+  on("pointerdown"); clock(80); on("pointerup"); frames(2);
+  assert.equal(window.flightDeck.read().focus, "panel");
+  $("returnLook").fire("click"); frames(1);
+  assert.equal(window.flightDeck.read().focus, null);
 });
 
 test("the throttle: a touch changes nothing, the first stretch is fine, and full and idle are each one stroke away", async () => {

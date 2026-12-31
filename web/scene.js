@@ -2,7 +2,7 @@
 // scene, or reject it; build the canonical query back. No DOM, no network. Coverage comes from the bake
 // (`catalogFromWorld`), so a wider ephemeris or a new region is a data change, not a parser change.
 //
-// Kinds, and only these: "home" (the launcher), "flight", "observe", "orbit".
+// Kinds, and only these: "flight", "observe", "orbit". A query that names no scene is the Cessna at the default place.
 // A field that does not apply to the kind is absent. Illegal combinations are errors, never dropped.
 //
 // The query is how a scene starts. A flight may also carry any later instant in the fragment (`#s=`, state-url.js):
@@ -35,8 +35,8 @@ const TOKEN = /^[A-Za-z0-9_.,:+-]{1,64}$/;
 const INSTANT = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})Z$/;
 const DECIMAL = /^-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?$/;
 
-/** Tool flags the page already understands. They ride along; they do not choose a kind by themselves
- *  except that a query of only these (no scene key) is the flight page, as those URLs always were. */
+/** Tool flags the page already understands. They ride along; they do not choose a kind by themselves:
+ *  a query of only these (no scene key) is the flight page, as an empty one is. */
 export const TOOL_KEYS = ["quality", "tier", "fps", "report", "bench", "count", "gpuTrace", "telemetry", "governor", "pace", "late", "present", "benchTiers", "benchFrames", "visual", "ab", "gear", "chute", "annhold", "globe", "clouds", "tiles", "ldr", "mission", "pilot", "r", "q", "worlddata", "veg", "world", "noworld", "wdbg", "mats", "photo06", "plk", "plamp", "srcoat", "srrough", "ltm", "ltmt", "ltmk", "ground"];
 /** Flags for measuring in this tab only (gfx/recorder.js, tools/baseline.py): accepted, never part of the scene, so a
  *  shared or rewritten link does not carry them. Like the tool flags, a query of only these is the flight page. */
@@ -276,7 +276,6 @@ function parseQuery(search, catalog) {
   if (mode === "") return fail("bad-mode", "mode is empty.");
   if (mode !== null && !catalog.modes.includes(mode)) return fail("bad-mode", `Unknown mode “${q.get("mode")}”. Modes: ${catalog.modes.join(", ")}.`);
   if (!sceneKey) {
-    if (!Object.keys(tools).length && !MEASURE_KEYS.some((k) => q.has(k))) return { ok: true, scene: { kind: "home", tools } };
     return { ok: true, scene: { kind: "flight", vehicle: "c172", place: catalog.defaultPlace, start: "runway", scenario: "calm", wet: null, view: null, time: null, lat: null, lon: null, h: null, ref: "ellipsoid", tools, hide: [], show: [] } };
   }
   if (mode === null) {
@@ -541,8 +540,7 @@ const ORDER = ["mode", "place", "preset", "vehicle", "installation", "start", "s
 export function buildUrl(scene, catalog = null) {
   const p = new URLSearchParams();
   const put = (k, v) => { if (v !== null && v !== undefined && v !== "") p.set(k, String(v)); };
-  if (scene.kind === "home") { /* tools only */ }
-  else if (scene.kind === "flight") {
+  if (scene.kind === "flight") {
     put("mode", "flight");
     if (scene.place && scene.place !== catalog?.defaultPlace) put("place", scene.place);
     if (scene.vehicle && scene.vehicle !== "c172") put("vehicle", scene.vehicle);
@@ -581,7 +579,7 @@ export function buildUrl(scene, catalog = null) {
     if (scene.warp !== 1) put("warp", scene.warp);
   }
   if (scene.kind === "flight" || scene.kind === "observe") for (const k of ["hide", "show"]) if (scene[k]?.length) put(k, scene[k].join(","));
-  if (scene.kind !== "home") put("v", URL_VERSION);
+  put("v", URL_VERSION);
   for (const [k, v] of Object.entries(scene.tools ?? {})) put(k, v);
   const keys = [...p.keys()];
   keys.sort((a, b) => ORDER.indexOf(a) - ORDER.indexOf(b));
@@ -594,9 +592,11 @@ export function buildUrl(scene, catalog = null) {
   return (s ? "?" + s : "?") + state;
 }
 
+/** Whether the page draws a scene: the sky over a place of ours, and every flight and orbit. The sky anywhere else in the US is a link that says it is not drawn. */
+export const isDrawn = (scene) => !(scene.kind === "observe" && scene.place === "conus");
+
 /** One sentence a person can read. No claim the picture does not support. */
 export function describeScene(scene, catalog) {
-  if (scene.kind === "home") return "The launcher. No scene is selected.";
   if (scene.kind === "orbit") {
     const what = scene.setup === "hohmann" ? "a Hohmann transfer from a 400 km circle toward 800 km" : `${Math.round(scene.alt / 1000)} km${scene.spd == null ? " circular" : `, ${Math.round(scene.spd)} m/s`}`;
     const start = `Orbit sandbox: ${what}. Steps are ${catalog?.orbit?.dt ?? 1} s, warp ${scene.warp}.`;

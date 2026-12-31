@@ -115,7 +115,7 @@ export async function runOrbit({ scene, sceneCanvas, touch }) {
   document.title = "Orbit";
   const style = document.createElement("style"); style.textContent = STYLE; document.head.append(style);
   const hud = document.createElement("div"); hud.id = "orbHud";
-  hud.innerHTML = `<a href="?" aria-label="All modes">Modes</a><div class="read"><div id="orbLine"></div><div id="fp"></div><div id="orbNote"></div></div>`;
+  hud.innerHTML = `<a href="?" aria-label="Fly the airplane">Fly</a><div class="read"><div id="orbLine"></div><div id="fp"></div><div id="orbNote"></div></div>`;
   const bar = document.createElement("div"); bar.id = "orbBar";
   const axes = [["Coast", 0], ["Prograde", 1], ["Retrograde", 2], ["Out", 3], ["Normal", 4]];
   bar.innerHTML = `

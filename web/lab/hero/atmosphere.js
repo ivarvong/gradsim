@@ -189,6 +189,8 @@ const PI: f32 = 3.14159265358979;
 
 export const WGSL = { trans: TRANS_FS, ms: MS_FS, sky: SKY_FS, env: ENV_FS, irr: IRR_FS, "ap.compute": AP_CS };
 
+const REDRAW = 120;
+
 export async function createAtmosphere(gpu, frameBuffer, mipper) {
   const { device } = gpu;
   const lin = device.createSampler({ minFilter: "linear", magFilter: "linear", mipmapFilter: "linear", addressModeU: "clamp-to-edge", addressModeV: "clamp-to-edge", addressModeW: "clamp-to-edge" });
@@ -220,21 +222,30 @@ export async function createAtmosphere(gpu, frameBuffer, mipper) {
     const pass = enc.beginRenderPass({ colorAttachments: [{ view, loadOp: "clear", storeOp: "store" }], timestampWrites: ts });
     pass.setPipeline(pipe); pass.setBindGroup(0, group); pass.draw(3); pass.end();
   };
-  let builtFor = null;
+  let builtFor = null, age = 0;
+  const transView = trans.createView(), msView = ms.createView();
   const envView0 = env.createView({ baseMipLevel: 0, mipLevelCount: 1 });
   const irrView = irr.createView();
   await mipper.prepare(F16);
   return {
     trans, ms, sky, ap, env, irr, lin, linWrapU, envMips,
-    /** Static LUTs: rebuilt when the haze amount changes. The frame uniform must already hold it. */
+    /**
+     * The tables all light passes through: drawn when the haze changes, when the meter finds no light (`redo`), and each again
+     * every REDRAW frames, in turn. A browser may drop submitted work without an error (WebKit does when the chip was reset
+     * or the app was in the background: Queue.mm, the command buffer's completed handler). Drawn once and dropped they stay
+     * empty: no sun, no sky, only lamps (an iPhone, 31 December 2026). The frame uniform must already hold `mie`.
+     */
     buildStatic(mie) {
-      if (builtFor === mie) return;
+      const all = builtFor !== mie; age = all ? 0 : (age + 1) % REDRAW;
+      const t = all || age === REDRAW / 2, m = all || age === 0;
+      if (!t && !m) return;
       builtFor = mie;
-      const enc = device.createCommandEncoder();
-      draw(enc, pT, gT, trans.createView());
-      draw(enc, pM, gM, ms.createView());
+      const enc = device.createCommandEncoder({ label: "frame" });
+      if (t) draw(enc, pT, gT, transView);
+      if (m) draw(enc, pM, gM, msView);
       device.queue.submit([enc.finish()]);
     },
+    redo() { builtFor = null; },
     /** Per frame: sky view, aerial volume, environment and irradiance. */
     update(enc, prof) {
       draw(enc, pS, gS, sky.createView(), prof?.writes("sky-lut"));

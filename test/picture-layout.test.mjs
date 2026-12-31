@@ -48,7 +48,7 @@ test("a phone on its side: the thumb's controls stand clear of the dials", { ski
   const { describe } = await import("../tools/picture/page.js");
   for (const [W, H, side] of [[956, 392, 59], [956, 440, 62], [932, 381, 59], [874, 402, 62], [874, 354, 62], [852, 393, 59], [844, 390, 47], [844, 340, 47], [667, 375, 0]]) {
     const inset = { top: 0, right: side, bottom: side ? 21 : 0, left: side }, d = describe(null, { W, H, bottom: inset.bottom });
-    const rects = Object.values(hudRects(layoutPanel({ width: W, height: H, inset, sill: d.glare, panel3d: true, weather: true }), W, H, "touch"));
+    const rects = Object.values(hudRects(layoutPanel({ width: W, height: H, inset, sill: d.glare, panel3d: true, systems: true }), W, H, "touch"));
     for (const f of d.faces) {
       const xs = f.outline.map((p) => p[0]), ys = f.outline.map((p) => p[1]), x = (Math.min(...xs) + Math.max(...xs)) / 2, y = (Math.min(...ys) + Math.max(...ys)) / 2, R = (Math.max(...xs) - Math.min(...xs)) / 2;
       let n = 0, hid = 0;

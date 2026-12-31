@@ -92,7 +92,7 @@ import { createPathTracer, treesAsModuleTrace } from "./pt.js";
 import { createSkyVis } from "./skyvis.js";
 import { createLighting } from "./lighting.js";
 import { createPost } from "./post.js";
-import { cameraFromQuery, incidentExposure, filmOf } from "./camera.js";
+import { cameraFromQuery, incidentExposure, filmOf, lightLost } from "./camera.js";
 import { groundFootprint } from "./clip-grid.js";
 import { limitWorkers, prepareAsset } from "../../gfx/jobs.js";
 import { turns, NEVER } from "../../gfx/turns.js";
@@ -660,7 +660,7 @@ export async function createHeroRenderer(canvas, opts = {}) {
     st.S = S; st.light = light; st.mode = v.mode; st.cascades = cascades;
     for (const m of MODS) m.update?.(st);
     atmo.buildStatic(S.mie);
-    const enc = device.createCommandEncoder();
+    const enc = device.createCommandEncoder({ label: "frame" });
     // A split frame (splitNext below): the same picture, each drawer in a pass of its own so that each has its own time.
     const split = SPLIT || (splitNow && !SKIP.has("shadow"));
     splitNow = false;
@@ -778,6 +778,7 @@ export async function createHeroRenderer(canvas, opts = {}) {
     const key = (ac ? v.mode : "") + "|" + light.source + "|" + st.sun.map((x) => x.toFixed(3)).join();
     if (key !== drawnKey || sinceCut === 0) { drawnKey = key; exposureSteady = false; }
     drawnMode = ac ? v.mode : null;
+    if (S.frame % 30 === 29) gpu0.witness.look();
     S.frame++; sinceCut++;
   }
 
@@ -786,6 +787,8 @@ export async function createHeroRenderer(canvas, opts = {}) {
   async function meterAndAdapt(instant = false) {
     const post = T.post, epoch = meterEpoch, m = await post.meter();
     if (!m || !S.autoExposure || epoch !== meterEpoch || post !== T.post) return m;
+    // The film waits while the light's tables are drawn again: it would open to its night setting on the dark frames, and the light come back to a white picture.
+    if (lightLost(m.incident)) { atmo.redo(); return m; }
     // Scene log-average luminance in cd/m^2, then the exposure that puts it at the target (middle grey by day).
     const scene = m.logAvg / S.exposure;
     let target = exposureFor(scene, S.ev + (S.film?.ev ?? N.ev) * (1 - 0.45 * S.cloud), N);

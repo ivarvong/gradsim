@@ -188,3 +188,21 @@ test("the ninth program is refused, and one that says too much in a minute is st
   const r = await flight.load(holds("pitch", 0), "one more");
   assert.deepEqual([r.ok, /8 programs already/.test(r.error)], [false, true]);
 });
+
+test("a program put away and taken out again flies on to the same bits, its memory with it", async () => {
+  const fly = async (stop) => {
+    const { flight, p } = await flying({ hold: new URL("./fixtures/programs/hold.wasm", import.meta.url), autopilot: at("autopilot") }, ["hold"]);
+    flight.run(10); flight.programs.turn(p.hold, "altitude", 3); flight.run(5);
+    if (stop) {
+      const was = JSON.parse(JSON.stringify([p.hold, p.autopilot].map((q) => flight.programs.save(q)))), { base } = p.hold;
+      flight.programs.restart(flight.core.get("tick"));
+      assert.equal(p.hold.engaged, false);
+      assert.deepEqual([p.hold, p.autopilot].map((q, k) => flight.programs.resume(q, was[k])), [true, true]);
+      assert.deepEqual(p.hold.base, base);
+      assert.equal(flight.programs.resume(p.hold, was[1]), false, "another program's state is refused");
+    }
+    flight.run(10);
+    return [flight.core.fingerprint(), p.hold.knobs.get("altitude").value, p.hold.spent];
+  };
+  assert.deepEqual(await fly(true), await fly(false));
+});

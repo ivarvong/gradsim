@@ -1,18 +1,22 @@
-// Programs in the page: the host (host.js) with the flight's own aircraft in it, the Programs part of the menu, and the
-// pictures programs draw, each on a small canvas over the view. The page's own autopilots are loaded here as a visitor's
-// program is, from a file; what the page still knows of them is their names, for the AP button.
+// Programs in the page: the host (host.js) with the flight's own aircraft in it, their part of the Programs sheet, and the
+// pictures they draw, each on a small canvas over the view. The page's own autopilots are loaded here as a visitor's program is,
+// from a file; what the page still knows of them is their names, for the Q key. A visitor's programs stay aboard, on this device,
+// until they are removed, and a flight put away in a link carries on here with them where it was.
 import { createAirspace, createPrograms, runwayRows, LIMITS } from "./host.js";
 import { paint } from "./paint.js";
 
 /** The program each aircraft comes with. */
-const SHIPPED = { c172: { name: "autopilot", url: "programs/autopilot.wasm" }, sr71: { name: "sas", url: "programs/sr71.wasm" } };
-/** Programs to try, each in programs/ as source: name -> what it is, and its file. */
+const SHIPPED = {
+  c172: { name: "autopilot", title: "Autopilot", does: "Holds heading and pitch; the stick and these knobs change them", url: "programs/autopilot.wasm" },
+  sr71: { name: "sas", title: "Stability and autopilot", does: "Steadies the airplane; its autopilot holds heading, and Mach or pitch", url: "programs/sr71.wasm" },
+};
+/** Programs to try, each in programs/ as source: its name, what it is called, and its file. */
 const EXAMPLES = {
   display: ["Flight display", "programs/pfd.wasm"],
   approach: ["Approach pilot", "programs/approach.wasm"],
   tower: ["Tower", "programs/tower.wasm"],
 };
-const CALLSIGN = "N172GS", FEW = 4;
+const CALLSIGN = "N172GS", OTHER = "N52HP", FEW = 4, KEPT = "gradsim:programs";
 
 /** What a program may do, in one line, from its imports. */
 export function permissions({ uses, holds, sets }) {
@@ -28,18 +32,80 @@ export function permissions({ uses, holds, sets }) {
 /**
  * `core`: the flight's. `wind()` { from, speed } and `utc(tick)`: the world's. `set(name, value)`: moves a panel item and records
  * it. `lever(name, wire)`: a program has moved a lever; the page's own goes with it. `message(text)`: tell the pilot.
- * `changed()`: something to draw has changed. `box`, `glass`: where the menu's part and the pictures go. `bytes(url)` fetches.
+ * `changed()`: something to draw has changed. `box`, `glass`: where the sheet's part and the pictures go. `bytes(url)` fetches.
+ * `arrival()`: a second Cessna on final, not started: { core, wire, start() }. `store`: localStorage, or null.
  */
-export async function createProgramsPage({ core, vehicle, manifest, bearingAndDistance, wind, utc, set, lever, message, changed = () => {}, box, glass, bytes }) {
+export async function createProgramsPage({ core, vehicle, manifest, bearingAndDistance, wind, utc, set, lever, message, changed = () => {}, box, glass, bytes, arrival = null, store = null }) {
   const airspace = createAirspace({ runways: runwayRows(manifest, bearingAndDistance), wind, utc });
   const aircraft = airspace.join(CALLSIGN, core), shipped = SHIPPED[vehicle];
   const host = createPrograms({ airspace, aircraft, schema: core.schema, vehicle, set, event: ({ text }) => { if (text) message(text); stale = true; } });
+  /** What went wrong with the last thing asked for, in the sheet; nothing when it went right. */
+  const problem = Object.assign(document.createElement("p"), { id: "programProblem" });
+  problem.setAttribute("role", "alert");
+  const tell = (r) => { problem.textContent = r.ok ? "" : r.error; stale = true; };
   let stale = true, heard = airspace.end, live = true;
   const own = () => host.programs.find((p) => p.name === shipped.name) ?? null;
 
-  const load = async (data, name) => { const r = await host.load(new Uint8Array(data), name); stale = true; changed(); return r; };
+  // ---- What stays on this device ----------------------------------------------------------------------------------
+  const files = new Map();   // the visitor's own: name -> bytes
+  let settled = false;       // the aircraft's own is aboard: what is loaded from now on is the visitor's
+  const read = () => { try { return JSON.parse(store?.getItem(KEPT) ?? "null") ?? {}; } catch { return {}; } };
+  /** Keep the visitor's programs, and with `at` (the flight's fingerprint) what each program aboard, and the page (`also`), remembers now. */
+  function keep(at = null, also = null) {
+    if (!store) return;
+    const kept = { files: [...files].map(([name, b]) => [name, btoa(Array.from(b, (c) => String.fromCharCode(c)).join(""))]) };
+    try {
+      store.setItem(KEPT, JSON.stringify(at ? { ...kept, at, also, states: host.programs.map((p) => [p.name, host.save(p)]) } : kept));
+    } catch { if (!at) message("This browser has no room to keep your programs. They stay until the page is closed."); }
+  }
+  /** Go on from where the flight with this fingerprint was put away here: what the page kept with it, or null if it wasn't. */
+  function resume(at) {
+    const { at: then, also, states = [] } = read();
+    if (!at || then !== at) return null;
+    for (const [name, state] of states) { const p = host.programs.find((q) => q.name === name); if (p) host.resume(p, state); }
+    stale = true;
+    return also ?? {};
+  }
+
+  const load = async (data, name) => {
+    const b = new Uint8Array(data).slice(), r = await host.load(b, name);
+    if (r.ok && !(name === shipped.name && !files.has(name) && !settled)) { files.set(name, b); keep(); }
+    tell(r); changed();
+    return r;
+  };
+  const remove = (p) => { host.remove(p); if (files.delete(p.name)) keep(); stale = true; changed(); };
   try { const r = await load(await bytes(shipped.url), shipped.name); if (!r.ok) throw new Error(r.error); }
   catch (err) { console.warn("no autopilot: " + err); }
+  settled = true;
+  for (const [name, text] of read().files ?? []) {
+    try { const r = await host.load(Uint8Array.from(atob(text), (c) => c.charCodeAt(0)), name); if (r.ok) files.set(name, Uint8Array.from(atob(text), (c) => c.charCodeAt(0))); else console.warn(r.error); }
+    catch (err) { console.warn(`${name} was not kept: ${err}`); }
+  }
+
+  // ---- Another airplane ---------------------------------------------------------------------------------------------
+  let joining = false, other = null;   // { core, wire, host, aircraft, stopped }: a second Cessna, flown by the approach pilot
+  async function addAirplane() {
+    if (!arrival || other || joining) return;
+    joining = true;
+    try { await joined(await arrival()); } catch (err) { tell({ ok: false, error: `The other airplane could not join: ${err.message}` }); } finally { joining = false; }
+  }
+  async function joined({ core: second, wire, start }) {
+    start();
+    const plane = airspace.join(OTHER, second), crew = createPrograms({ airspace, aircraft: plane, schema: second.schema, vehicle: "c172" });
+    const r = await crew.load(new Uint8Array(await bytes(EXAMPLES.approach[1])), OTHER);
+    if (!r.ok) { airspace.leave(plane); return tell(r); }
+    crew.engage(r.program);
+    other = { core: second, wire, crew, plane, pilot: r.program, stopped: 0 };
+    stale = true; changed();
+  }
+  function away() { if (other) { airspace.leave(other.plane); other = null; stale = true; } }
+  function flyOther(tick) {
+    const { core: second, wire, crew, pilot } = other, flown = crew.fly(tick, wire);
+    for (const [name, v] of crew.levers) wire[second.controls.indexOf(name)] = v;
+    second.step(1, flown);
+    // Down and stopped, or come to grief, it is off the runway ten seconds later. (There are no taxiways in this.)
+    if (!pilot.engaged && second.get("contacts") > 0 || second.get("status") !== 0) { if (++other.stopped > 1200) away(); }
+  }
 
   // ---- The pilot's side -------------------------------------------------------------------------------------------
   /** What the shipped autopilot holds, for the readout, the heading bug and a link: { on, heading, pitch, mach }, radians true. */
@@ -59,7 +125,7 @@ export async function createProgramsPage({ core, vehicle, manifest, bearingAndDi
     stale = true; changed();
   }
   function restart(tick) {
-    airspace.clear(); heard = airspace.end; live = true;
+    airspace.clear(); heard = airspace.end; live = true; away();
     host.restart(tick);
     if (vehicle === "sr71" && own()) host.engage(own());   // the airplane flies with its SAS on
     stale = true;
@@ -80,6 +146,7 @@ export async function createProgramsPage({ core, vehicle, manifest, bearingAndDi
     if (watch && live) { live = false; for (const p of host.programs) host.release(p); }
     const flown = host.fly(tick, wire);
     if (watch) return wire;
+    if (other) flyOther(tick);
     for (const [name, v] of host.levers) lever(name, v);
     if (airspace.end !== heard) {
       const lines = airspace.transcript().slice(heard - airspace.end).filter((m) => m.name !== "You");
@@ -89,61 +156,78 @@ export async function createProgramsPage({ core, vehicle, manifest, bearingAndDi
     return flown;
   }
 
-  // ---- The menu's part --------------------------------------------------------------------------------------------
+  // ---- The sheet's part --------------------------------------------------------------------------------------------
   const make = (tag, text = "", props = {}) => Object.assign(document.createElement(tag), { textContent: text }, props);
-  const button = (text, act, label = text) => { const b = make("button", text); b.setAttribute("aria-label", label); b.addEventListener("click", (e) => { e.preventDefault(); act(); }); return b; };
-  const row = (...of) => { const r = make("div", "", { className: "row" }); r.append(...of); return r; };
-  const cards = make("div", "", { className: "programs" }), problem = make("p"), tries = row(), radio = make("div"), log = make("p", "", { className: "radio" });
-  problem.setAttribute("role", "alert"); log.setAttribute("aria-live", "polite");
-  const tell = (r) => { problem.textContent = r.ok ? "" : r.error; stale = true; };
-  const file = make("input", "", { type: "file", accept: ".wasm,application/wasm", multiple: true, hidden: true });
-  file.addEventListener("change", async () => { for (const f of file.files) tell(await load(await f.arrayBuffer(), f.name.replace(/\.wasm$/, ""))); file.value = ""; });
-  for (const [name, [title, url]] of Object.entries(EXAMPLES)) if (vehicle === "c172") tries.append(button(title, async () => { try { tell(await load(await bytes(url), name)); } catch (err) { tell({ ok: false, error: `Could not fetch ${title}: ${err.message}` }); } }, `Load the example: ${title}`));
-  const line = make("input", "", { type: "text", maxLength: LIMITS.text, placeholder: "Say something on the radio", autocomplete: "off" });
-  line.setAttribute("aria-label", "Say something on the radio");
-  const speak = () => { if (line.value.trim()) airspace.say({ name: "You" }, line.value); line.value = ""; stale = true; };
-  line.addEventListener("keydown", (e) => { e.stopPropagation?.(); if (e.key === "Enter") speak(); });
-  const field = make("div", "", { className: "field" }); field.append(line);
-  radio.append(log, row(field, button("Say", speak)));
-  const guide = make("a", "How to write one", { href: "https://github.com/ivarvong/gradsim/blob/main/docs/programs.md", target: "_blank", rel: "noopener" });
-  box.replaceChildren(cards, problem, row(button("Load a program", () => file.click(), "Load a program: a WebAssembly file")), file, tries, radio, guide);
+  const button = (id, text, act, label = text, className = "") => { const b = make("button", text, { id, className }); b.setAttribute("aria-label", label); b.addEventListener("click", (e) => { e.preventDefault(); act(); stale = true; changed(); }); return b; };
+  const line = (words, ...of) => { const l = make("div", "", { className: "line" }); l.append(words, ...of); return l; };
+  const words = (name, more) => { const w = make("span", name); if (more) w.append(make("small", more)); return w; };
+  const cards = make("div", "", { className: "lines" }), radio = make("p", "", { className: "radio" });
+  radio.setAttribute("aria-live", "polite");
+
+  const file = make("input", "", { id: "programFile", type: "file", accept: ".wasm,application/wasm", multiple: true, hidden: true });
+  file.addEventListener("change", async () => { for (const f of file.files) await load(await f.arrayBuffer(), f.name.replace(/\.wasm$/, "")); file.value = ""; });
+  const guide = make("a", "How to write one", { id: "programGuide", className: "button", href: "https://github.com/ivarvong/gradsim/blob/main/docs/programs.md", target: "_blank", rel: "noopener" });
+  const row = (...of) => { const l = make("div", "", { className: "row" }); l.append(...of); return l; };
+  const examples = Object.entries(EXAMPLES).map(([name, [title, url]]) => button("example-" + name, title, async () => {
+    try { await load(await bytes(url), name); } catch (err) { tell({ ok: false, error: `Could not fetch ${title}: ${err.message}` }); }
+  }, `Load an example: ${title}`));
+  const box1 = make("details"), summary = make("summary", "Examples"); box1.append(summary, row(...examples));
+
+  const say = make("input", "", { id: "radioSay", className: "say", type: "text", maxLength: LIMITS.text, placeholder: "Say something on the radio", autocomplete: "off" });
+  say.setAttribute("aria-label", "Say something on the radio, then Enter");
+  say.addEventListener("keydown", (e) => { e.stopPropagation?.(); if (e.key === "Enter" && say.value.trim()) { airspace.say({ name: "You" }, say.value); say.value = ""; stale = true; changed(); } });
+  const speak = line(say), traffic = button("addAirplane", "Add an airplane", () => (other ? away() : addAirplane()), "Another airplane on final, to talk to: it lands when it is cleared");
+  box.replaceChildren(cards, problem, row(button("loadProgram", "Load a program", () => file.click(), "Load a program: a WebAssembly file"), guide), file, ...(vehicle === "c172" ? [box1] : []), radio, speak, ...(arrival ? [row(traffic)] : []));
 
   const shows = new Map();   // program name -> its canvas over the view
   const hidden = new Set();
+  /** A program's lines: what it is and does, its one switch, its knobs, and the way out for a visitor's own. */
   function card(p) {
-    const c = make("div", "", { className: "program" }), title = row(make("strong", p.name));
-    if (p.running && (p.program.holds.length || p.program.sets.length)) title.append(button(p.engaged ? "Let go" : "Engage", () => { tell(p.engaged ? (host.release(p), { ok: true }) : host.engage(p)); changed(); }, `${p.engaged ? "Disengage" : "Engage"} ${p.name}`));
-    if (p.picture) title.append(button(hidden.has(p.name) ? "Show" : "Hide", () => { if (!hidden.delete(p.name)) hidden.add(p.name); stale = true; changed(); }, `Show or hide what ${p.name} draws`));
-    title.append(button("Remove", () => { host.remove(p); stale = true; changed(); }, `Remove ${p.name}`));
-    c.append(title, make("p", permissions(p.program) + (p.why ? `. Stopped: ${p.why}.` : p.note ? `. ${p.note}` : "")));
+    const ship = p.name === shipped.name && !files.has(p.name) ? shipped : null, title = ship?.title ?? p.name, moves = p.program.holds.length + p.program.sets.length > 0;
+    const state = !p.running ? `${title} stopped: ${p.why}` : p.engaged && !(ship && vehicle === "sr71") ? `${title} has the controls` : ship?.does ?? permissions(p.program);
+    const flip = (on, act, label) => { const b = button("program-" + p.name, on ? "On" : "Off", act, label, on ? "value" : "value off"); b.setAttribute("role", "switch"); b.setAttribute("aria-checked", String(on)); return b; };
+    const out = [], first = line(words(title, state + (p.running && p.note ? `. ${p.note}` : "")));
+    if (ship && p.running) first.append(flip(autopilot().on, toggle, title));
+    else if (p.running && moves) first.append(flip(p.engaged, () => (p.engaged ? host.release(p) : tell(host.engage(p))), `${title}: give it the controls`));
+    else if (p.running && p.picture) first.append(flip(!hidden.has(p.name), () => { if (!hidden.delete(p.name)) hidden.add(p.name); }, `${title}: show what it draws`));
+    if (!ship) first.append(button("remove-" + p.name, "Remove", () => remove(p), `Remove ${title}`, "value off"));
+    out.push(first);
     for (const [name, k] of p.running ? p.knobs : []) {
-      const turn = (by) => () => { host.turn(p, name, by); stale = true; changed(); }, isSwitch = k.least === 0 && k.most === 1 && k.by === 1, on = k.value + k.clicks > 0.5;
-      if (isSwitch) c.append(row(make("span", name, { className: "lab" }), button(on ? "On" : "Off", turn(on ? -1 : 1), `${name} on or off`)));
-      else c.append(row(make("span", name, { className: "lab" }), button("\u2212", turn(-1), `${name} down`), make("span", String(+(k.value + k.clicks * k.by).toFixed(2)), { className: "val" }), button("+", turn(1), `${name} up`)));
+      if (ship && (name === "autopilot" || !autopilot().on)) continue;
+      const turn = (by) => () => host.turn(p, name, by), isSwitch = k.least === 0 && k.most === 1 && k.by === 1, on = k.value + k.clicks > 0.5, id = `knob-${p.name}-${name}`;
+      const knob = make("span", "", { className: "knob" });
+      if (isSwitch) knob.append(button(id, on ? "On" : "Off", turn(on ? -1 : 1), `${title}, ${name}: ${on ? "on" : "off"}`));
+      else knob.append(button(id + "-down", "\u2212", turn(-1), `${title}, ${name} down`), make("span", String(+(k.value + k.clicks * k.by).toFixed(2))), button(id + "-up", "+", turn(1), `${title}, ${name} up`));
+      const l = line(words(name), knob); l.className = "line sub"; out.push(l);
     }
-    return c;
+    return out;
   }
   let drawnAt = -1;
-  /** The menu's part (while it is open) and the pictures: call it once a frame; it does nothing when nothing changed. */
-  function show(menuOpen, now) {
+  /** The sheet's part (while it is `open`) and the pictures: call it once a frame; it does nothing when nothing changed. */
+  function show(open, now) {
     for (const p of host.programs) {
       const seen = shows.get(p.name), visible = p.picture && !hidden.has(p.name);
       if (!visible) { if (seen) { seen.canvas.remove(); shows.delete(p.name); } continue; }
       const s = seen ?? { canvas: make("canvas", "", { className: "picture" }), of: null };
-      if (!seen) { s.canvas.setAttribute("aria-label", `Drawn by ${p.name}`); glass.append(s.canvas); shows.set(p.name, s); stale = true; }
+      if (!seen) { s.ctx = s.canvas.getContext("2d"); s.canvas.setAttribute("role", "img"); glass.append(s.canvas); shows.set(p.name, s); stale = true; }
       if (s.of === p.picture) continue;
       const w = s.canvas.clientWidth || 220, k = Math.min(3, globalThis.devicePixelRatio || 1), W = Math.round(w * k), H = Math.round(W * p.picture.height / p.picture.width);
       if (s.canvas.width !== W || s.canvas.height !== H) { s.canvas.width = W; s.canvas.height = H; s.canvas.style.aspectRatio = `${p.picture.width} / ${p.picture.height}`; }
-      paint(s.canvas.getContext("2d"), p.picture, W, H); s.of = p.picture;
+      paint(s.ctx, p.picture, W, H); s.of = p.picture;
+      // What it writes, for a screen reader, at most once a second.
+      if (!(now - s.read < 1000)) { s.read = now; s.canvas.setAttribute("aria-label", `${p.name}: ${p.picture.ops.filter(([op]) => op === "text").map((o) => o[1]).join(" ")}`); }
     }
     for (const [name, s] of shows) if (!host.programs.some((p) => p.name === name)) { s.canvas.remove(); shows.delete(name); }
-    if (!menuOpen || (!stale && now - drawnAt < 1000)) return;
+    if (!open || (!stale && now - drawnAt < 1000)) return;
+    // A button under a finger, or with the keyboard's focus, stays: the list is made again when it is free, or something was pressed.
+    if (!stale && cards.contains?.(document.activeElement)) return;
+    const focus = cards.contains?.(document.activeElement) ? document.activeElement.id : null;
     stale = false; drawnAt = now;
-    // A button under a finger stays: only what is not being used is made again.
-    if (!cards.contains?.(document.activeElement) || !cards.matches?.(":active")) cards.replaceChildren(...host.programs.map(card));
-    const lines = airspace.transcript().slice(-6);
-    log.textContent = lines.map((m) => `${m.name}: ${m.text}`).join("\n");
+    cards.replaceChildren(...host.programs.flatMap(card));
+    if (focus) document.getElementById(focus)?.focus();
+    radio.textContent = airspace.transcript().slice(-6).map((m) => `${m.name}: ${m.text}`).join("\n");
+    traffic.textContent = other ? `Send ${OTHER} away` : "Add an airplane";
   }
 
-  return { host, airspace, load, remove: (p) => host.remove(p), autopilot, flies, toggle, restart, restore, fly, show, aboard: () => own() !== null, own, get ms() { return host.ms; } };
+  return { host, airspace, load, remove, keep, resume, autopilot, flies, toggle, restart, restore, fly, show, addAirplane, other: () => other, own, aboard: () => own() !== null, get ms() { return host.ms + (other?.crew.ms ?? 0); } };
 }

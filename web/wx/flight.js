@@ -6,8 +6,7 @@
 //     at an hour, or `live` through GET /wx. `live` asks /wx for the station nearest `at` ({ lat, lon } of the start).
 //     A fetched record is written back into the scene (wx=<ICAO>@<hour>, wxs=<record>) so the page's own link flies
 //     the same air with no fetch, and an archived hour's light becomes the scene's time when the link set none.
-//     It mounts the briefing (a toggle button and the panel, web/wx/panel.js) in `panel`, with "Fly today's weather
-//     at [ICAO]". A failed fetch flies calm standard air and says why in the briefing.
+//     It mounts the day's report (web/wx/panel.js) in `panel`, folded. A failed fetch flies calm standard air and says why there.
 //   weather.scenario(presetText) -> the scenario text the core is given: the preset's lines and the wx lines.
 //   weather.started(core)        -> after each init: publishes window.gradsimWx.convection (the core's thermals for
 //                                   the renderer, web/wx/thermals.js) and window.gradsimWx.field.
@@ -51,58 +50,23 @@ export async function prepareFlightWeather(scene, { at = null, panel = null, fet
   return out;
 }
 
-/** The toggle and the panel: the day's reports, density altitude and cloud base, and "fly today's weather at". */
+/** The day's report on the Flight sheet, folded under the Weather line: METAR, TAF, density altitude, cloud base, sources. `shown`: there is one, or a reason why not. */
 function mountBriefing(container, weather, win) {
   const doc = container.ownerDocument ?? win.document;
-  const wrap = doc.createElement("div");
-  wrap.id = "wxBrief";
-  // Under the sheets (index.html .sheet, 10): the menu and the briefing open over it.
-  wrap.style.cssText = "position:fixed; right:calc(env(safe-area-inset-right, 0px) + 8px); top:calc(env(safe-area-inset-top, 0px) + 60px); z-index:9; max-width:min(440px, 92vw); max-height:70vh; overflow:auto; font:13px system-ui, sans-serif";
-  // The page's own button, in the group at the top right (panel.js controlRects), lit while a report is flown.
-  const button = doc.getElementById("wxToggle");
-  button.hidden = false;
-  button.classList.toggle("on", !!weather.record);
-  if (weather.record) button.title = `Weather: ${weather.record.station === "ZZZZ" ? "preset" : weather.record.station}`;
-  const body = doc.createElement("div");
-  body.hidden = true;
-  button.addEventListener("click", (e) => { e.preventDefault(); body.hidden = !body.hidden; button.setAttribute("aria-expanded", String(!body.hidden)); });
-  wrap.append(body);
   if (weather.error) {
     const p = doc.createElement("p");
     p.textContent = weather.error;
-    p.style.cssText = "background:#300; color:#fdd; padding:6px; margin:4px 0";
-    body.append(p);
+    p.style.cssText = "color: var(--amber)";
+    container.append(p);
   }
   let panel = null;
   if (weather.data) {
+    const fold = doc.createElement("details"), title = doc.createElement("summary"), body = doc.createElement("div");
+    title.textContent = "The report";
+    fold.append(title, body); container.append(fold);
     try { panel = createWxPanel(body, weather.data); } catch (err) { console.warn("weather panel: " + err.message); }
   }
-  // Fly today's weather at a station: the same link with wx=<ICAO> (the latest report) and no record.
-  const form = doc.createElement("form");
-  form.style.cssText = "display:flex; gap:4px; margin-top:6px; background:rgba(0,0,0,.6); padding:6px; color:#fff";
-  const label = doc.createElement("label");
-  label.textContent = "Fly today's weather at";
-  const input = doc.createElement("input");
-  input.name = "icao"; input.size = 5; input.maxLength = 4; input.placeholder = "KHPN"; input.autocapitalize = "characters";
-  input.pattern = "[A-Za-z][A-Za-z0-9]{3}";
-  const go = doc.createElement("button");
-  go.type = "submit"; go.textContent = "Fly";
-  const nearest = doc.createElement("button");
-  nearest.type = "button"; nearest.textContent = "Nearest";
-  label.append(" ", input);
-  form.append(label, go, nearest);
-  const navigate = (wx) => {
-    const u = new URL(win.location.href);
-    u.searchParams.delete("wxs"); u.searchParams.delete("t"); u.hash = "";   // no flight state: another air
-    u.searchParams.set("wx", wx);
-    if (u.searchParams.get("scenario") && u.searchParams.get("scenario") !== "efato") u.searchParams.delete("scenario");
-    win.location.assign(u.toString());
-  };
-  form.addEventListener("submit", (e) => { e.preventDefault(); const v = input.value.trim().toUpperCase(); if (/^[A-Z][A-Z0-9]{3}$/.test(v)) navigate(v); });
-  nearest.addEventListener("click", (e) => { e.preventDefault(); navigate("live"); });
-  body.append(form);
-  container.append(wrap);
-  return { element: wrap, panel, open() { body.hidden = false; }, close() { body.hidden = true; } };
+  return { element: container, panel, shown: !!(weather.error || weather.data) };
 }
 
 /** The sea-level visibility, km, whose extinction at the field's height is the one reported there: aerosol thins with height

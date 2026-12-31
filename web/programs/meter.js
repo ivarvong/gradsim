@@ -11,7 +11,8 @@
 // What is charged: every instruction of the straight line at least 1, a call out to the simulator 40, a bulk copy its
 // length / 8. A body is paid for when it is entered, branches not taken included: cheap to check, never undercharged.
 
-export const FUEL = "gradsim:fuel";
+const OWN = "gradsim:";
+export const FUEL = OWN + "fuel", MEMORY = OWN + "memory";
 /** A program's size (bytes), its memory (64 KiB pages: 16 MB) and its tables (entries). */
 export const SIZES = { module: 1 << 20, pages: 256, table: 65536 };
 /** What a module may spend while it is made (its start function), before its first step. */
@@ -97,7 +98,7 @@ function rewrite(bytes) {
   let memory = null;
   const exported = each(SECTION.export, (q) => {
     const name = q.name(), kind = q.byte(), index = q.u();
-    if (name === FUEL) refuse(`it exports the reserved name ${FUEL}`);
+    if (name.startsWith(OWN)) refuse(`it exports the reserved name ${name}`);
     if (kind === 2) memory = name;
     if (kind === 0) exports[name] = types[index < imports.length ? 0 : funcs[index - imports.length]];
     return name;
@@ -107,8 +108,12 @@ function rewrite(bytes) {
   sections.set(SECTION.global, join([leb(count + 1), g ? globals.subarray(g.at) : [], [0x7f, 1, 0x41, ...sleb(START_FUEL), 0x0b]]));
   const old = sections.get(SECTION.export), e = old ? reader(old) : null;
   if (e) e.u();
-  const fuelName = ascii.encode(FUEL);
-  sections.set(SECTION.export, join([leb(exported.length + 1), e ? old.subarray(e.at) : [], leb(fuelName.length), fuelName, [3], leb(tank)]));
+  // Exported beside the program's own: the tank, and what the program remembers, its memory and the globals it can change, so
+  // that a flight can be put away and carried on (host.js save, resume).
+  const state = [], ours = [[FUEL, 3, tank]];
+  for (let i = 0; i < count; i++) if (globalIsMutable(g)) { state.push(OWN + i); ours.push([OWN + i, 3, i]); }
+  if (memories.length) ours.push([MEMORY, 2, 0]);
+  sections.set(SECTION.export, join([leb(exported.length + ours.length), e ? old.subarray(e.at) : [], ...ours.flatMap(([name, kind, index]) => [leb(name.length), ascii.encode(name), [kind], leb(index)])]));
   if (sections.has(SECTION.code)) {
     const q = reader(sections.get(SECTION.code)), n = q.u(), out = [leb(n)];
     for (let i = 0; i < n; i++) { const body = metered(q.take(q.u()), types[funcs[i]].params.length, imports.length, tank); out.push(leb(body.length), body); }
@@ -117,8 +122,23 @@ function rewrite(bytes) {
   const parts = [bytes.subarray(0, 8)];
   for (const id of ORDER) if (sections.has(id)) { const s = sections.get(id); parts.push([id], leb(s.length), s); }
   for (const c of customs) parts.push([0], leb(c.length), c);
-  return { bytes: join(parts), imports, exports, memory };
+  return { bytes: join(parts), imports, exports, memory, state, remembers: memories.length > 0 };
 }
+/** Read past one global: its type, whether it can change (the answer), and the constant it starts from. */
+function globalIsMutable(r) {
+  r.byte();
+  const mutable = r.byte() === 1;
+  for (;;) {
+    const op = r.byte();
+    if (op === 0x0b) return mutable;
+    if (op === 0x41 || op === 0x42 || op === 0x23 || op === 0xd2) r.skipLeb();
+    else if (op === 0x43) r.take(4);
+    else if (op === 0x44) r.take(8);
+    else if (op === 0xd0) r.byte();
+    else if (!(op >= 0x6a && op <= 0x6c) && !(op >= 0x7c && op <= 0x7e)) refuse("one of its globals starts from something other than a constant");
+  }
+}
+
 /** One function's body with its charges. `out`: how many functions are imported (a call to one leaves the program). */
 function metered(body, params, out, tank) {
   const r = reader(body), groups = r.u(), first = r.at;

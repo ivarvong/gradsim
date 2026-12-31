@@ -69,7 +69,7 @@ to the side, that pilot sees the door's frame, and ducks to see out. The arms ar
 man: no difference at neutral; at the forward stop both are at the end of their reach, +/- 1 in.
 
 **The measurement worth taking.** Seat to eye. Sit upright on a hard flat chair against a wall, head level, and measure from the seat to the outer
-corner of the eye. The menu takes it ("Seat to eye") and it removes most of the 2.2 cm; how a person slumps in the aircraft, about 1.5 cm, stays.
+corner of the eye. Settings takes it ("Seat to eye", which shows once a height is given) and it removes most of the 2.2 cm; how a person slumps in the aircraft, about 1.5 cm, stays.
 
 ## Is today's average eye right?
 

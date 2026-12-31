@@ -6,11 +6,11 @@
 // the arguments' buffers to move to the worker instead of copying (the caller gives them up). Where there is no module
 // worker (node, an old browser), or it fails, the result is made here, a turn of the event loop later.
 import { KINDS } from "./jobkinds.js";
-import { FIT_NAME } from "../lab/hero/fit.js";
+import { FIT, FITS, FIT_NAME } from "../lab/hero/fit.js";
 
 // A worker can't see the screen or the page's address, so it is told the sizes the page chose (fit.js reads its own address): left to
 // itself it would make a tablet's maps at a computer's size.
-const FITTED = "?fit=" + FIT_NAME;
+const FITTED = "?fit=" + FIT_NAME + (FIT === FITS[FIT_NAME] ? "" : "&smaller");
 
 const shared = new Map();
 // A few workers, each job to the one with the fewest waiting (CHOSEN: up to 3, one core left to the page): with one,

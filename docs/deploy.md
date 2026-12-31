@@ -307,8 +307,8 @@ it to the Analytics Engine dataset bound as `TELEMETRY`, which keeps rows for th
 - The sink keeps nothing from those places unless the visitor switched it on (`o: 1` in the body), so a tab from an older
   version that doesn't know the rule is dropped too. `o` itself is not stored.
 - Where it is on, a visitor is told on the first page they open (`web/usage.js`: a line in the
-  flight briefing, a small card elsewhere) and can read every field at `/privacy` (`web/privacy.html`).
-- It has an off switch: in that notice, in each page's menu or footer, and on `/privacy`. Off stops sending at once,
+  Flight sheet before Fly, a small card elsewhere) and can read every field at `/privacy` (`web/privacy.html`).
+- It has an off switch: in that notice, in Settings, in the sky's menu, in orbit's bar, and on `/privacy`. Off stops sending at once,
   drops what was not sent yet, holds in every open tab, and is remembered in that browser.
 - Nothing is sent when `navigator.doNotTrack` or `window.doNotTrack` is `"1"`, when `navigator.globalPrivacyControl`
   is set, with `?telemetry=off`, or from a loopback or `file:` origin.

@@ -66,7 +66,7 @@ test("the card's type is large enough to read at a glance: nothing under 18 px",
   const sizes = [...css.matchAll(/font(?:-size)?:[^;]*?(\d+)px/g)].map((m) => Number(m[1]));
   assert.ok(sizes.length >= 3, `the card's sizes are set (${sizes})`);
   assert.ok(Math.min(...sizes) >= 18, `none under 18 px (${sizes})`);
-  for (const id of ["result", "impact", "muteBtn", "volume", "motionBtn", "holdBtn"]) assert.ok(html.includes(`id="${id}"`), `index.html has #${id}`);
+  for (const id of ["result", "impact", "volume", "motion"]) assert.ok(html.includes(`id="${id}"`), `index.html has #${id}`);
 });
 
 test("the end of a flight is an event: the impact first, with no text over it, then the report; a reset clears it", { skip }, () => {
@@ -124,18 +124,17 @@ test("none of it is the flight: the same keys give the same log with the camera'
 test("sound, volume, motion and the attitude hold are settings kept on this device", { skip }, () => {
   sim.motion(1);
   assert.equal(stored.get(SETTING_KEYS.motion), "1");
-  $("motionBtn").fire("click"); assert.equal(sim.motion(), 0.5); assert.equal($("motionBtn").textContent, "Camera motion: reduced"); assert.equal(stored.get(SETTING_KEYS.motion), "0.5");
-  $("motionBtn").fire("click"); assert.equal(sim.motion(), 0); assert.equal($("motionBtn").textContent, "Camera motion: off");
-  $("motionBtn").fire("click"); assert.equal(sim.motion(), 1); assert.equal($("motionBtn").textContent, "Camera motion: full");
+  const choose = (id, v, how = "change") => { $(id).value = v; $(id).fire(how); };
+  for (const m of ["0.5", "0", "1"]) { choose("motion", m); assert.equal(sim.motion(), Number(m)); assert.equal(stored.get(SETTING_KEYS.motion), m); assert.equal($("motion").value, m); }
   assert.equal(sim.feel().muted, false);
-  $("muteBtn").fire("click"); assert.equal(sim.feel().muted, true); assert.equal($("muteBtn").textContent, "Sound off"); assert.equal(stored.get(SETTING_KEYS.mute), "on");
-  $("muteBtn").fire("click"); assert.equal(sim.feel().muted, false); assert.equal(stored.get(SETTING_KEYS.mute), "off");
-  $("volume").value = "35"; $("volume").fire("input");
+  choose("volume", "0", "input"); assert.equal(sim.feel().muted, true, "all the way left is silent"); assert.equal(stored.get(SETTING_KEYS.mute), "on");
+  assert.ok(sim.feel().volume > 0, "and the level it had is kept for the next visit");
+  choose("volume", "35", "input"); assert.equal(sim.feel().muted, false); assert.equal(stored.get(SETTING_KEYS.mute), "off");
   assert.equal(sim.feel().volume, 0.35); assert.equal(stored.get(SETTING_KEYS.volume), "0.35");
   assert.equal(sim.keyHold().on, true, "the attitude hold is on unless turned off");
   press("Backslash", { shiftKey: true });
-  assert.equal(sim.keyHold().on, false); assert.equal(stored.get(SETTING_KEYS.keyHold), "off"); assert.equal($("holdBtn").textContent, "Attitude hold (keys) off");
+  assert.equal(sim.keyHold().on, false); assert.equal(stored.get(SETTING_KEYS.keyHold), "off");
   assert.equal(sim.controls().assist.on, true, "Shift+\\ is not the auto-rudder's key");
-  $("holdBtn").fire("click");
-  assert.equal(sim.keyHold().on, true); assert.equal(stored.get(SETTING_KEYS.keyHold), "on"); assert.equal($("holdBtn").textContent, "Attitude hold (keys) on");
+  press("Backslash", { shiftKey: true });
+  assert.equal(sim.keyHold().on, true); assert.equal(stored.get(SETTING_KEYS.keyHold), "on");
 });

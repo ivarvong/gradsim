@@ -8,15 +8,9 @@ import { pilotEye } from "./aircraft/pilot-eye.js";
  * outside behind the aircraft, and the pilot's eye with no airframe drawn (an unobstructed view). */
 export const VIEWS = ["cockpit", "chase", "tower", "eye"];
 
-/**
- * The view a layout starts in, until the pilot picks one. Portrait (a phone held upright): "eye", the outside view to
- * the bottom of the screen with the instruments over it. The screen is tall and narrow, so its vertical field is wide
- * (88 degrees on a 440 x 956 phone); a 172's glareshield is 9.5 degrees under the boresight, so the airframe would fill
- * the lower 45 % of the screen with panel, where a phone's 2D instruments already are. Landscape and desktop: "cockpit".
- * The vertical field is 49 degrees (852 x 393) to 60 (1280 x 800), the panel takes the lower 37-40 %, and the instrument
- * row is drawn over that part, so the airframe costs little of the world and gives the nose and wings as references.
- */
-export function defaultView(orientation) { return orientation === "portrait" ? "eye" : "cockpit"; }
+/** The view a flight starts in, until the pilot picks one, on every screen: the seat. An upright phone began outside, with no
+ * airplane in the picture and drawn instruments over it, until 31 December 2026: the first thing to see is the airplane. */
+export const DEFAULT_VIEW = "cockpit";
 
 /** The point the core reports as the Cessna's eye, from the airframe's origin, body axes (m): core/src/c172/airframe.rs `eye`.
  * It is a fixed point of the airframe, whatever the loading does to the centre of gravity (test/eye-chain.test.mjs), and

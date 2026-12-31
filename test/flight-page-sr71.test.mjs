@@ -9,18 +9,20 @@ const skip = supported ? false : "this node cannot replace a module (module.regi
 const sim = supported ? await boot("?mode=flight&vehicle=sr71") : null;
 const get = (name) => sim.core.get(name);
 
-test("the SR-71's briefing and key list are its own", { skip }, () => {
-  assert.equal($("briefTitle").textContent, "SR-71A");
-  const brief = $("briefLines").text;
-  assert.ok(brief.includes("At 180 kt") && brief.includes("F1 lists every key") && brief.includes("holds the centreline"));
+test("the SR-71's sheet and key list are its own", { skip }, () => {
+  assert.equal($("vehicle").value, "sr71");
+  assert.equal($("weatherLine").hidden, true, "it flies in standard air only");
+  assert.deepEqual($("start").children.slice(0, 2).map((o) => o.textContent), ["Westchester County, runway 16", "Westchester County, Mach 3 at 75,000 ft"]);
+  assert.equal($("sysBtn").hidden, true, "the Systems sheet is the Cessna's");
   const rows = sim.keys().flatMap((g) => g.rows).map((r) => `${r.keys}: ${r.does}`).join("\n");
   for (const phrase of ["Landing gear", "Drag chute", "Stability augmentation", "Arrows", "Parking brake", "Auto-rudder"]) assert.ok(rows.includes(phrase), `no "${phrase}"`);
   for (const phrase of ["Flaps", "Mixture", "Magnetos", "OBS"]) assert.ok(!rows.includes(phrase), `the SR-71 has no "${phrase}"`);
 });
 
 test("on the runway: its switches answer their keys, the brakes hold, and the auto-rudder keeps the roll on the line", { skip }, () => {
-  press("Space");
+  press("Space"); frames(3);
   assert.equal(sim.paused(), false);
+  assert.ok(sim.annunciationsShown().some((a) => a.text === "HOLD W: FULL POWER. AT 180 KT PULL"), "what to do first is said as it starts");
   assert.equal(sim.sr71().gear, 1);
   press("KeyH"); assert.equal(sim.sr71().sas, 0, "H is the SAS here, not carburettor heat"); press("KeyH");
   press("KeyY"); press("KeyV"); press("Backquote");           // the Cessna's keys do nothing

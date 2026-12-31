@@ -27,7 +27,7 @@ T = "2026-12-20T18:54:52Z"
 FLIGHT = "/?mode=flight&pilot=dual&t={t}&r=2&start=final&quality=high&pace=1&split=sample&hz={hz}{extra}"
 # "ready", or why the page will never be, so that a refused address fails at once and says so; null while it loads.
 READY = """() => {
-  if (window.sim?.launcher) return "the game refused the address: " + (document.querySelector("#launcher .lede")?.textContent ?? sim.error);
+  if (window.sim?.refused) return "the game refused the address: " + (document.querySelector("#refused p")?.textContent ?? sim.error);
   const said = document.getElementById("msg")?.textContent ?? "";
   if (/^Could not start/.test(said)) return said;
   return window.flightDeck?.read().panel && window.sim?.meter ? "ready" : null;

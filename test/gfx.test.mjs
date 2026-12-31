@@ -6,7 +6,7 @@ import { readFileSync } from "node:fs";
 import { intervalStats, frameTimes, frameProfile } from "../web/gfx/frametime.js";
 import { deviceClass } from "../web/gfx/quality.js";
 import { createGovernor, GOVERNOR } from "../web/gfx/governor.js";
-import { defaultView } from "../web/camera.js";
+import { DEFAULT_VIEW } from "../web/camera.js";
 
 const dir = new URL("../web/world/", import.meta.url);
 const manifest = JSON.parse(readFileSync(new URL("world.json", dir), "utf8"));
@@ -73,8 +73,8 @@ test("frame profile: the longest interval is charged to the frame before it, its
   p.tick(9000); assert.equal(p.worst(), null, "old frames leave the window");
 });
 
-test("default view: the outside view in portrait, the cockpit in landscape and on a desktop", () => {
-  assert.equal(defaultView("portrait"), "eye"); assert.equal(defaultView("landscape"), "cockpit");
+test("a flight starts in the seat, on every screen", () => {
+  assert.equal(DEFAULT_VIEW, "cockpit");
 });
 
 test("toolbar blur preserves every Gaussian tap and constant colors at CSS and Retina scales", async () => {

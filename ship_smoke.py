@@ -20,7 +20,7 @@ ROOT = os.path.dirname(os.path.abspath(__file__))
 NOON = "t=2026-06-21T16:00:00Z"   # midday in New York, so a dark frame is a fault and not the hour the smoke ran at
 # name, query, ready when (a JavaScript expression), draws on #scene.
 SCENES = [
-    ("launcher", "", "window.sim && sim.launcher === true && !sim.error && document.querySelectorAll('#launcher a.hit').length >= 2", False),
+    ("the bare address: the Cessna under the Flight sheet", "", "window.sim && sim.core && sim.sr71() === null && document.getElementById('menu').classList.contains('open') && document.getElementById('fly').offsetParent !== null", False),
     ("flight, Cessna 172", "?mode=flight&" + NOON, "window.sim && sim.core && sim.sr71() === null && performance.getEntriesByName('sim:frame1').length > 0 && sim.core.get('tick') > 0", True),
     ("flight, SR-71", "?mode=flight&vehicle=sr71&" + NOON, "window.sim && sim.core && sim.sr71() !== null && performance.getEntriesByName('sim:frame1').length > 0 && sim.core.get('tick') > 0", True),
     ("flight, SR-71 at Beale", "?mode=flight&vehicle=sr71&place=kbab&" + NOON, "window.sim && sim.core && sim.sr71() !== null && performance.getEntriesByName('sim:frame1').length > 0 && sim.core.get('tick') > 0", True),
@@ -28,7 +28,7 @@ SCENES = [
     ("a sky link to nowhere of ours", "?mode=observe&place=conus&" + NOON, "!!document.querySelector('#unsupported a[href=\"?mode=flight\"]')", False),
     ("orbit", "?mode=orbit", "window.sim && sim.orbit === true && !!sim.state()", True),
     ("what the site says it sends", "privacy.html", "document.querySelectorAll('dl [data-f]').length >= 6 && /^Usage data o/.test(document.getElementById('switch').textContent)", False),
-    ("a link that cannot be opened", "?mode=bogus", "window.sim && sim.launcher === true && sim.error === 'bad-mode'", False),
+    ("a link that cannot be opened", "?mode=bogus", "window.sim && sim.refused === true && sim.error === 'bad-mode'", False),
 ]
 # A browser with no WebGPU, and one whose adapter is refused (web/webgpu.js): the page says which browser has it.
 WITHOUT = [

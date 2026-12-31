@@ -71,8 +71,8 @@ no crates. `program!(State, step)` keeps your state between calls: write `fn ste
 the real simulator over the real ground without a browser, prints the flight, what was said and what it cost, and then
 flies the recording again without your program to check that it is the same flight. `--help` lists what else it does.
 
-To fly it in the simulator: menu, Programs, Load a program, then Engage. Call the file `autopilot.wasm` and it takes the place of the
-Cessna's own, AP button and all. From the browser's console: `await sim.programs.load(bytes, "hold")`.
+To fly it in the simulator: Programs, Load a program, then its switch. It stays aboard, on that device, until you remove it. Call the
+file `autopilot.wasm` and it takes the place of the Cessna's own, Q key and all. From the browser's console: `await sim.programs.load(bytes, "hold")`.
 
 ## In AssemblyScript
 
@@ -119,8 +119,8 @@ or imports of their own won't load: the message says which import it was.
 - What it says on the radio or publishes at T, others see from T + 1. So the order programs were loaded in changes nothing.
 - The first call comes at once, and one comes at once when the pilot engages you. Otherwise you are called when you asked:
   1 to 1200 ticks later. An autopilot wants 4 (30 a second), an instrument 4 to 8, a tower 60.
-- Memory and globals live as long as the flight. A new flight, or a rewind, starts you afresh: then only your knobs are
-  what they were. Keep nothing you couldn't work out again.
+- Memory and globals live as long as the flight. A new flight starts you afresh. A flight that is closed and opened again on the
+  same device carries on with everything you remembered; opened from its link anywhere else, it starts you afresh.
 - There is no clock, no randomness and no network: the same flight with the same programs flies the same way, to the bit.
 - `engaged` is 0 while the pilot flies. `fly.*` and `panel.*` do nothing then, so you may compute all the time.
 
@@ -151,6 +151,9 @@ everybody is, says "N172GS, Westchester Tower, runway 16, cleared to land", and 
 
 A program that is loaded on the ground has no aircraft: of `read` it has only the clock and the wind
 (`time`, `tick`, `utc`, `wind_from`, `wind_speed`), and it has no `pilot`, `fly` or `panel`.
+
+To have somebody to talk to: Programs, Add an airplane. Another Cessna joins, three miles out on the runway's final, flown by
+`approach.rs`, and lands when it is cleared. You'll see it in `traffic` and hear it; it isn't drawn in the view yet.
 
 ## Drawing
 
@@ -188,8 +191,8 @@ isn't the one here, is refused when you load it, with the nearest names.
 ## Replays and links
 
 A flight records what was flown, not who flew it: the controls after your program had them, and every panel switch it set. So a
-flight replays to the same bits anywhere, without the program. A rewound flight, or one opened from a link, carries on with
-your program only if it is loaded there.
+flight replays to the same bits anywhere, without the program. While a flight is replayed, the programs aboard watch it, draw and
+talk, and move nothing. A flight opened from a link carries on with your program only if it is aboard there.
 
 ## Changing this interface
 

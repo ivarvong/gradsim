@@ -6,7 +6,7 @@ with a point-mass planet and nothing else, the same sandbox the kernel tests fly
 sky is JPL DE440. The same inputs give the same bits in the browser and natively, and every flight can be replayed.
 The page uses ES modules and draws with WebGPU only. Serving the source tree requires no build step.
 
-The empty URL is the launcher. A scene is a URL: mode, place or lat/lon/height, time, camera, vehicle and start,
+The empty URL is the Cessna on the runway, seen from the seat, with one Flight sheet over it: airplane, start, weather, time, Fly. A scene is a URL: mode, place or lat/lon/height, time, camera, vehicle and start,
 time rate. The contract, the examples (Ohio, and why a Cessna cannot fly that shadow), and the limits of the bake
 are `docs/deeplinks.md`. `POST /mcp` on the Worker builds and reads those URLs. It stores nothing.
 
@@ -14,7 +14,7 @@ are `docs/deeplinks.md`. `POST /mcp` on the Worker builds and reads those URLs. 
 
 ![Final approach to runway 16 at Westchester County](docs/hpn-chase.jpg)
 
-**Graphics.** Everything is drawn with WebGPU; there is no other renderer. A browser without it, or whose graphics chip is refused, gets a page that says which browser and version has it (`web/webgpu.js`), before anything large is downloaded. The flight's renderer is `web/lab/hero/` ([its README](web/lab/hero/README.md)); orbit and the launcher's cards use the small helper `web/gfx/simple-gpu.js`. The Graphics buttons set the internal resolution. The WebGL2 renderer that came before is in the history up to 3744ce2, with its documentation in this file there.
+**Graphics.** Everything is drawn with WebGPU; there is no other renderer. A browser without it, or whose graphics chip is refused, gets a page that says which browser and version has it (`web/webgpu.js`), before anything large is downloaded. The flight's renderer is `web/lab/hero/` ([its README](web/lab/hero/README.md)); orbit uses the small helper `web/gfx/simple-gpu.js`. `?quality=low|medium|high` sets the internal resolution. The WebGL2 renderer that came before is in the history up to 3744ce2, with its documentation in this file there.
 
 **Watch a training flight.** Run `./check.sh --practice` and then `python3 tools/watch_practice.py`. Open the printed local address to watch the C172 fly a Westchester circuit, a power-off 180 or the Jackson Hole ILS 19 final in synthetic weather. The player sends recorded pilot commands through the dual controls. Use **Panel**, **Power** or **Radios** to look closer while the recording runs. Click the same button again to return. Use **Take over** to fly from that instant. Training layers are opt-in. See the [flight checks and limitations](docs/cockpit-quality.md#practice-flights).
 
@@ -26,7 +26,7 @@ are `docs/deeplinks.md`. `POST /mcp` on the Worker builds and reads those URLs. 
 
 The [cockpit](docs/hpn-cockpit.jpg) and a [panel scan](docs/hpn-panel.jpg) at 1440 × 900. To reproduce the forward view, open `/?mode=flight&start=final&pilot=dual&t=2026-12-20T18:54:52Z` on the local server. Add `&view=chase` for the exterior. The optional high-resolution world bake requires a server that maps `/lab/hero/world/data/` to the external data directory and `&worlddata=1` in the URL.
 
-**Aircraft and pilots.** See [the platform review and migration plan](docs/aircraft-platform.md). The current installations are `?vehicle=c172&installation=analog` and `?vehicle=sr71&installation=tdi`. Add `&start=final&pilot=dual` for turn-based model control outside checkrides. A human can take over with the button or flight inputs. Use the button to hand back. Losing focus pauses and returns control to the human.
+**Aircraft and pilots.** See [the platform review and migration plan](docs/aircraft-platform.md). The current installations are `?vehicle=c172&installation=analog` and `?vehicle=sr71&installation=tdi`. Add `&start=final&pilot=dual` for turn-based model control outside checkrides. A human can take over with the button or flight inputs. Use the button to hand back. Hiding the page ends the turn and pauses; the program keeps the seat, so it also works from the browser's console.
 
 With Chrome and Playwright installed, run `.venv/bin/python tools/flight_deck.py --vehicle c172 --headless` for a local JSON-lines client. Substitute `sr71` for the jet. Add `--frames <new-directory>` for images. The first output is an observation. Send one line at a time.
 
@@ -43,7 +43,7 @@ In the browser use `flightDeck.controls()`, `flightDeck.read()`, `await flightDe
 
 For a continuous yoke, trim rocker and power lever, send `await flightDeck.step({ms:100, axes:{pitch:0.04, roll:-0.02, trim:0.25, throttle:0.42}})`. Yoke positions and trim rate range from −1 to +1. Positive inputs pull, bank right and trim nose up respectively. The power lever uses 0 to 1. Release the rocker with zero to retain the wheel setting. Read the actual positions under `flightDeck.read().controls`. Each axis accepts one input source per command. The C172 practice pilot uses these controls at 10 Hz, relieving sustained yoke pressure with trim and hand-flying the flare. Auto-rudder remains active.
 
-**C172 close views.** Use the view buttons in the menu or press F2 for instruments, F3 for power and trim, or F4 for radios. Repeat the same key, press Escape or choose Return to restore the previous view. The simulation keeps running. Drag the throttle or mixture up to push in, pull the flaps down through the detents, tap carb heat, or roll the trim wheel down for nose-up trim. Drag vertically or scroll on the altimeter setting, OBS and NAV 1 tuning knobs. NAV 1 steps through the simulator’s stations in VOR and ILS modes. Tap the left gyro knob to sync to the compass.
+**C172 close views.** Tap a part of the panel, or press F2 for instruments, F3 for power and trim, or F4 for radios. Repeat the same key, press Escape or choose Return to restore the previous view. The simulation keeps running. Drag the throttle or mixture up to push in, pull the flaps down through the detents, tap carb heat, or roll the trim wheel down for nose-up trim. Drag vertically or scroll on the altimeter setting, OBS and NAV 1 tuning knobs. NAV 1 steps through the simulator’s stations in VOR and ILS modes. Tap the left gyro knob to sync to the compass.
 
 A model can tap `look.panel`, `look.power` or `look.radios` and read `flightDeck.read().focus`. Looking with these keys during a model turn leaves the model flying. Manipulating hardware takes over. A close view changes only the camera and pointer targets. For WebGPU performance investigation, add `gpuTrace=1` to a flight URL and inspect `sim.inspect("hero").gpuSample`. With timestamp queries available this reports the GPU span and each pass’s start and end time in milliseconds. Passes may overlap.
 
@@ -55,13 +55,13 @@ To test a moving C172 on final, run `.venv/bin/python gpu_trace.py --pace --min-
 
 For the native 2560×1600 WebGPU check, run `.venv/bin/python gpu_trace.py --width 2560 --height 1600 --pace --seconds 20 --min-fps 59 --max-p95-ms 17 --output out/native.json`. This pins the high tier and checks the output canvas and internal targets on every refresh. The trace counts new frames submitted by the page. GPU passes can overlap, so use the first-to-last timestamp span for the whole frame. In an interactive flight, `?mode=flight&quality=high&start=final&fps=1` keeps the full scale up to the pixel cap.
 
-**Practice flights.** For the C172, choose Downwind, Power-off 180° or ILS final in the flight menu. Press R to repeat. Downwind begins abeam the 1,000 ft target at 85 KIAS, clean and 1,000 ft above threshold elevation. The power-off exercise closes the throttle at handoff. Both starts use an illustrative left pattern 0.55 NM from centreline. Power remains available for a go-around or another lap.
+**Practice flights.** For the C172, open one of the addresses below, or `start=downwind`. Press R to repeat. Downwind begins abeam the 1,000 ft target at 85 KIAS, clean and 1,000 ft above threshold elevation. The power-off exercise closes the throttle at handoff. Both starts use an illustrative left pattern 0.55 NM from centreline. Power remains available for a go-around or another lap.
 
 - `?mode=flight&start=power180&show=energy,pattern` starts with two optional learning aids. The local client also accepts `--start power180 --show energy --show pattern`.
 - `?mode=flight&place=kjac&start=ils&wx=marine-layer` starts on the simulated ILS 19 final segment 5.5 NM out. NAV 1 is tuned. Q toggles heading and pitch hold. There is no automatic beam capture, published RNAV procedure, missed approach sequencing or terrain clearance guidance. Weather here is a synthetic overcast and mist preset. See [data and limits](DATA.md#jackson-hole).
 - **Energy height** expresses mechanical energy per unit weight in feet. It adds height above the runway target to true airspeed squared divided by twice standard gravity. The rate uses up to two seconds of simulation time. Some kinetic energy must remain at touchdown. Wind, turns, configuration and drag affect range, so this figure alone cannot tell you whether you will reach the runway.
 - **Circuit and landings** plots the track with the runway pointing up. The latest touchdown shows distance short or long and lateral offset. A departure above 100 ft rearms counting. The model receives the five latest contacts without the map polyline.
-- **Training layers** start off. Enable each independently in Layers, with `show=energy,pattern,approach,ils` or with repeated `--show` arguments. Only enabled layers appear under `flightDeck.read().training`. The field is absent with all four off. These cues have no effect on controls or physics.
+- **Training layers** start off. Enable each independently in Programs, with `show=energy,pattern,approach,ils` or with repeated `--show` arguments. Only enabled layers appear under `flightDeck.read().training`. The field is absent with all four off. These cues have no effect on controls or physics.
 - **Approach geometry** uses the selected landing threshold and the same crossing height and visual slope as the approach spawn. The virtual aim point is the intersection of that slope with threshold elevation. The display shows its offset past the threshold and the remaining distance along the runway axis. The angle to aim uses horizontal range including lateral displacement. It does not predict where a flare will end.
 - `lateralFt` and `driftKt` are positive right. `closingKt` measures motion along the runway. `pathErrorFt` is positive above the reference line. `pathErrorRateFpm` combines vertical speed with along-track closure times the reference slope. A positive rate means the aircraft is moving upwards relative to the line. `pathRateFpm` is the vertical speed that would maintain the current offset. Path cues blank on the ground, past the aim point or while moving away.
 - **ILS monitor** uses the simulator's navigation model as a separate receiver for the target runway. It leaves the installed radio alone. The feed gives normalized needle positions from −1 to +1, displayed as percent of full scale. Positive localizer means needle right. Positive glideslope means needle down. Invalid channels show FLAG and return null. This is simulated needle data, without RF waveform modeling.
@@ -72,9 +72,9 @@ own authority, all of it at rotation speed and less as dynamic pressure grows; i
 0.06 s time constant and returns to the trimmed position when the finger lifts (in pitch over a second; in the flare, low and at idle, a pull let go is held until the wheels are down or power is added, so a thumb lifted there does not drop the nose); the auto-rudder is on, and no finger,
 brake or trim rocker stays held when the page is hidden or loses the window. Keyboard:
 arrows stick, W/S throttle, A/D rudder, B brake, `[` `]` trim, G/Y flaps, Space pause, C view, F runway or final,
-Q autopilot, P replay, M menu. The Menu has everything else (aircraft, place, time of day, the sky, layers,
-quality, benchmark), the full key list and the data credits. On the launcher, 1 and 2 open Airplane and
-Orbit. URL parameters: `?mode=flight`, `?vehicle=sr71`, `?place=kbab|bkl|kjac`, `?mode=orbit`,
+Q autopilot, P replay, M the Flight sheet. **Flight** has the airplane, the start, the weather and the time; Start over,
+Replay, Copy link; and Settings (view, sound, controls and every key, your height, camera motion, usage data, About).
+**Programs** switches the autopilot and the training displays. The sky and orbit are at their addresses. URL parameters: `?mode=flight`, `?vehicle=sr71`, `?place=kbab|bkl|kjac`, `?mode=orbit`,
 `?tier=low|medium|high`. A query of only a tool flag still opens the airplane.
 
 **Run it locally.** The page needs no build:
@@ -272,7 +272,7 @@ pixels.
   trim rocker (with its scale) and the throttle lever (detents each quarter, the percentage on the knob, and beside
   the thumb while it moves; docs/phone-picture.md) under the right.
   The Systems sheet: mixture, carburettor heat, magnetos, starter (held), fuel selector, as switches with states, and the
-  readings. The briefing is a sheet with a Fly button; the data's credits are under Menu, About.
+  readings. The flight opens under a sheet with a Fly button; the data's credits are under Settings, About.
 - The SR-71's switches take the flap selector's place in the thumb row; its own text readout is unchanged.
 
 ### Frame time
@@ -1388,7 +1388,7 @@ In the page (`web/wx/flight.js`, three hooks in `flight-page.js`):
 - `?wx=KHPN` flies today's weather at a station; `?wx=live` flies it at the station nearest the start (`/wx?lat=&lon=`, from 7751 AWC stations, falling back up to 3 stations within 300 km).
 - `?wx=<preset>` flies a preset.
 - After the fetch the link is rewritten to `wx=KHPN@<hour>Z&wxs=<record>`, so it replays without `/wx`.
-- The briefing panel shows the METAR, TAF, density altitude and cumulus base, and has a "Fly today's weather at" box.
+- The Flight sheet shows the METAR, TAF, density altitude and cumulus base under Weather.
 - Land cover for `/wx` comes from NLCD 2021, majority per 0.1 deg (`web/wx/land.js`, 29 KB).
 - The renderer gets the core's thermals through `web/wx/thermals.js`. It is the same hash and placement, and w agrees to 1e-16. Clouds sit at the LCL. `window.gradsimWx.cumulus(t, box)` lists them.
 

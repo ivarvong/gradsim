@@ -32,14 +32,13 @@ def overlaps(a, b):
 GEOMETRY = """() => {
   const r = (el) => { const b = el.getBoundingClientRect(); return { id: el.id, x: b.x, y: b.y, w: b.width, h: b.height }; };
   const visible = (el) => el.offsetParent !== null || getComputedStyle(el).position === "fixed" && getComputedStyle(el.parentElement).display !== "none";
-  // The controls (README, "The interface"): Menu and AP, Systems and Pause at the top; the brake and the four flap detents
+  // The controls (README, "The interface"): Flight at the left of the top, Systems, Programs and Pause at the right; the brake and the four flap detents
   // under the left thumb; the trim rocker's two halves under the right (the throttle lever is the layout's).
   // The brake, the flaps, the trim rocker and the lever are a finger's: with a keyboard or a controller (sim.hands()
   // "keys") the page hides them, so only the four at the top are found here.
   const buttons = [...document.querySelectorAll("#quick button, #topright button, #thumbs button, #trims button")].filter((b) => !b.hidden && b.offsetParent !== null).map(r);
-  const cockpit = [...document.querySelectorAll("#cockpit button")].filter((b) => getComputedStyle(b.parentElement).display !== "none").map(r);
   const l = sim.layout();
-  return { buttons, cockpit, layout: l, hands: sim.hands(), inst: { w: document.getElementById("inst").width, h: document.getElementById("inst").height },
+  return { buttons, layout: l, hands: sim.hands(), inst: { w: document.getElementById("inst").width, h: document.getElementById("inst").height },
            viewport: { w: innerWidth, h: innerHeight }, scroll: [scrollX, scrollY], zoom: visualViewport ? visualViewport.scale : 1 };
 }"""
 
@@ -69,19 +68,15 @@ def check_geometry(name, g, portrait):
     else:
         assert items, f"{name}: no instruments (the flight display or the dials)"
     # Whose hands (fly.js handsAfter; before any input a coarse pointer is a finger): a finger has all eleven buttons and
-    # the lever; the keys have the four at the top and nothing over the panel. Was 11 everywhere.
+    # the lever; the keys have the four at the top and nothing over the panel. (This is the Cessna: it has Systems.)
     touch = g["hands"] == "touch"
-    # One more, the weather, for an airplane whose air can be chosen (panel.js controlRects: a group of three at the top right).
-    assert len(g["buttons"]) == (11 if touch else 4) + (l["topright"]["w"] > 100), (name, g["hands"], g["buttons"])
+    # In the air there is no brake (flight-page.js syncControls hides it; the box is kept, so the count is too).
+    assert len(g["buttons"]) == (11 if touch else 4), (name, g["hands"], g["buttons"])
     for b in g["buttons"]:
         assert b["w"] >= 44 and b["h"] >= 44, f"{name}: button {b['id']} is {b['w']:.0f} x {b['h']:.0f}, under 44 pt"
         assert 0 <= b["x"] and b["x"] + b["w"] <= g["viewport"]["w"] and 0 <= b["y"] and b["y"] + b["h"] <= g["viewport"]["h"], (name, b)
-    # The old cockpit row is never shown: its switches are on the Systems sheet, the flaps a selector in the thumb row.
-    assert len(g["cockpit"]) == 0, (name, g["cockpit"])
-    for b in g["cockpit"]:
-        assert b["w"] >= 44 and b["h"] >= 44, f"{name}: button {b['id']} is {b['w']:.0f} x {b['h']:.0f}, under 44 pt"
     # The lever is drawn (and takes a touch) only for a finger: with the keys it is not a control on the screen.
-    controls = g["buttons"] + g["cockpit"] + ([dict(l["lever"], id="lever")] if touch else [])
+    controls = g["buttons"] + ([dict(l["lever"], id="lever")] if touch else [])
     for i, a in enumerate(controls):
         for c in controls[i + 1:]:
             assert not overlaps(a, c), f"{name}: {a['id']} overlaps {c['id']}"
@@ -252,18 +247,17 @@ async def main():
             stats = json.loads(await page.evaluate("JSON.stringify(sim.panelStats())"))
             bench = json.loads(await page.evaluate("JSON.stringify(sim.benchPanel(60))"))
             report[name] = (stats, bench)
-            # The composition: by day, the view each layout starts in. Portrait: the outside view to the bottom of the screen
-            # (no airframe), so the scene's own pixels have texture in (nearly) every row down to the button row; landscape
-            # and desktop: the cockpit. The fraction is measured on the scene and HUD alone (instruments off).
+            # The composition: by day, the view the flight starts in: the seat, on every screen (31 December 2026; an upright
+            # phone began outside with no airframe). Upright, the panel is most of the lower half. The fraction is measured on the scene and HUD alone (instruments off).
             await page.evaluate("sim.pause(true); sim.setTime('2026-11-27T16:42:00Z'); sim.instruments(false); sim.scene(true)")
             await page.wait_for_timeout(1500)
             comp = json.loads(await page.evaluate(f"({COMPOSITION})()"))
             await page.evaluate("sim.instruments(true); sim.scene(false); sim.pause(false)")
             report.setdefault("composition", {})[name] = comp
-            if h > w:
-                assert comp["view"] == "eye" and comp["coverage"] == 1 and comp["worldRows"] >= 0.97, (name, comp)
+            assert comp["view"] == "cockpit", (name, comp)
+            if h > w: assert comp["worldRows"] >= 0.4, (name, comp)
             else:
-                assert comp["view"] == "cockpit" and 0.4 < comp["coverage"] < 0.85, (name, comp)
+                assert 0.4 < comp["coverage"] < 0.85, (name, comp)
                 # The glareshield must not cut a primary face. Geometric, at the rest eye, for every LOD
                 # (desktop draws high, a phone draws medium, the governor can fall back to low).
                 faces = json.loads(await page.evaluate("JSON.stringify(sim.facesClear())"))
@@ -293,10 +287,10 @@ async def main():
                 await page.evaluate("sim.menu(true)")
                 await page.wait_for_timeout(300)
                 await page.screenshot(**R.shot(os.path.join(SHOTS, "phone-landscape-menu.png"), timeout=300000, animations="disabled"))
-                # The menu's controls reach everything the old bar had, and each is a full-size target.
-                menu = json.loads(await page.evaluate("""JSON.stringify([...document.querySelectorAll('#menu button')].map((b) => [b.id, b.getBoundingClientRect().height]))"""))
+                # The Flight sheet asks its four questions and has its four buttons, each a full-size target.
+                menu = json.loads(await page.evaluate("""JSON.stringify([...document.querySelectorAll('#menu button, #menu select')].filter((b) => b.offsetParent !== null).map((b) => [b.id, b.getBoundingClientRect().height]))"""))
                 ids = {m[0] for m in menu}
-                assert {"reset", "replay", "log", "time", "where", "instBtn", "altUp", "altDn", "altQnh", "altStd"} <= ids, ids
+                assert ids == {"vehicle", "start", "weather", "time", "reset", "replay", "share", "settingsBtn"}, ids
                 assert all(hh >= 44 for _, hh in menu), menu
                 # The altimeter knob: the local setting makes it read the aircraft's height above sea level.
                 await page.evaluate("sim.menu(false); sim.pause(true); sim.setting(sim.localSetting())")

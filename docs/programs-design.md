@@ -12,7 +12,7 @@ A visitor could load nothing. The page's own pieces each had a way in of their o
 | --- | --- | --- |
 | Cessna autopilot, a Tape program | `flown()` in flight-page.js wrote its answer over the pilot's controls; it was asked once a frame and answered later, so the same flight depended on the frame rate | `programs/autopilot.rs`, called every 4 ticks |
 | SR-71 stability system and autopilot, a Tape program | `sr71-page.js` asked it, and the frame loop waited for its answer before it could draw | `programs/sr71.rs`; the waiting is gone |
-| Heading bug on the instruments, "AP" in the readout | read from the page's autopilot state | any program's `publish.heading_bug` |
+| Heading bug on the instruments | read from the page's autopilot state | any program's `publish.heading_bug` |
 | Instruments: flight display, dials, training displays | drawn by the page straight from the core | still the page's; `programs/pfd.rs` shows the same can be built outside |
 | the autopilot on the Cessna's panel | inside the core, as the airplane's equipment, worked by panel switches the page never touches | reachable: `panel.autopilot` and the rest |
 | Radio navigation in the page | `nav.js` keeps a radio of its own beside the core's | still the page's; programs read the core's receivers |
@@ -107,6 +107,7 @@ This relaxes the decision in HANDOFF.md section 9 that the platform owns physics
 ## Open
 
 - A program comes from a file. One that comes with a link, or from a list everybody sees, is hosting strangers' code: not decided.
-- One aircraft in the page. The host takes several (`programs/flight.mjs` flies two with a tower); the page needs other traffic first.
+- The page's second airplane is flown and heard, not drawn: airplanes in the scene are the renderer's. There is one, on final, and it
+  costs about what the visitor's own does (0.6 ms of a frame here).
 - A program's picture lies over the view. On the panel in 3D it would be a texture, which is the renderer's.
-- The knobs, not the memory, of a program survive a link or a reset.
+- What a program remembers stays on the device where the flight was closed. A link would have to carry the program too.

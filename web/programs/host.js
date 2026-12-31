@@ -11,7 +11,7 @@
 //
 // Failure. A call that runs out of fuel, traps or asks for too much changes nothing: its commands are dropped, the
 // program is stopped, and the pilot has the controls on the same tick.
-import { meter, FUEL, START_FUEL } from "./meter.js";
+import { meter, FUEL, MEMORY, START_FUEL } from "./meter.js";
 import { FIELDS, WORLD, CONTROLS, TABLES, FUNCTIONS, NAMED } from "./names.js";
 
 /**
@@ -85,7 +85,7 @@ export async function readProgram(bytes, { schema, vehicle, name = "program" }) 
   if (uses.knob.length > LIMITS.knobs) return refuse(`it has ${uses.knob.length} knobs; a program may have ${LIMITS.knobs}`);
   if (uses.publish.length > LIMITS.published) return refuse(`it publishes ${uses.publish.length} values; a program may publish ${LIMITS.published}`);
   const digest = await crypto.subtle.digest("SHA-256", bytes);
-  return { ok: true, program: { name, vehicle, id: [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("").slice(0, 16), size: bytes.byteLength, uses, memory: read.memory,
+  return { ok: true, program: { name, vehicle, id: [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("").slice(0, 16), size: bytes.byteLength, uses, memory: read.memory, state: read.state, remembers: read.remembers,
     /** The controls it moves once engaged (the panel's items too), and whether it draws. */
     holds: [...new Set(uses.fly)], sets: [...new Set(uses.panel)], draws: uses.functions.includes("draw.frame"), module: await WebAssembly.compile(read.bytes) } };
 }
@@ -99,8 +99,9 @@ export function createAirspace({ runways = [], wind = () => ({ from: 0, speed: 0
   let dropped = 0;
   return {
     runways, wind, utc, hz, tick: 0, aircraft: [],
-    /** An aircraft in the air or on the ground here. `values()`: the core's live snapshot (sim-host.js); its row number stays its own. */
+    /** An aircraft in the air or on the ground here. `values()`: the core's live snapshot (sim-host.js); an aircraft that leaves moves the rows after it up. */
     join(callsign, core) { const a = { callsign, core }; this.aircraft.push(a); return a; },
+    leave(a) { const k = this.aircraft.indexOf(a); if (k >= 0) this.aircraft.splice(k, 1); },
     /** Say something on the frequency, as `from` (a program, or any other object with a name), at this tick. */
     say(from, text) {
       const line = clean(String(text)).slice(0, LIMITS.text);
@@ -132,7 +133,6 @@ export function createAirspace({ runways = [], wind = () => ({ from: 0, speed: 0
 export function createPrograms({ airspace, aircraft = null, schema, vehicle = null, set = () => {}, event = () => {}, clock = () => performance.now() }) {
   const programs = [], order = vehicle ? Object.keys(CONTROLS[vehicle]) : [], controls = vehicle ? CONTROLS[vehicle] : {};
   const items = Object.fromEntries((schema.panel ?? []).map((p) => [p.name, p]));
-  const own = aircraft ? airspace.aircraft.indexOf(aircraft) : -1;
   let now = null, wire = [], ms = 0;
 
   // ---- What one program's imports do -----------------------------------------------------------------------------
@@ -156,7 +156,7 @@ export function createPrograms({ airspace, aircraft = null, schema, vehicle = nu
     d.ops.push(op);
   };
   function bind(p) {
-    const { uses } = p.program, out = {}, put = (m, n, fn) => { (out[m] ??= {})[n] = fn; };
+    const { uses } = p.program, bare = () => Object.create(null), out = bare(), put = (m, n, fn) => { (out[m] ??= bare())[n] = fn; };   // no names but the program's: it may call one __proto__
     const world = { time: () => airspace.tick / airspace.hz, utc: () => airspace.utc(airspace.tick), engaged: () => (p.engaged ? 1 : 0), wind_from: () => airspace.wind().from, wind_speed: () => airspace.wind().speed, tick: () => airspace.tick };
     for (const n of uses.read) { const k = aircraft ? schema.fields.indexOf(n) : -1; put("read", n, k >= 0 ? () => now[k] : world[n]); }
     for (const n of uses.pilot) { const k = order.indexOf(n), { scale } = controls[n]; put("pilot", n, () => wire[k] / scale); }
@@ -181,7 +181,7 @@ export function createPrograms({ airspace, aircraft = null, schema, vehicle = nu
       else { const k = schema.fields.indexOf(n); put(m, n, (row) => airspace.aircraft[row]?.core.values()[k] ?? NaN); }
     }
     const fixed = {
-      "traffic.own": () => own,
+      "traffic.own": () => (aircraft ? airspace.aircraft.indexOf(aircraft) : -1),
       "radio.say": (at, length) => { if (p.staged.says.length >= LIMITS.saysACall) asked(`it said more than ${LIMITS.saysACall} things in one call`); p.staged.says.push(text(p, at, length, "radio.say")); },
       "radio.hear": (at, room) => { const [m, next] = airspace.hear(p, p.staged.heard); p.staged.heard = next; return m ? write(p, m.text, at, room, "radio.hear") : 0; },
       "sim.note": (at, length) => { p.staged.note = text(p, at, length, "sim.note"); },
@@ -299,6 +299,30 @@ export function createPrograms({ airspace, aircraft = null, schema, vehicle = nu
     turn(p, name, clicks) { const k = p.knobs.get(name); if (k) k.clicks += clicks; },
     /** What a knob will be at the next call: for a flight restored from a link. */
     restore(p, name, saved) { p.knobs.set(name, { ...(p.knobs.get(name) ?? { value: saved, least: saved, most: saved, by: 1 }), clicks: 0, saved }); },
+    /**
+     * A program as it is between two ticks, to put away: everything it remembers, as JSON. `resume` on the same program at the
+     * same tick of the same flight goes on as if it had never stopped.
+     */
+    save(p) {
+      if (!p.running) return null;
+      const { engaged, held, base, note, due, called, saved, spent, calls, says } = p, x = p.exports;
+      return { id: p.program.id, engaged, held: Array.from(held, (v) => v ?? null), base, note, due, called, saved, spent, calls, says, saysAt: p.saysAt ?? [], published: [...(p.next ?? p.published)].map(([n, v]) => [n, word(v)]),
+        knobs: [...p.knobs], globals: p.program.state.map((n) => (typeof x[n].value === "bigint" ? `${x[n].value}n` : word(x[n].value))), memory: p.program.remembers ? pack(x[MEMORY].buffer) : null };
+    },
+    /** Whether it could: not for another program under the same name, or a state that doesn't fit it. */
+    resume(p, was) {
+      if (!was || was.id !== p.program.id || !p.running) return false;
+      try {
+        const x = p.exports;
+        if (p.program.remembers) unpack(x[MEMORY], was.memory);
+        p.program.state.forEach((n, k) => { const v = was.globals[k]; x[n].value = v.endsWith("n") ? BigInt(v.slice(0, -1)) : Number(v); });
+        const { engaged, base, note, due, called, saved, spent, calls, says, saysAt } = was, held = [];
+        was.held.forEach((v, k) => { if (v !== null) held[k] = v; });
+        Object.assign(p, { engaged, held, base, note, due, called, saved, spent, calls, says, saysAt, next: null, published: new Map(was.published.map(([n, v]) => [n, Number(v)])), knobs: new Map(was.knobs) });
+        stage(p);
+        return true;
+      } catch { start(p); p.due = airspace.tick; return false; }
+    },
     /** Whether a program flies this control now. */
     holds: (name) => programs.some((p) => p.engaged && p.held[order.indexOf(name)] !== undefined),
     /** Every program made afresh, for a flight that begins at `tick`. The pilot has everything. */
@@ -330,6 +354,24 @@ export function createPrograms({ airspace, aircraft = null, schema, vehicle = nu
     /** The levers and switches the last `fly` moved, name -> wire value: whoever keeps the pilot's own moves them too. */
     levers,
   };
+}
+
+// A program's memory is mostly zeros: the blocks that aren't, each with where it goes.
+const word = (v) => (Object.is(v, -0) ? "-0" : String(v));
+const BLOCK = 256, base64 = (bytes) => { let s = ""; for (let k = 0; k < bytes.length; k += 8192) s += String.fromCharCode(...bytes.subarray(k, k + 8192)); return btoa(s); };
+function pack(buffer) {
+  const all = new Uint8Array(buffer), at = [], kept = [];
+  for (let k = 0; k < all.length; k += BLOCK) { const b = all.subarray(k, k + BLOCK); if (b.some((v) => v !== 0)) { at.push(k / BLOCK); kept.push(b); } }
+  const bytes = new Uint8Array(kept.length * BLOCK);
+  kept.forEach((b, k) => bytes.set(b, k * BLOCK));
+  return { pages: all.length / 65536, at, bytes: base64(bytes) };
+}
+function unpack(memory, { pages, at, bytes }) {
+  const more = pages - memory.buffer.byteLength / 65536;
+  if (more > 0) memory.grow(more);
+  const all = new Uint8Array(memory.buffer), kept = Uint8Array.from(atob(bytes), (c) => c.charCodeAt(0));
+  all.fill(0);
+  at.forEach((block, k) => all.set(kept.subarray(k * BLOCK, (k + 1) * BLOCK), block * BLOCK));
 }
 
 /** A number as an instrument writes it: `decimals` places, at least `digits` before the point. */
