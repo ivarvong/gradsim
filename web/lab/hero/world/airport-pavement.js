@@ -247,7 +247,8 @@ fn pavement(world: vec3f, gx: vec2f, gy: vec2f) -> Surf {
       let stone = smoothstep(0.02, 0.35, c.f2 - c.f1) * bare * (0.55 + 0.45 * fract(c.id * 19.1));
       let dome = stone * sat(1.0 - 1.5 * c.f1 * c.f1);
       var sc = vec3f(0.13 + 0.26 * c.id * c.id + 0.07 * c.id) * mix(vec3f(1.0), vec3f(1.10, 1.0, 0.84), sat(fract(c.id * 7.31) * 2.0 - 1.0));
-      sc = mix(meanStone, sc, 0.5);                                                       // mostly still coated in binder
+      sc = mix(meanStone, sc, 0.5) * mix(0.62, 1.0, smoothstep(0.3, 0.9, fract(c.id * 7.7)));   // most are dull: all of them bright was a spill of white discs
+                                                           // mostly still coated in binder
       if (fract(c.id * 13.7) > 0.93) { sc = vec3f(0.50, 0.49, 0.45); }                    // a quartz chip
       if (fract(c.id * 5.3) < 0.10) { sc = vec3f(0.055, 0.055, 0.06); }                   // trap rock
       let grit = vnP(m * 410.0, 3280.0);
@@ -533,15 +534,15 @@ fn pavement(world: vec3f, gx: vec2f, gy: vec2f) -> Surf {
       }
     }
     if (grooved) {
-      // Cut six feet at a pass by a gang of blades: each pass starts its own comb, a groove is half full of dust and rubber, its lips chipped, and no
+      // Cut six feet at a pass by a gang of blades, the next pass set to the last one's within half a finger (a comb of its own for each made courses of bricks): a groove is half full of dust and rubber, its lips chipped, and no
       // two metres are cut as deep. 38 mm apart they are a pattern only within a few metres of the eye. A box one pixel wide still passes a
       // third of a comb two pixels fine, and the picture's own filter then beats against it: that was the weave. So the
       // comb goes over to its mean (a sixth of the ground, a little darker) as its teeth close from 7 pixels to 3.
-      let pass6 = floor(rc / 1.83); let ph0 = rs + 0.0381 * hash21(vec2f(pass6, 71.0)) + 0.002 * (vnoise(xz * 11.0) - 0.5);
+      let pass6 = floor(rc / 1.83); let ph0 = rs + 0.012 * (hash21(vec2f(pass6, 71.0)) - 0.5) + 0.004 * (vnoise(vec2f(rs * 0.3, rc * 0.9)) - 0.5) + 0.002 * (vnoise(xz * 11.0) - 0.5);
       let deep = (0.35 + 0.65 * smoothstep(0.25, 0.7, vnoise(xz * 0.8 + 3.0) * 0.6 + vnoise(xz * vec2f(9.0) + 8.0) * 0.4)) * (1.0 - 0.75 * rubber);
-      let seen = 1.0 - smoothstep(0.0381 / 7.0, 0.0381 / 3.0, max(fs, 0.5 * fc));
+      let seen = 1.0 - smoothstep(0.0381 / 9.0, 0.0381 / 4.0, max(fs, 0.5 * fc));
       groove = mix(0.1667 * 0.68, pulseCover(ph0, fs, 0.0381, 0.00635) * deep, seen);
-      albedo *= 1.0 - 0.30 * groove;
+      albedo *= 1.0 - 0.24 * groove;
       h = mix(h, 0.0, sat(groove) * seen);
       // The slot's walls where they are resolved.
       if (fs < 0.012) {
