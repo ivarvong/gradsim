@@ -130,6 +130,7 @@ function metered(body, params, out, tank) {
   // A region is a function's or a loop's own straight line: it is paid for where it is entered.
   const region = () => { const slot = { cost: 1, at: parts.length }; parts.push(null); return slot; };
   const top = region();
+  top.cost += (locals - params) >> 2;   // each is zeroed at every call
   const now = () => { for (let i = blocks.length - 1; i >= 0; i--) if (blocks[i]) return blocks[i]; return top; };
   const regions = [top], cut = (to) => { if (to > from) parts.push(body.subarray(from, to)); from = r.at; };
   while (r.at < body.length) {
