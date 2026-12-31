@@ -1180,6 +1180,8 @@ export async function createTerrain(gpu, frameBuffer, shadowFrameBuffers, world,
     setTreeBox,
     bounds, groundAt, far, photo, farShadowT, uniformBuffer: tbuf, heightLayout: bgl1, get heightGroup() { return g1; },
     /** The height textures' bind group entries 0..5 (HEIGHT_WGSL's bindings), for a pass of another file (skyvis.js). */
+    /** The region's heights, an r32float texture of world.terrain's posts: for whoever draws on that ground. */
+    regionHeights: regionT,
     get heightEntries() { return hEntries.filter((e) => e.binding <= 5); },
     farMap: [bounds[0], bounds[1], 1 / (bounds[2] - bounds[0]), 1 / (bounds[3] - bounds[1])],
     /** The outer far shadow (the far field casting on itself), its map like farMap. Ready when farShadow2Done(). */

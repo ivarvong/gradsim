@@ -30,6 +30,7 @@ export const FITS = {
     workers: 4,                      // startup jobs at once (gfx/jobs.js): each holds a copy of what it works on
     water: 4096,                     // the region's water field (4 m a texel)
     far: 1,                          // the far ground's tiers: 1 = as baked, 2 = every second post
+    nearLayers: 2,                   // the boxes of ground about a flight between airports (globe.js near): two that fade into each other, or one written over
     farTravel: { heights: 1, slopes: 1, colour: 1 },   // the same for an aircraft that leaves them (globe.js travel), which holds three
     skyVisibility: 2048,
     photo: 320, materials: 224,      // tiles of the ground's photograph and its material map held at once
@@ -52,7 +53,7 @@ export const FITS = {
     maxPixels: 1.6e6,
     shadow: 1280, art: 0.4, artSr71: 0.625, registration: 1024,
     voxels: 64, cloudMap: [512, 512, 256], cloudShadow: 512,
-    workers: 3, water: 2048, far: 2, farTravel: { heights: 2, slopes: 2, colour: 2 }, skyVisibility: 1024, photo: 144, cityPhoto: 176, materials: 128, canopyMask: 8, vegmap: 2, paint: 0.5,
+    workers: 3, water: 2048, far: 2, nearLayers: 1, farTravel: { heights: 2, slopes: 2, colour: 2 }, skyVisibility: 1024, photo: 144, cityPhoto: 176, materials: 128, canopyMask: 8, vegmap: 2, paint: 0.5,
     // A crown is 0.4 as many pixels tall as on a 1,600-line screen (the window is taller and the scene half its size): the levels change
     // nearer by a little less than that, and past 1,650 m, where a crown is 3 pixels, the canopy sheet stands for the trees.
     trees: { levels: 0.6, reach: 0.75, under: 0.67, lists: 0.5 },

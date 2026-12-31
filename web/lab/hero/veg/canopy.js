@@ -248,8 +248,7 @@ export async function createCanopy(ctx, { cfg, biome, shared, WGSL }) {
   for (let k = 0; k < C.cols * C.rows; k++) { if (!(k & 16383)) await breathe(ctx.turn); can[4 * k] = Math.min(255, Math.round(C.height[k] / 63 * 255)); can[4 * k + 1] = Math.round(C.cover[k] * 255); can[4 * k + 2] = Math.round(Math.min(1, ev[C.groundShare[k]] / 0.45) * 255); can[4 * k + 3] = 255; }
   const canT = device.createTexture({ label: "veg canopy grid", format: "rgba8unorm", size: [C.cols, C.rows], usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST });
   device.queue.writeTexture({ texture: canT }, can, { bytesPerRow: C.cols * 4 }, [C.cols, C.rows]);
-  const groundT = device.createTexture({ label: "veg ground", format: "r32float", size: [T.cols, T.rows], usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST });
-  device.queue.writeTexture({ texture: groundT }, T.heights, { bytesPerRow: T.cols * 4 }, [T.cols, T.rows]);
+  const groundT = ctx.terrain.regionHeights;   // the ground the terrain draws, the same posts: one copy
   await breathe(ctx.turn);
   const cu = new Float32Array([C.x0, C.z0, 1 / C.dx, 1 / C.dz, T.x0, T.z0, 1 / T.dx, 1 / T.dz, C.cols, C.rows, T.cols, T.rows, ...regionBounds(world)]);
   const cuB = device.createBuffer({ size: cu.byteLength, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
@@ -281,7 +280,7 @@ export async function createCanopy(ctx, { cfg, biome, shared, WGSL }) {
     vertex: { module: mod, entryPoint: "vs" }, fragment: { module: mod, entryPoint: "fs", targets: GB.map((format) => ({ format })) },
     primitive: { topology: "triangle-list", cullMode: "none" }, depthStencil: { format: "depth32float", depthWriteEnabled: true, depthCompare: "greater" } });
   return {
-    bytes: can.byteLength + T.heights.byteLength + indexBytes + (M ? M.bytes : 0),
+    bytes: can.byteLength + indexBytes + (M ? M.bytes : 0),
     mask: M ? { ms: Math.round(M.ms), size: [M.W, M.H], lines: M.lines, buildings: M.buildings, triangles: M.triangles } : null,
     update(eye) {
       LEVELS.forEach((s, k) => {

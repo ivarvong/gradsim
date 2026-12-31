@@ -101,7 +101,7 @@ export const GLOBE_UNIFORM_FIELDS = /* wgsl */`
   gMoveQ: vec4f,      // gMove's texel (m); HOME_FADE (m); the near boxes' texel (m)
   gNearA: vec4f,      // the ground about the aircraft between airports (data/near.js), two boxes as gIn: the one there, and
   gNearB: vec4f,      // the one taking over from it, drawn above it
-  gNearP: vec4f,      // their shares (0: none) and layers: A's, A's layer, B's, B's layer`;
+  gNearP: vec4f,      // their shares (0: none; B's below 0: nearFirst) and layers: A's, A's layer, B's, B's layer`;
 
 /** Height side (vertex stage and the height-field passes): tiers, their mips, and the far height at a W point. */
 export const farHeightWGSL = (clipN) => /* wgsl */`
@@ -118,6 +118,12 @@ fn nearW(xz: vec2f, g: vec4f, share: f32) -> f32 {
   let uv = tierUv(xz, g);
   return share * smoothstep(300.0, 6000.0, min(min(uv.x, 1.0 - uv.x) / g.z, min(uv.y, 1.0 - uv.y) / g.w));
 }
+/** The first box's weight. Where one layer is all there is (fit.js nearLayers), a box is written over the last, the same ground at the same posts
+ *  where both reach, and B's share is what is left, negated, of the last box's bounds: the ground only the new one has comes in slowly. */
+fn nearFirst(xz: vec2f) -> f32 {
+  let w = nearW(xz, T.gNearA, T.gNearP.x);
+  return select(w, w * mix(1.0, nearW(xz, T.gNearB, 1.0), -T.gNearP.z), T.gNearP.z < 0.0);
+}
 /** log2 of the clipmap's vertex spacing about xz (m), from its distance to the clip centre: the same at a shared
  *  edge of two levels, so they sample the same heights there. */
 fn farLog2Spacing(xz: vec2f) -> f32 {
@@ -132,7 +138,7 @@ fn farH(xz: vec2f, ls: f32) -> f32 {
     if (T.gMoveP.x > 0.0) { h = mix(h, textureSampleLevel(farT, linC, tierUv(xz, T.gMove), i32(T.gMoveP.z), max(ls - log2(T.gMoveQ.x), 0.0)).r, T.gMoveP.x); }
   }
   if (wi > 0.0) { h = mix(h, textureSampleLevel(farT, linC, tierUv(xz, T.gIn), 0, max(ls - log2(T.gMisc.x), 0.0)).r, wi); }
-  let na = nearW(xz, T.gNearA, T.gNearP.x); let nb = nearW(xz, T.gNearB, T.gNearP.z);
+  let na = nearFirst(xz); let nb = nearW(xz, T.gNearB, T.gNearP.z);
   if (na > 0.0) { h = mix(h, textureSampleLevel(farT, linC, tierUv(xz, T.gNearA), i32(T.gNearP.y), max(ls - log2(T.gMoveQ.w), 0.0)).r, na); }
   if (nb > 0.0) { h = mix(h, textureSampleLevel(farT, linC, tierUv(xz, T.gNearB), i32(T.gNearP.w), max(ls - log2(T.gMoveQ.w), 0.0)).r, nb); }
   return h;
@@ -248,7 +254,7 @@ fn farSurface(xz: vec2f, gx: vec2f, gy: vec2f, hgt: f32) -> FarS {
     var si = vec2f(0.0); let n = farTier(xz, T.gIn, 0, gx, gy, &si);
     c = mix(c, vec4f(n.rgb * T.gGain.rgb, n.a), wi); sl = mix(sl, si, wi); home = mix(home, 1.0, wi);
   }
-  let na = nearW(xz, T.gNearA, T.gNearP.x); let nb = nearW(xz, T.gNearB, T.gNearP.z);
+  let na = nearFirst(xz); let nb = nearW(xz, T.gNearB, T.gNearP.z);
   if (na > 0.0) { var sn = vec2f(0.0); let n = farTier(xz, T.gNearA, i32(T.gNearP.y), gx, gy, &sn); c = mix(c, n, na); sl = mix(sl, sn, na); }
   if (nb > 0.0) { var sn = vec2f(0.0); let n = farTier(xz, T.gNearB, i32(T.gNearP.w), gx, gy, &sn); c = mix(c, n, nb); sl = mix(sl, sn, nb); }
   var o: FarS;
@@ -284,7 +290,7 @@ fn farSurface(xz: vec2f, gx: vec2f, gy: vec2f, hgt: f32) -> FarS {
  * which has the next box built in a worker (data/fartravel.js) before the horizon reaches this one's edge, writes it to the
  * layer not in use a few rows a frame, and cross-fades to it.
  * near: files.js COUNTRY, the country's files (web/world/country/), for an aircraft that flies low from one airport to another:
- * two layers more, for the box about it (data/near.js) and the next. Without it the textures and the picture are as they were. fit.js farTravel: what a phone keeps of the three.
+ * two layers more, for the box about it (data/near.js) and the next, or on a phone one (fit.js nearLayers). Without it the textures and the picture are as they were. fit.js farTravel: what a phone keeps of the three.
  */
 export async function createFarField(gpu, mipper, far, frame, { travel = false, near: country = null } = {}) {
   const { device } = gpu;
@@ -294,7 +300,7 @@ export async function createFarField(gpu, mipper, far, frame, { travel = false, 
   const { inner, outer } = far.tiers, F = travel ? FIT.farTravel : { heights: FIT.far, slopes: FIT.far, colour: FIT.far }, S = inner.size / F.heights, SS = inner.size / F.slopes, C = { width: inner.colour.width / F.colour, height: inner.colour.height / F.colour };
   const f16 = (src) => { const o = new Float16Array(src.length); o.set(src); return o; };
   const arr = (label, format, w, h, layers, bpp) => {
-    const t = tex(gpu, label, format, w, h, "scr", { layers: (travel ? 3 : 2) + (country ? 2 : 0), mips: mipCount(w, h) });   // travel: one more, for the outer tier's next box
+    const t = tex(gpu, label, format, w, h, "scr", { layers: (travel ? 3 : 2) + (country ? FIT.nearLayers : 0), mips: mipCount(w, h) });   // travel: one more, for the outer tier's next box
     layers.forEach((data, z) => device.queue.writeTexture({ texture: t, origin: [0, 0, z] }, data, { bytesPerRow: w * bpp }, [w, h, 1]));
     return t;
   };
@@ -362,32 +368,33 @@ export async function createFarField(gpu, mipper, far, frame, { travel = false, 
     return changed;
   };
   // ---- the near boxes: the same way of moving, on two layers of their own
-  const NL = travel ? 3 : 2, near2 = { a: null, b: null, t0: 0, writing: null, asking: false, none: new Set(), again: 0 };
+  const NL = travel ? 3 : 2, over = FIT.nearLayers === 1, near2 = { a: null, b: null, t0: 0, writing: null, asking: false, none: new Set(), again: 0 };
   const nearUpdate = (lat, lon, now = performance.now()) => {
     const S2 = near2, top = S2.b ?? S2.a;
     let changed = false;
     if (S2.b && !S2.writing) {
       const f = Math.min(1, (now - S2.t0) / FADE_MS); changed = true;
+      if (over && S2.a) { uniforms[11] = tierW(S2.b.box); uniforms[12] = tierW(S2.a.box); uniforms[13] = [1, NL, f - 1, NL]; }
       if (f >= 1) { S2.a = S2.b; S2.b = null; uniforms[11] = tierW(S2.a.box); uniforms[13] = [1, S2.a.layer, 0, S2.a.layer]; }
-      else { uniforms[12] = tierW(S2.b.box); uniforms[13] = [S2.a ? 1 : 0, S2.a?.layer ?? 0, f, S2.b.layer]; }
+      else if (!(over && S2.a)) { uniforms[12] = tierW(S2.b.box); uniforms[13] = [S2.a ? 1 : 0, S2.a?.layer ?? 0, f, S2.b.layer]; }
     }
     if (!S2.b && !S2.asking && !S2.writing && now > S2.again && (!top || outgrown(top.box, lat, lon))) {
       const box = nearBox(lat, lon), key = box.south + "," + box.west;
       if (!S2.none.has(key) && !(top && top.key === key)) {
         S2.asking = true;
-        job("nearbox", [{ country, box, every: F }]).then((d) => { S2.asking = false; if (d) S2.writing = { d, key, layer: NL + (S2.a ? 1 - (S2.a.layer - NL) : 0), part: 0, row: 0 }; else S2.none.add(key); },
+        job("nearbox", [{ country, box, every: F }]).then((d) => { S2.asking = false; if (d) S2.writing = { d, key, layer: NL + (S2.a && !over ? 1 - (S2.a.layer - NL) : 0), part: 0, row: 0 }; else S2.none.add(key); },
           (e) => { S2.asking = false; S2.again = performance.now() + 5000; console.warn("near ground:", e.message); });
       }
     }
     if (S2.writing) {
-      const w = S2.writing, d = w.d, maps = [[heights, d.heights, S, S, 1, 2], [slopes, d.slopes, SS, SS, 2, 4], [colour, d.colour.data, C.width, C.height, 4, 4]], first = !S2.a;
+      const w = S2.writing, d = w.d, maps = [[heights, d.heights, S, S, 1, 2], [slopes, d.slopes, SS, SS, 2, 4], [colour, d.colour.data, C.width, C.height, 4, 4]], first = !S2.a, whole = first || over;   // over the layer that is in the picture: all of it before the next frame
       do {
-        const [t, src, W, H, items, bpp] = maps[w.part], n = first ? H - w.row : Math.min(ROWS, H - w.row);
+        const [t, src, W, H, items, bpp] = maps[w.part], n = whole ? H - w.row : Math.min(ROWS, H - w.row);
         device.queue.writeTexture({ texture: t, origin: [0, w.row, w.layer] }, src.subarray(w.row * W * items, (w.row + n) * W * items), { bytesPerRow: W * bpp }, [W, n, 1]);
         w.row += n;
         if (w.row >= H) { mipper.generate(t, w.layer); w.row = 0; w.part++; }
-      } while (first && w.part < 3);
-      if (w.part === 3) { S2.b = { box: d.box, key: w.key, layer: w.layer }; S2.writing = null; S2.t0 = first ? now - FADE_MS : now; uniforms[10][3] = texelOf(d.box); }
+      } while (whole && w.part < 3);
+      if (w.part === 3) { S2.b = { box: d.box, key: w.key, layer: w.layer }; S2.writing = null; S2.t0 = first ? now - FADE_MS : now; uniforms[10][3] = texelOf(d.box); if (over && !first) { uniforms[11] = tierW(d.box); uniforms[12] = tierW(S2.a.box); uniforms[13] = [1, NL, -1, NL]; changed = true; } }
     }
     return changed;
   };

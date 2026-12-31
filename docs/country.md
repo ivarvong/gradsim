@@ -19,7 +19,7 @@ What the page does with it: brings the squares around the airplane ahead of time
 25 stay in the page, the core holds what it was given within two squares. The start waits for one: the one the Cessna stands on.
 
 **The picture** (`web/lab/hero/data/near.js`): outside the regions, two boxes half a degree on a side about the airplane, from the same tiles and a Sentinel-2
-image, faded into each other as it moves; an airport is built when it is 18 km away (`world/country-airport.js`). Its runways are the USGS transport
+image, faded into each other as it moves (a phone has room for one: the next is written over it, the same posts where both reach); an airport is built when it is 18 km away (`world/country-airport.js`). Its runways are the USGS transport
 data's: where markings and lights are not known, basic markings are painted and no light is lit.
 
 **Starts**: `?mode=flight&airport=KDXR` begins at any airport of `airports-*.json` whose square has been made, at the end of its longest runway; the picture
