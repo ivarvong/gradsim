@@ -57,8 +57,11 @@ The same six views, marks by region (100: the middle photograph, 50: the limit):
 | | paint | grass | whole | glass | far | clouds | trim | asphalt | yoke | glareshield | panel |
 |---|---|---|---|---|---|---|---|---|---|---|---|
 | Before | 47 | 60 | 61 | 62 | 67 | 67 | 68 | 71 | 73 | 73 | 82 |
-| 31 December | 76 | 68 | 87 | 77 | 74 | 83 | 74 | 91 | 73 | 72 | 72 |
+| 31 December | 75 | 69 | 87 | 76 | 72 | 84 | 78 | 91 | 81 | 67 | 83 |
 
-**It still does not pass.** In two more blind rounds (three new judges each, 95 and 104 crops of ours) every crop of ours was told from the photographs, 1.00 as before. What
-they name now: trees as speckle and pasted clumps, land from the air as mottling without roads or fields, one spotless cabin with a blank yoke hub and dials that share one
-glare, hangars still plain, clouds of similar puffs. The panel's mark fell when hard white print and even light went, which the photographs do not have either.
+**It still does not pass.** In three more blind rounds (three new judges each; 95, 104 and 95 crops of ours) every crop of ours was told from the photographs, 1.00 as before.
+What they name now: dials without a window in their glass (cut back so that a pilot can read them), one tidy cabin that recurs from crop to crop, plain hangars and a lone tree
+beside them, bare trees as fuzz, land from the air still soft. They came closest to being fooled by the low sun: haze over the land, the strut's shadow on the asphalt, the
+shaded door. The shelf's mark fell when its noisy grain went, which viewers had called felt.
+
+`tools/realism/dials.py` came later and is no part of the frozen five: it asks whether the dials can be read, not whether they look real.
