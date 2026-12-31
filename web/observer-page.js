@@ -263,7 +263,7 @@ document.body.append(top);
       clearTimeout(pubTimer); writeUrl(true);
       try { await navigator.clipboard.writeText(location.href); showMsg?.("Link copied."); }
       catch { showMsg?.(location.href); }
-    }), btn("All modes", () => { location.assign(location.pathname); }))];
+    }), btn("Fly", () => { location.assign(location.pathname); }))];
     items.push(h("Scenes"));
     for (const p of presets) items.push(row(btn(p.name, () => { location.search = presetUrl(p); }, p.id === want.preset)));
     items.push(h("Places"));

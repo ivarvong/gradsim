@@ -1,14 +1,13 @@
-// The SR-71's take-off by touch, through the real page code under node (test/support/page.mjs), as its briefing says: the lever to the
+// The SR-71's take-off by touch, through the real page code under node (test/support/page.mjs), as its hints say: the lever to the
 // top, a thumb pulled down at 180 kt and held until the wheels leave. The wheels must leave where the key's do, the tail must not meet
 // the runway, and a thumb that stops short of the rim or stays down a while must fly it off too.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { MOUSE } from "../web/fly.js";
+import { MOUSE, hintsFor } from "../web/fly.js";
 import { supported, boot, frames, keyDown, keyUp, press, windowEvent, $ } from "./support/page.mjs";
 
 const skip = supported ? false : "this node cannot replace a module (module.registerHooks)";
 const sim = supported ? await boot("?mode=flight&vehicle=sr71", { width: 440, height: 796, coarse: true }) : null;
-const briefing = $("briefLines").children.map((c) => c.textContent).join(" ");
 const get = (name) => sim.core.get(name), KT = 0.514444, kias = () => get("calibrated_airspeed") / KT;
 const frame = async (ms) => { frames(1, ms); await new Promise((done) => setImmediate(done)); };   // the SAS answers on a microtask
 
@@ -39,10 +38,22 @@ async function takeOff({ pull = 1, rotate = 180, ms = 1000 / 60, stay = 0, after
   return { lift: lift?.kias ?? Infinity, ground, status: get("status"), climbing, say: `${label}; lift-off ${lift ? lift.kias.toFixed(0) : "never"} kt, most pitch on the ground ${ground.toFixed(3)} rad, ${climbing.toFixed(0)} m/s up` };
 }
 
-test("on a phone the briefing speaks of fingers, not of keys", { skip }, () => {
-  assert.match(briefing, /Drag anywhere to fly: down pulls/);
-  assert.match(briefing, /At 180 kt pull down and hold/);
-  assert.doesNotMatch(briefing, /W\/S|Hold W|Arrows|\bkey\b|F1|\bG:|\bF:|\bQ:|\bU:|\\/);
+test("on a phone the hints speak of fingers, not of keys, and each comes when it is needed", { skip }, async () => {
+  const hints = hintsFor({ device: "touch", vehicle: "sr71" }).map((h) => h.text), told = [];
+  assert.doesNotMatch(hints.join(" "), /HOLD W|ARROW|\bKEY\b|F1|\bG:|\\/);
+  press("Space");                                                       // Fly
+  sim.input.throttle = 1;
+  const on = (type, y) => $("c").fire(type, { pointerId: 7, pointerType: "touch", button: 0, clientX: 180, clientY: y });
+  let down = false, up = false;
+  for (let i = 0; i < 60 * 60 && told.length < 3 && get("status") === 0; i++) {
+    for (const { text } of sim.annunciationsShown()) if (hints.includes(text) && !told.some((t) => t.text === text)) told.push({ text, kias: kias(), contacts: get("contacts") });
+    if (!down && kias() > 180) { down = true; on("pointerdown", 600); on("pointermove", 600 + MOUSE.radius); }
+    if (!up && down && get("contacts") === 0) { up = true; on("pointerup", 600); }
+    await frame(1000 / 60);
+  }
+  assert.deepEqual(told.map((t) => t.text), hints);
+  assert.ok(told[1].kias > 171 && told[1].kias < 176, `the pull is said just before 180 kt: ${told[1].kias}`);
+  assert.equal(told[2].contacts, 0);
 });
 
 const key = {};

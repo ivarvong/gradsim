@@ -12,6 +12,9 @@ const looks = {
   radios: { centre: onPanel(1.1, 14.2), span: 0.38, height: 0.32 },
 };
 
+/** Where each close look is aimed, for finding the one a tap on the panel means (projectGrips). */
+export const lookTargets = Object.entries(looks).map(([id, { centre, span }]) => ({ id, point: centre, radius: span / 2 }));
+
 export function closeLook(name, view, width, height) {
   const { centre, span, height: vertical } = looks[name];
   const lean = view.lean ?? 0;

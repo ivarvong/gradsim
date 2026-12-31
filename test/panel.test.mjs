@@ -12,17 +12,16 @@ const SCREENS = {
 };
 const inside = (r, s) => r.x >= s.inset.left && r.y >= s.inset.top && r.x + r.w <= s.width - s.inset.right && r.y + r.h <= s.height - s.inset.bottom;
 
-// The controls (panel.js controlRects): top bar groups of two, the brake and the 4-position flap selector, the trim
+// The controls (panel.js controlRects): the Flight button, a group of Systems, Programs and Pause, the brake and the 4-position flap selector, the trim
 // rocker (two buttons stacked), the throttle lever. Each target at least 44 x 44 pt.
 const targets = (l) => [
-  ...[0, 1].map((i) => ({ x: l.quick.x + i * (l.quick.w + 8) / 2, y: l.quick.y, w: (l.quick.w - 8) / 2, h: l.quick.h })),
-  ...[0, 1].map((i) => ({ x: l.topright.x + i * (l.topright.w + 8) / 2, y: l.topright.y, w: (l.topright.w - 8) / 2, h: l.topright.h })),
+  l.quick, { ...l.topright, w: 44 }, { ...l.topright, x: l.topright.x + 52, w: l.topright.w - 104 }, { ...l.topright, x: l.topright.x + l.topright.w - 44, w: 44 },
   l.brake, ...[0, 1, 2, 3].map((i) => ({ x: l.flaps.x + i * l.flaps.w / 4, y: l.flaps.y, w: l.flaps.w / 4, h: l.flaps.h })),
   { ...l.trim, h: (l.trim.h - 4) / 2 }, { ...l.trim, y: l.trim.y + (l.trim.h + 4) / 2, h: (l.trim.h - 4) / 2 }, l.lever];
 
 for (const [name, screen] of Object.entries(SCREENS)) for (const instruments of [true, false]) {
   test(`${name}, instruments ${instruments ? "on" : "off"}: controls are thumb-sized, inside the safe area, and nothing covers them`, () => {
-    const l = layoutPanel({ ...screen, instruments });
+    const l = layoutPanel({ ...screen, systems: true, instruments });
     assert.equal(l.kind, instruments ? "pfd" : "none");
     const controls = [l.lever, l.quick, l.topright, l.trim, l.thumbs];
     for (const c of controls) assert.ok(inside(c, screen), `${JSON.stringify(c)} outside the safe area`);
@@ -73,7 +72,7 @@ test("dial laws: monotonic airspeed, the VSI's zero at 9 o'clock, and the turn n
 test("portrait cockpit view: the six instruments sit on the airframe's panel under the sill, clear of the controls and the view", () => {
   for (const name of ["portrait", "small"]) {
     const s = SCREENS[name], sill = s.height * 0.45 + Math.hypot(s.width, s.height) * 0.46 / 6;
-    const l = layoutPanel({ ...s, sill });
+    const l = layoutPanel({ ...s, systems: true, sill });
     assert.equal(l.kind, "cockpit");
     const controls = [l.lever, l.quick, l.topright, l.trim, l.thumbs];
     for (const t of targets(l)) assert.ok(t.w >= 44 && t.h >= 44, `${name}: a target under 44 pt`);
@@ -98,7 +97,7 @@ test("the upright C172 uses the installed six-pack without a second set of dials
     const cy = cockpitBoresight(width, height, f, inset.bottom);
     const primary = primaryBounds(width, cy, f);
     const sill = cy + f * FRAMING.c172.sillTan;
-    const layout = layoutPanel({ ...screen, primary, sill, cy });
+    const layout = layoutPanel({ ...screen, systems: true, primary, sill, cy });
     assert.equal(layout.items3d, true);
     assert.equal(Object.keys(primary).length, 6);
     for (const [name, rect] of Object.entries(primary)) {

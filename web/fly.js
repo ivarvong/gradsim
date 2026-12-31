@@ -1,7 +1,7 @@
 // What the flight page needs to put the pilot's devices on the aircraft, apart from the virtual yoke and the
 // auto-rudder themselves (pilot.js) and the gamepad reader (gamepad.js): the reference speed for the yoke's shaping,
 // the trim keys, the runways as the auto-rudder wants them, whether the auto-rudder is on, the mouse as a yoke, the
-// words of the briefing, and the small control-position indicator. Everything but `drawControls` is pure, and that
+// words said while a flight begins, and the small control-position indicator. Everything but `drawControls` is pure, and that
 // takes a 2D context in CSS pixels; nothing here touches the DOM, the core or storage at module level.
 
 const clamp = (x, lo, hi) => Math.min(hi, Math.max(lo, x));
@@ -181,58 +181,34 @@ export function deviceOf({ stick = false, locked = false, coarse = false } = {})
 }
 
 /**
- * The briefing: a few plain lines that are enough to fly from this start with the device present.
- * `device`: deviceOf's answer; `start`: "runway", "final", or anything else for a flight that begins in the air somewhere;
- * `vehicle`: "c172"; `assist`: whether the auto-rudder is on; `elevationFt`: the field's; `runway`: its name;
- * `finalKt`: the speed a final start begins at; `flapsDeg`: the flaps it begins with (above zero: it starts trimmed
- * on the glide path, spawn-trim.js, and the words say so).
+ * How to fly, said as it is needed: one short line at a time at the top edge, on the first flight of a visit, in place of a
+ * page of instructions before it (until 31 December 2026). Each has the moment it is due (`dueHint`) and is said once.
+ * `device`: deviceOf's answer; `start`: "runway", "final", or anything else for a flight that begins in the air; `runway`,
+ * `finalKt`, `flapsDeg`: startHint's.
  */
-export function briefFor({ device = "keyboard", start = "runway", vehicle = "c172", assist = true, elevationFt = null, runway = "", finalKt = 70, flapsDeg = 0 } = {}) {
-  const vr = ROTATE_KT[vehicle] ?? ROTATE_KT.c172;
-  const field = Number.isFinite(elevationFt) ? `Field elevation ${elevationFt.toFixed(0)} ft. ` : "";
-  const feet = assist ? "The rudder is flown for you" : "The rudder is yours";
-  const pedals = assist ? `${feet} (\\ turns that off; A and D are the pedals).` : `${feet}: A and D, or your pedals (\\ turns the auto-rudder on).`;
-  if (start !== "runway" && start !== "final") {
-    // In the air somewhere (a link to a place): there is no runway ahead to talk about, only the controls.
-    if (device === "touch") return ["In flight. Drag anywhere to fly: down pulls. The throttle is on the right edge.", `${feet}; the trim rocker is at the bottom right. The flight waits until you tap Fly.`];
-    const hands = device === "gamepad" ? "The stick flies (back is pull); the triggers or the lever are the power."
-      : device === "mouse" ? "The mouse is the yoke (back is pull, click centres it). W and S: power." : "Arrows: yoke (down is pull). W and S: power.";
-    return [`In flight. ${hands} [ and ]: trim.`, `${pedals} ?: all keys. F: start on the runway instead.`, "The flight waits: Space or Enter starts it."];
-  }
-  const onFinal = start === "final";
-  const out = `On final for runway ${runway}, a mile out${flapsDeg ? `, trimmed at ${finalKt} kt with flaps ${flapsDeg}` : ` at ${finalKt} kt`}.`;
-  const land = flapsDeg ? "It holds the glide path as it is: keep the wings level and aim at the numbers; over the threshold close the throttle" : "Hold about 65 kt and aim at the numbers; over the threshold close the throttle";
-  if (device === "touch") {
-    return onFinal
-      ? [`${out} Drag anywhere to fly: down pulls. The throttle is on the right edge.`,
-        `${flapsDeg ? "" : "Flaps are at the bottom: 10, then 20. "}${land} and pull gently.`,
-        `${feet}. Hold BRAKE to stop. The flight waits until you tap Fly.`]
-      : [`${field}Drag anywhere to fly: down pulls. The throttle is on the right edge: push it to the top.`,
-        `Pull gently at ${vr} kt and climb at 73 kt. ${feet}; the trim rocker is at the bottom right.`,
-        "Flaps and BRAKE are at the bottom; mixture, magnetos and fuel under Systems. The flight waits until you tap Fly."];
-  }
-  if (device === "gamepad") {
-    return onFinal
-      ? [`${out} The stick flies (back is pull); the triggers or the lever are the power.`,
-        `G: flaps down a notch (d-pad right on a gamepad). ${land} and pull gently.`,
-        `${pedals} B or the A button: brakes. ? lists every key; the menu has the controller's bindings.`,
-        "The flight waits: Space, Enter or Start begins it."]
-      : [`${field}The stick flies (back is pull). Full power: the right trigger or the lever, or hold W.`,
-        `Pull gently at ${vr} kt and climb at 73 kt. Trim: the d-pad or the hat, or [ and ].`,
-        `${pedals} B or the A button: brakes. ? lists every key; the menu has the controller's bindings.`,
-        "The flight waits: Space, Enter or Start begins it."];
-  }
-  const yoke = device === "mouse" ? "The mouse is the yoke (back is pull, click centres it); the arrows work too." : "Arrows: yoke (down is pull). A tap is a small input.";
-  return onFinal
-    ? [`${out} ${yoke} W and S: power.`,
-      `G: flaps down a notch (Y: up). ${land} (hold S) and pull gently. B: brakes.`,
-      `${pedals} [ and ]: trim. ?: all keys. F: back to the runway.`,
-      "The flight waits: Space or Enter starts it."]
-    : [`${field}Hold W for full power. ${yoke}`,
-      `Pull gently at ${vr} kt and climb at 73 kt. [ and ]: trim. G and Y: flaps. B: brakes.`,
-      `${pedals} ?: all keys. F: start on final instead. R: start again.`,
-      "The flight waits: Space or Enter starts it."];
+export function hintsFor({ device = "keyboard", start = "runway", vehicle = "c172", ...at } = {}) {
+  const touch = device === "touch", keys = device === "keyboard", vr = ROTATE_KT[vehicle] ?? ROTATE_KT.c172;
+  if (start === "runway" && vehicle === "sr71") return [
+    // The nose comes up at 180 kt, as in the airplane (its pilots lifted off at 210: T.O. SR-71A-1 fig 2-6). Here, 6 000 lb
+    // heavier than that and a little late, the wheels leave at 235.
+    { when: "now", text: touch ? "THROTTLE TO THE TOP. AT 180 KT DRAG DOWN" : keys ? "HOLD W: FULL POWER. AT 180 KT PULL" : "FULL POWER. AT 180 KT PULL" },
+    { when: "kias", from: 172, text: touch ? "DRAG DOWN AND HOLD UNTIL THE WHEELS LEAVE" : keys ? "DOWN ARROW: HOLD UNTIL THE WHEELS LEAVE" : "PULL AND HOLD UNTIL THE WHEELS LEAVE" },
+    { when: "airborne", text: touch ? "EASE OFF AND CLIMB. GEAR UP BEFORE 300 KT" : "EASE OFF AND CLIMB. G: GEAR UP BY 300 KT" }];
+  if (start === "runway") return [
+    { when: "now", text: startHint({ start, device, vehicle, ...at }) },
+    { when: "kias", from: vr - 8, text: touch ? "DRAG DOWN, GENTLY, TO LIFT OFF" : keys ? "DOWN ARROW, GENTLY, TO LIFT OFF" : "PULL BACK, GENTLY, TO LIFT OFF" },
+    { when: "airborne", text: "CLIMB AT 73 KT" }];
+  if (start === "final" && vehicle !== "sr71") return [
+    { when: "now", text: startHint({ start, device, vehicle, ...at }) },
+    { when: "low", from: 25, text: touch ? "THROTTLE TO THE BOTTOM, THEN DRAG DOWN GENTLY" : keys ? "HOLD S, THEN DOWN ARROW GENTLY" : "CLOSE THE THROTTLE, THEN PULL GENTLY" },
+    { when: "down", text: touch ? "HOLD BRAKE TO STOP" : keys ? "HOLD B TO STOP" : "BRAKES TO STOP" }];
+  return [{ when: "now", text: touch ? "DRAG TO FLY: DOWN PULLS" : keys ? "ARROWS FLY: DOWN PULLS. W, S: POWER" : "PULL BACK TO CLIMB" }];
 }
+
+/** Whether a hint is due: `s` is the flight now ({ kias, agl (metres), contacts }). */
+export const dueHint = (hint, { kias, agl, contacts }) => ({
+  now: true, kias: contacts > 0 && kias >= hint.from, airborne: contacts === 0 && agl > 5, low: contacts === 0 && agl < hint.from, down: contacts > 0,
+})[hint.when];
 
 /**
  * One line for the annunciation row when the start is switched in flight (F, or the menu): short, because it is
@@ -240,9 +216,9 @@ export function briefFor({ device = "keyboard", start = "runway", vehicle = "c17
  */
 export function startHint({ start = "runway", device = "keyboard", runway = "", finalKt = 65, flapsDeg = 0, vehicle = "c172" } = {}) {
   const vr = ROTATE_KT[vehicle] ?? ROTATE_KT.c172;
-  if (start === "runway") return device === "touch" ? `RWY ${runway}: FULL THROTTLE, PULL AT ${vr} KT` : `RWY ${runway}: HOLD W, PULL AT ${vr} KT`;
+  if (start === "runway") return `RWY ${runway}: ${device === "touch" ? "FULL THROTTLE" : device === "gamepad" ? "FULL POWER" : "HOLD W"}, PULL AT ${vr} KT`;
   const set = `FINAL RWY ${runway}: ${finalKt} KT${flapsDeg ? `, FLAPS ${flapsDeg}` : ""}`;
-  return device === "touch" ? set : `${set}. S: LESS POWER`;
+  return device === "touch" || device === "gamepad" ? set : `${set}. S: LESS POWER`;
 }
 
 // ---- The view's centre is kept clear ---------------------------------------------------------------------------------

@@ -60,8 +60,7 @@ test("the keys the brief asked for, as the table has them", () => {
   assert.deepEqual(pressFor("KeyG"), { act: "flaps", arg: 1, repeat: false });
   assert.deepEqual(pressFor("KeyY"), { act: "flaps", arg: -1, repeat: false });
   assert.deepEqual(pressFor("Minus"), { act: "altimeter", arg: -1, repeat: true });
-  assert.equal(pressFor("Digit1").arg, 0, "1 is the first layer");
-  assert.equal(pressFor("Digit0").arg, 9, "0 is the tenth");
+  for (let d = 0; d < 10; d++) assert.equal(pressFor("Digit" + d), null, "a number key does nothing: 8 took the airplane away");
   assert.equal(pressFor("KeyQ", true).act, "autopilot", "a row that does not name Shift takes the key either way");
   assert.equal(keyRow("Tab"), null);
 });
@@ -83,6 +82,9 @@ test("the help lists every key of the aircraft, grouped, and nothing else", () =
     assert.equal(new Set(groups.map((g) => g.group)).size, groups.length, "each group once");
     assert.equal(groups[0].group, "Fly");
     for (const r of rows) assert.ok(r.keys && r.does);
+    const main = rows.filter((r) => r.main).map((r) => r.keys);
+    assert.ok(main.length >= 8 && main.length <= 12, `${vehicle}: a dozen at most to fly with, ${main.length}`);
+    for (const k of ["Arrows", "W  S", "B", "Space", "M"]) assert.ok(main.includes(k), `${vehicle}: ${k}`);
   }
   const text = helpGroups("c172").flatMap((g) => g.rows).map((r) => `${r.keys}: ${r.does}`).join("\n");
   for (const phrase of ["Arrows", "Pause", "Reset", "final approach", "Parking brake", "Auto-rudder", "Mouse yoke", "This list"]) assert.ok(text.includes(phrase), `the help lacks "${phrase}"`);

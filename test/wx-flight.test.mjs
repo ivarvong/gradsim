@@ -67,9 +67,15 @@ test("started publishes the core's thermals for the renderer", async () => {
   assert.equal(win.gradsimWx.convection, null);
 });
 
-test("the menu and the briefing open over the day's weather, which stays clear of a phone's notch", () => {
-  const css = readFileSync(new URL("../web/wx/flight.js", import.meta.url), "utf8").match(/wrap\.style\.cssText = "([^"]+)"/)[1];
-  const sheet = readFileSync(new URL("../web/index.html", import.meta.url), "utf8").match(/\.sheet \{[^}]*z-index: (\d+)/)[1];
-  assert.ok(+css.match(/z-index:(\d+)/)[1] < +sheet, "under .sheet");
-  assert.match(css, /right:calc\(env\(safe-area-inset-right/);
+// What the page is given to put on the Flight sheet: an element that can hold others.
+function holder() {
+  const doc = { createElement: (tag) => ({ tag, kids: [], style: {}, dataset: {}, textContent: "", className: "", classList: { add() {} }, ownerDocument: doc, append(...k) { this.kids.push(...k); }, replaceChildren(...k) { this.kids = k; }, setAttribute() {}, addEventListener() {} }) };
+  return doc.createElement("div");
+}
+test("the day's report is folded on the Flight sheet; without one there is nothing, and a failed fetch says why in the open", async () => {
+  const mount = async (scene, fetch) => { const at = holder(), w = await prepareFlightWeather({ kind: "flight", vehicle: "c172", place: "hpn", ...scene }, { panel: at, fetch, win: {} }); return { kids: at.kids, ...w.briefing }; };
+  const calm = await mount({}); assert.deepEqual([calm.kids.length, calm.shown], [0, false]);
+  const day = await mount({ wx: "marine-layer" }); assert.deepEqual([day.kids.map((k) => k.tag), day.shown], [["details"], true]); assert.ok(day.panel, "with the report in it");
+  const none = await mount({ wx: "KXYZ" }, async () => new Response(JSON.stringify({ message: "No METAR from KXYZ" }), { status: 404 }));
+  assert.equal(none.shown, true); assert.equal(none.kids[0].tag, "p"); assert.match(none.kids[0].textContent, /No METAR from KXYZ.*calm standard air/);
 });

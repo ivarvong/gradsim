@@ -2,7 +2,7 @@
 // The scene contract is web/scene.js, the same module the page parses. The Worker (worker/index.js) passes the
 // catalog and, for find_event, a sample of the baked ephemeris. This file does not fetch and does not keep a cache.
 
-import { parseScene, buildUrl, describeScene, findSolarEclipse } from "../web/scene.js";
+import { parseScene, buildUrl, describeScene, isDrawn, findSolarEclipse } from "../web/scene.js";
 import { filterEclipses, pathCovers, pathCrossesBox } from "../web/almanac/catalogue.js";
 
 const VERSIONS = ["2025-06-18", "2025-03-26", "2024-11-05"];
@@ -11,12 +11,12 @@ const MAX_BODY = 65536;
 const TOOLS = [
   {
     name: "build_url",
-    description: "Build a canonical gradsim URL from a scene (v=1). Illegal combinations are rejected, not dropped. kind is home, flight, observe or orbit. time is UTC YYYY-MM-DDTHH:MM:SSZ. Flight lat/lon must fall in a region that has a runway (hpn, kbab, bkl, kjac). conus is observe only.",
+    description: "Build a canonical gradsim URL from a scene (v=1). Illegal combinations are rejected, not dropped. kind is flight, observe or orbit. time is UTC YYYY-MM-DDTHH:MM:SSZ. Flight lat/lon must fall in a region that has a runway (hpn, kbab, bkl, kjac). The sky (observe) is drawn from hpn, nyc, kbab, bkl and kjac.",
     inputSchema: {
       type: "object",
       additionalProperties: false,
       properties: {
-        kind: { type: "string", enum: ["home", "flight", "observe", "orbit"] },
+        kind: { type: "string", enum: ["flight", "observe", "orbit"] },
         place: { type: "string" }, preset: { type: "string" }, vehicle: { type: "string" },
         start: { type: "string", enum: ["runway", "final", "downwind", "power180", "ils"] },
         scenario: { type: "string", description: "The Cessna's weather and failures: calm, xwind, gusty, hot, efato." },
@@ -91,9 +91,13 @@ function partsOf(url) {
   return { search: query.startsWith("?") ? query : "?" + query, hash: at < 0 ? "" : s.slice(at) };
 }
 
+/** A scene's whole address, on the host that was asked. */
+const link = (scene, ctx) => ctx.base + buildUrl(scene, ctx.catalog);
+const NOT_DRAWN = { code: "not-drawn", message: "The page draws the sky from hpn, nyc, kbab, bkl and kjac. From anywhere else it says so and offers a flight." };
+
 function specToSearch(spec) {
   const q = new URLSearchParams();
-  if (spec.kind && spec.kind !== "home") q.set("mode", spec.kind);
+  if (spec.kind) q.set("mode", spec.kind);
   const keys = ["place", "preset", "vehicle", "start", "scenario", "wx", "wxs", "wet", "hide", "show", "view", "lat", "lon", "h", "ref", "bearing", "el", "fov", "vis", "rate", "setup", "alt", "spd", "fpa", "prop", "warp"];
   for (const k of keys) if (spec[k] !== undefined && spec[k] !== null && spec[k] !== "") q.set(k, String(spec[k]));
   if (spec.time) q.set("t", String(spec.time));
@@ -132,18 +136,18 @@ function callTool(name, args, ctx) {
     const parsed = parseScene(search, catalog, hash);
     if (!parsed.ok) return toolResult({ ok: false, error: parsed.error }, true);
     // A state that cannot be used does not fail the scene (the page opens the query's start and says why): it is in scene.state.
-    return toolResult({ ok: true, url: buildUrl(parsed.scene, catalog), scene: parsed.scene, description: describeScene(parsed.scene, catalog) });
+    return toolResult({ ok: true, url: link(parsed.scene, ctx), scene: parsed.scene, drawn: isDrawn(parsed.scene), description: describeScene(parsed.scene, catalog) });
   }
   if (name === "build_url") {
     if (!args || typeof args.kind !== "string") return toolResult({ ok: false, error: { code: "bad-parameter", message: "kind is required." } }, true);
     const fragment = typeof args.state === "string" && args.state ? "#s=" + args.state : typeof args.orbit === "string" && args.orbit ? "#o=" + args.orbit : "";
     const parsed = parseScene(specToSearch(args), catalog, fragment);
     if (!parsed.ok) return toolResult({ ok: false, error: parsed.error }, true);
+    if (!isDrawn(parsed.scene)) return toolResult({ ok: false, error: NOT_DRAWN }, true);
     // Building is stricter than reading: a state that cannot be this scene's is refused, not left out.
     if (parsed.scene.state && !parsed.scene.state.ok) return toolResult({ ok: false, error: parsed.scene.state.error }, true);
     if (parsed.scene.orbit && !parsed.scene.orbit.ok) return toolResult({ ok: false, error: parsed.scene.orbit.error }, true);
-    const url = buildUrl(parsed.scene, catalog);
-    return toolResult({ ok: true, url, scene: parsed.scene, description: describeScene(parsed.scene, catalog) });
+    return toolResult({ ok: true, url: link(parsed.scene, ctx), scene: parsed.scene, description: describeScene(parsed.scene, catalog) });
   }
   if (name === "find_event") {
     const a = args ?? {};
@@ -154,7 +158,8 @@ function callTool(name, args, ctx) {
 }
 
 /** A catalogue eclipse as the tool returns it, with the scene URLs the page can open, or why it cannot. */
-function eclipseResult(e, catalog, at) {
+function eclipseResult(e, ctx, at) {
+  const { catalog } = ctx;
   const out = {
     id: e.id, kind: e.kind, type: e.type, time: e.time, greatestTT: e.greatest, deltaT: e.deltaT, saros: e.saros, gamma: e.gamma, magnitude: e.magnitude,
     ...(e.kind === "lunar"
@@ -168,10 +173,11 @@ function eclipseResult(e, catalog, at) {
   // first central-line point inside the box; else the point of greatest eclipse.
   if (at) out.at = { lat: p.lat, lon: p.lon, time };
   const watch = parseScene(`?mode=observe&lat=${p.lat}&lon=${p.lon}&h=0&t=${time}&fov=2&rate=20`, catalog);
-  if (watch.ok) {
-    out.watch = buildUrl(watch.scene, catalog);
+  if (watch.ok && !isDrawn(watch.scene)) out.scene = { ok: false, at: { lat: p.lat, lon: p.lon, time }, error: NOT_DRAWN };
+  else if (watch.ok) {
+    out.watch = link(watch.scene, ctx);
     const fly = parseScene(`?mode=flight&lat=${p.lat}&lon=${p.lon}&h=3000&t=${time}&view=cockpit`, catalog);
-    if (fly.ok) out.fly = buildUrl(fly.scene, catalog);
+    if (fly.ok) out.fly = link(fly.scene, ctx);
   } else {
     out.scene = { ok: false, at: { lat: p.lat, lon: p.lon, time }, error: watch.error };
   }
@@ -193,16 +199,16 @@ async function findInCatalogue(args, ctx) {
   const found = [];
   for (const e of cands) {
     if (found.length >= limit) break;
-    if (!point && !args.over) { found.push(eclipseResult(e, catalog)); continue; }
+    if (!point && !args.over) { found.push(eclipseResult(e, ctx)); continue; }
     if (e.kind !== "solar") continue;
     const path = (await ctx.eclipses.paths(e.century))?.eclipses?.[e.id];
     if (!path) continue;
     if (point) {
       const c = pathCovers(path, point[0], point[1], e.deltaT);
-      if (c) found.push(eclipseResult(e, catalog, { lat: point[0], lon: point[1], time: new Date(c.tMs).toISOString() }));
+      if (c) found.push(eclipseResult(e, ctx, { lat: point[0], lon: point[1], time: new Date(c.tMs).toISOString() }));
     } else {
       const x = pathCrossesBox(path, args.over);
-      if (x) found.push(eclipseResult(e, catalog, { lat: x.point[0], lon: x.point[1], time: new Date(Math.round((x.jd - e.deltaT / 86400 - 2440587.5) * 864e5)).toISOString() }));
+      if (x) found.push(eclipseResult(e, ctx, { lat: x.point[0], lon: x.point[1], time: new Date(Math.round((x.jd - e.deltaT / 86400 - 2440587.5) * 864e5)).toISOString() }));
     }
   }
   return toolResult({
@@ -231,23 +237,23 @@ function findEvent(args, ctx) {
   const h = args.h ?? 0;
   const hit = findSolarEclipse({ fromMs: from, toMs: to, at: ctx.at(lat, lon, h) });
   if (!hit) return toolResult({ ok: true, event: null, description: `No solar eclipse with the Sun up between ${new Date(from).toISOString()} and ${new Date(to).toISOString()} at ${lat}, ${lon}.` });
-  const watch = buildUrl({
+  const watch = {
     kind: "observe", place: probe.scene.place, preset: null, lat, lon, h, ref: "ellipsoid",
     bearing: Number.isFinite(hit.sunAz) ? Math.round(hit.sunAz * 10) / 10 : 0,
     el: Math.round(hit.sunAlt * 10) / 10, fov: 2, vis: null, time: hit.time, rate: 20, live: false, tools: {},
-  }, catalog);
+  };
   // A flight URL only when some baked region with a runway contains the point. conus does not, so a
-  // point that is only in conus is watchable and not flyable, and `fly` is left out.
+  // point that is only in conus has neither: `fly` is left out, and `watch` too, since the page does not draw that sky.
   const flyH = 3000;
   const flyParsed = parseScene(`?mode=flight&lat=${lat}&lon=${lon}&h=${flyH}&t=${hit.time}&view=cockpit`, catalog);
   const body = {
     ok: true,
     event: { kind: hit.kind, time: hit.time, separation: hit.sepDeg, covered: hit.covered, sunAltitude: hit.sunAlt, sunAzimuth: hit.sunAz ?? null },
     place: probe.scene.place,
-    watch,
-    description: describeScene(parseScene(watch, catalog).scene, catalog),
+    ...(isDrawn(watch) ? { watch: link(watch, ctx) } : { notDrawn: NOT_DRAWN.message }),
+    description: describeScene(watch, catalog),
   };
-  if (flyParsed.ok) body.fly = buildUrl(flyParsed.scene, catalog);
+  if (flyParsed.ok) body.fly = link(flyParsed.scene, ctx);
   return toolResult(body);
 }
 
@@ -270,7 +276,7 @@ async function dispatch(msg, ctx) {
       protocolVersion: version,
       capabilities: { tools: { listChanged: false } },
       serverInfo: { name: "gradsim", version: "1" },
-      instructions: "Scenes are URLs. build_url validates a scene, describe_url reads one, list_places is the bake (regions and the ephemeris window), find_event is the next solar eclipse at a point inside that bake or, with id, date, kind, types or over, the eclipse catalogue 1550-2650 (DE440, checked against NASA GSFC). Ohio on 8 Apr 2024 can be flown from bkl. Sky links (kind observe) are valid and keep their place, time and view, but the page does not draw them yet: it says so and offers a flight. Nothing here is stored.",
+      instructions: "Scenes are URLs. build_url validates a scene, describe_url reads one, list_places is the bake (regions and the ephemeris window), find_event is the next solar eclipse at a point inside that bake or, with id, date, kind, types or over, the eclipse catalogue 1550-2650 (DE440, checked against NASA GSFC). Ohio on 8 Apr 2024 can be flown from bkl. The sky (kind observe) is drawn from New York and the four airfields; build_url refuses it anywhere else. Nothing here is stored.",
     });
   }
   if (msg.method === "tools/list") return rpc(id, { tools: TOOLS });
@@ -306,6 +312,7 @@ export async function handleMcp(request, ctx = {}) {
     return new Response(null, { status: 405, headers: { ...CORS, allow: "POST" } });
   }
   if (request.method !== "POST") return new Response(null, { status: 405, headers: { ...CORS, allow: "POST" } });
+  ctx = { ...ctx, base: new URL("/", request.url).href };
   const declared = Number(request.headers.get("content-length") ?? "0");
   if (declared > MAX_BODY) return respond(request, rpcError(null, -32700, "Body too large"), 413);
   let text;

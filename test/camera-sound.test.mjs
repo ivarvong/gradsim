@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { placeTower, viewCamera, centreOfGravity, VIEWS, defaultView } from "../web/camera.js";
+import { placeTower, viewCamera, centreOfGravity, VIEWS, DEFAULT_VIEW } from "../web/camera.js";
 import { propVoice, windGain, jetGain, hornOn, createSound } from "../web/sound.js";
 
 const near = (a, b, tol, what) => assert.ok(Math.abs(a - b) <= tol, `${what}: ${a} is not within ${tol} of ${b}`);
@@ -16,7 +16,7 @@ const cam = () => ({ eye: new Float64Array(3), fwd: new Float64Array(3), right: 
 
 test("the tower is placed once, to the right and above, and it stays while the airplane moves", () => {
   assert.deepEqual(VIEWS, ["cockpit", "chase", "tower", "eye"]);
-  assert.equal(defaultView("portrait"), "eye");
+  assert.equal(DEFAULT_VIEW, "cockpit");
   const here = bodyAt(0);
   const eye = placeTower(here);
   const cg = centreOfGravity(here);

@@ -42,9 +42,9 @@ function roundTrip(search) {
   return a.scene;
 }
 
-test("a query with no scene is the launcher, and the flight tools still open the airplane", () => {
-  assert.equal(parseScene("", catalog).scene.kind, "home");
-  assert.equal(parseScene("?", catalog).scene.kind, "home");
+test("a query with no scene is the Cessna on the default runway, with or without the flight tools", () => {
+  for (const q of ["", "?", "?v=1"]) assert.deepEqual(parseScene(q, catalog).scene, { ...parseScene("?quality=low", catalog).scene, tools: {} }, q);
+  const { kind, vehicle, place, start } = parseScene("", catalog).scene; assert.deepEqual([kind, vehicle, place, start], ["flight", "c172", "hpn", "runway"]);
   assert.equal(roundTrip("?quality=low").kind, "flight");
   assert.equal(roundTrip("?count=1").kind, "flight");
   assert.equal(roundTrip("?mode=flight").place, "hpn");
@@ -161,9 +161,9 @@ test("a built URL says its version, and a later version is refused rather than g
   assert.equal(buildUrl(parseScene("?mode=flight", catalog).scene, catalog), "?mode=flight&v=1");
   assert.equal(buildUrl(parseScene("?place=nyc", catalog).scene, catalog).endsWith("&v=1"), true);
   assert.equal(buildUrl(parseScene("?mode=orbit", catalog).scene, catalog), "?mode=orbit&v=1");
-  assert.equal(buildUrl(parseScene("", catalog).scene, catalog), "?", "the launcher is the empty query");
+  assert.equal(buildUrl(parseScene("", catalog).scene, catalog), "?mode=flight&v=1", "the empty query is a scene like any other");
   assert.equal(roundTrip("?mode=flight&v=1").kind, "flight");
-  assert.equal(parseScene("?v=1", catalog).scene.kind, "home", "a version by itself names no scene");
+  assert.equal(parseScene("?v=1", catalog).scene.kind, "flight", "a version by itself names no scene");
   assert.equal(roundTrip("?v=1&quality=low").kind, "flight");
   const later = parseScene("?mode=flight&v=2", catalog);
   assert.equal(later.ok, false);
@@ -301,13 +301,4 @@ test("a vehicle chooses flight, also with a place: the SR-71 at Beale", () => {
   // A vehicle somewhere with no runway is the flight error, which names where to fly, not "observe mode has no vehicle".
   const nyc = parseScene("?vehicle=sr71&place=nyc", catalog);
   assert.equal(nyc.error.code, "flight-not-baked");
-  // The launcher's chips are scenes, and each is the place and vehicle its label says.
-  const launcher = readFileSync(new URL("../web/launcher.js", import.meta.url), "utf8");
-  const chips = [...launcher.matchAll(/\["(\?[^"]*)", "([^"]+)"\]/g)].map((m) => [m[1], m[2]]);
-  assert.ok(chips.length >= 3, `found ${chips.length} chips`);
-  for (const [query] of chips) assert.equal(parseScene(query, catalog).ok, true, query);
-  const sr71 = parseScene(chips.find(([, label]) => label === "SR-71A")[0], catalog).scene;
-  assert.deepEqual([sr71.kind, sr71.vehicle, sr71.place], ["flight", "sr71", "kbab"]);
-  const bealeChip = parseScene(chips.find(([, label]) => label === "Beale")[0], catalog).scene;
-  assert.deepEqual([bealeChip.kind, bealeChip.place], ["flight", "kbab"]);
 });
