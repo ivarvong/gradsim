@@ -29,6 +29,7 @@ export function coverWindow(size, fill) {
         cursor = (k + 1) % (edge * edge);
         if (tile(x0 + k % edge, z0 + Math.floor(k / edge), true)) budget--;
       }
+      return budget > 0;   // all of it is there
     },
     read(x, z) {
       let density = 0;

@@ -50,10 +50,11 @@ export async function createVegetation(ctx, prepared = null) {
   const indicesOf = (f) => [f.mesh.indices0, f.mesh.indices1, f.mesh.indices2, f.mesh.indices3, f.mesh.indices4], LODS = 5;
   for (const f of forms) { f.base = nv; f.first = indicesOf(f).map((I) => { const at = ni; ni += I.length; return at; }); f.first0 = f.first[0]; nv += f.mesh.count; }
   let VB = new Uint8Array(nv * VERTEX_BYTES), IB = new Uint32Array(ni);
-  for (const f of forms) { VB.set(new Uint8Array(f.mesh.vertices), f.base * VERTEX_BYTES); indicesOf(f).forEach((I, l) => IB.set(I, f.first[l])); }
+  for (const f of forms) { await breathe(ctx.turn); VB.set(new Uint8Array(f.mesh.vertices), f.base * VERTEX_BYTES); indicesOf(f).forEach((I, l) => IB.set(I, f.first[l])); }
   const mk = (data, usage) => { const b = device.createBuffer({ size: Math.ceil(data.byteLength / 4) * 4, usage: usage | GPUBufferUsage.COPY_DST }); device.queue.writeBuffer(b, 0, data); return b; };
   const meshV = mk(VB, GPUBufferUsage.VERTEX), meshI = mk(IB, GPUBufferUsage.INDEX), meshBytes = [VB.byteLength, IB.byteLength];
   VB = IB = null;
+  await breathe(ctx.turn);
   const G = DENSITY_GRID, dens = new Uint8Array(G * G * G * NF);
   forms.forEach((f, k) => dens.set(f.mesh.density, k * G * G * G));
   const densT = device.createTexture({ label: "veg crown density", format: "r8unorm", dimension: "3d", size: [G, G, G * NF], usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST });

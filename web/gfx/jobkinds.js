@@ -29,6 +29,7 @@ export const KINDS = {
   /** The far field where the aircraft is going (lab/hero/data/fartravel.js). */
   farbox: async (input) => (await import("../lab/hero/data/fartravel.js")).buildBox(input),
   water: async (world) => { const m = await import("../lab/hero/world/water-data.js"); const field = m.packWater(m.waterData(world)); if (world.windFrom !== undefined) { field.wind = m.windField(m.attachWater(field), world, world.windFrom); field.sea0 = (await import("../lab/hero/world/water-waves.js")).seaFor(world.windSpeed); } return field; },
+  sea: async (speed) => (await import("../lab/hero/world/water-waves.js")).seaFor(speed),
   buildings: async (input) => (await import("../lab/hero/world/buildings-made.js")).makeBuildings(input),
   roads: async (input) => (await import("../lab/hero/world/roads-made.js")).makeRoads(input),
   vegmap: async (input) => (await import("../lab/hero/veg/vegmap.js")).readMaps(input),

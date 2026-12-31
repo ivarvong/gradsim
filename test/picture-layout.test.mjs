@@ -61,3 +61,19 @@ test("a phone on its side: the thumb's controls stand clear of the dials", { ski
     }
   }
 });
+
+test("the picture check looks for the dials where the pilot's head has them, as the page's camera draws them", { skip: !nodeModule.registerHooks }, async () => {
+  const { describe } = await import("../tools/picture/page.js"), { applyHead } = await import("../web/feel.js"), { EYE } = await import("../web/aircraft/c172-geometry.js"), { onPanel } = await import("../web/aircraft/c172-cabin.js");
+  const { ALL_INSTRUMENTS, PANEL } = await import("../web/lab/hero/aircraft/c172/cockpit/panel-layout.js"), W = 440, H = 796, head = { x: 0.004, y: -0.003, z: -0.0053, pitch: 0.0019, roll: 0.011 };
+  const body = { eye: Float64Array.from(EYE), fwd: new Float64Array([1, 0, 0]), right: new Float64Array([0, 1, 0]), down: new Float64Array([0, 0, 1]) };
+  const at = (cam, F, cy, p) => { const v = p.map((c, i) => c - cam.eye[i]), dot = (a) => v[0] * a[0] + v[1] * a[1] + v[2] * a[2]; return [W / 2 + F * dot(cam.right) / dot(cam.fwd), cy + F * dot(cam.down) / dot(cam.fwd)]; };
+  for (const h of [null, head]) {
+    const d = describe(null, { W, H, head: h }), cam = { eye: Float64Array.from(EYE), fwd: Float64Array.from(body.fwd), right: Float64Array.from(body.right), down: Float64Array.from(body.down) };
+    if (h) applyHead(cam, body, h);
+    for (const [name, bl, wl, r] of ALL_INSTRUMENTS.filter(([name]) => d.faces.some((f) => f.name === name))) {
+      // The top of the ring, 3 mm proud of its panel (page.js).
+      const want = at(cam, d.F, d.cy, onPanel(bl, wl + r * Math.cos(PANEL.lean), 3 / 25.4)), got = d.faces.find((f) => f.name === name).outline[0];
+      assert.ok(Math.hypot(got[0] - want[0], got[1] - want[1]) < 0.02, `${name}: ${got} is not ${want}`);
+    }
+  }
+});

@@ -17,7 +17,9 @@ import { clipGrid, drawGrid } from "../clip-grid.js";
 import { shader, tex, fullscreenPipeline, renderPipeline } from "../gpu.js";
 import { FRAME_WGSL, ATMOS_WGSL, BRDF_WGSL, CLOUD_WGSL } from "../shaders/common.js";
 import { SHADOW_WGSL } from "../lighting.js";
-import { attachWater, buildWaterField, windField, uploadWaterField, WATER_TYPES } from "./water-data.js";
+import { attachWater, buildWaterField, windField, windFieldBeside, uploadWaterField, WATER_TYPES } from "./water-data.js";
+import { prepareAsset } from "../../../gfx/jobs.js";
+import { turns } from "../../../gfx/turns.js";
 import { createWaves, coxMunk, LUT, N as WAVE_N } from "./water-waves.js";
 
 const CLIP_LEVELS = 12, MAX_WAKES = 8;
@@ -634,8 +636,20 @@ export default async function water(ctx, shared, prepared = null) {
   // ---- 2. waves ----------------------------------------------------------------------------------------------------
   const waves = await createWaves(gpu);
   let seaKey = "";
-  const setSea = () => { const U = env.wind.speed, key = (Math.round(U * 4) / 4).toFixed(2); if (key === seaKey) return; seaKey = key; waves.setWind(U, prepared?.sea0); };
-  setSea();
+  const seaOf = (U) => (Math.round(U * 4) / 4).toFixed(2), leeOf = (dir) => Math.round(dir / 6);
+  seaKey = seaOf(env.wind.speed); waves.setWind(env.wind.speed, prepared?.sea0);
+  // The wind has changed: another sea, and the lee and the fetch move. At a computer's size that is 0.6 s of work, so a worker
+  // makes the sea and the rest is done a few milliseconds a frame, beside the flight (settled() says when it is through).
+  let drawn = null, following = null;
+  const turn = turns(() => new Promise((r) => { drawn = r; }), 4);
+  const changed = () => seaOf(env.wind.speed) !== seaKey || leeOf(env.wind.dir) !== windKey;
+  const follow = async () => {
+    while (changed()) {
+      const { speed, dir } = env.wind;
+      if (seaOf(speed) !== seaKey) { const sea = await prepareAsset("sea", speed); waves.setWind(speed, sea); seaKey = seaOf(speed); }
+      if (leeOf(dir) !== windKey) { wind = await windFieldBeside(turn, field, world, dir); await ftex.setWind(wind, turn); windKey = leeOf(dir); stats.windMs = wind.ms; }
+    }
+  };
 
   // ---- 3. the surface pass -------------------------------------------------------------------------------------------
   const CN = num("wn", high ? 96 : 128), S0 = num("ws", high ? 0.75 : 0.5), side = 2 * CN + 1;
@@ -697,6 +711,7 @@ export default async function water(ctx, shared, prepared = null) {
   let time = 0;
   return {
     stats, field, waves, WGSL,
+    settled: () => !following && !changed(),
     setTargets({ g, hdrView, w, h }) {
       const old = Tg;
       const scene = tex(gpu, "water scene", "rgba16float", w, h, "rs"), own = tex(gpu, "water depth", "depth32float", w, h, "r");
@@ -718,10 +733,8 @@ export default async function water(ctx, shared, prepared = null) {
     },
     update(st) {
       time = st.S?.time ?? 0;
-      setSea();
-      // The lee moves when the wind turns.
-      const key = Math.round(env.wind.dir / 6);
-      if (key !== windKey) { windKey = key; wind = windField(field, world, env.wind.dir); ftex.setWind(wind); stats.windMs = wind.ms; }
+      drawn?.(); drawn = null;
+      if (!following && changed()) following = follow().catch((e) => { console.warn("the water did not follow the wind:", e); seaKey = seaOf(env.wind.speed); windKey = leeOf(env.wind.dir); }).finally(() => { following = null; });
       const sp = waves.spec, eye = st.cam.eye, wt = env.windTo, perp = [-wt[1], wt[0]];
       WU.set([wt[0], wt[1], env.wind.speed, env.wind.gust], 16);
       WU.set([time, env.tide ?? num("tide", 0), waves.chop, Math.min(1, env.rain ?? num("rain", 0))], 20);

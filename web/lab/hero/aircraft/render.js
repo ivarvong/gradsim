@@ -21,6 +21,7 @@ import { X, Y } from "./c172/lines.js";
 import { PANEL, IN } from "../../../aircraft/c172-geometry.js";
 import { bakeOcclusion } from "./gpu-ao.js";
 import { packVertices, VERT_BYTES } from "./geom/pack.js";
+import { breathe } from "../../../gfx/turns.js";
 
 const MAX_MATERIALS = 160, MAX_CHARTS = 64;
 export const KIND = { plain: 0, paint: 1, metal: 2, glass: 3, emissive: 4, art: 5, cavity: 6, trim: 7 };
@@ -961,11 +962,11 @@ struct S { vp: mat4x4f, toBody: mat4x4f }
   // A part `only: "cockpit"` (the SR-71's: sr71/cockpit.js) belongs to no tier: it is drawn in the cockpit view over
   // whichever tier the airframe is at, and nowhere else. `only: "outside"` is the reverse.
   const COCKPIT = -1;
-  const partsOf = (m, t) => m.parts.map((p) => ({ ...p, tier: p.only === "cockpit" ? COCKPIT : t })).map((p) => {
+  const upload = (p, t) => {
     const raw = p.packed ?? packVertices(p.positions, p.normals, p.uvs, p.ids), n = p.verts ?? p.positions.length / 3;
-    return { ...p, positions: null, normals: null, uvs: null, ids: null, indices: null, packed: null, verts: n, vb: mk(new Uint8Array(raw), GPUBufferUsage.VERTEX | GPUBufferUsage.STORAGE), ib: mk(p.indices, GPUBufferUsage.INDEX), count: p.indices.length };
-  });
-  const parts = tiers.flatMap(partsOf);
+    return { ...p, tier: p.only === "cockpit" ? COCKPIT : t, positions: null, normals: null, uvs: null, ids: null, indices: null, packed: null, verts: n, vb: mk(new Uint8Array(raw), GPUBufferUsage.VERTEX | GPUBufferUsage.STORAGE), ib: mk(p.indices, GPUBufferUsage.INDEX), count: p.indices.length };
+  };
+  const parts = tiers.flatMap((m, t) => m.parts.map((p) => upload(p, t)));
   // The propeller disc: a unit disc in the local yz plane.
   const SEG = 64, dp = new Float32Array((SEG + 2) * 3), dn = new Float32Array((SEG + 2) * 3), di = new Uint32Array(SEG * 3);
   for (let k = 0; k <= SEG; k++) { const a = k / SEG * 2 * Math.PI; dp.set([0, Math.cos(a), Math.sin(a)], (k + 1) * 3); dn.set([1, 0, 0], (k + 1) * 3); }
@@ -1125,9 +1126,11 @@ struct S { vp: mat4x4f, toBody: mat4x4f }
     return t;
   };
   /** Tiers made after the aircraft was first drawn, between two frames; until then the top one stands for them at any distance. */
-  function addTiers(lods) {
+  async function addTiers(lods, turn) {
+    const made = [];   // uploaded a few parts a frame, and drawn from when they are all there
+    for (const [k, m] of lods.entries()) for (const p of m.parts) { made.push(upload(p, tiers.length + k)); await breathe(turn); }
     const was = pbuf; model.lods = lods;
-    lods.forEach((m) => { tiers.push(m); parts.push(...partsOf(m, tiers.length - 1)); });
+    tiers.push(...lods); parts.push(...made);
     makeSlots(); bindSlots(); order = largestFirst(); ghost = null;
     was.destroy();
   }
@@ -1150,7 +1153,7 @@ struct S { vp: mat4x4f, toBody: mat4x4f }
   return {
     parts: parts.filter((p) => p.tier === 0),
     /** What a `late` start left for after the first picture: the smaller tiers (model.lodsLater, index.js), then the occlusion of all. */
-    async finish() { const lods = await model.lodsLater; if (lods) addTiers(lods); await bakeNow(); },
+    async finish(turn) { const lods = await model.lodsLater; if (lods) await addTiers(lods, turn); await bakeNow(); },
     /** The LOD state: { tier, from, fade, tiers }. */
     lod: () => ({ tier: tierCur, from: tierFrom, fade: fadeT, tiers: tiers.length }),
     /** The cockpit's art atlas (a canvas), or null. */

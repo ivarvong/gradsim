@@ -18,6 +18,7 @@ test("the flight begins on Fly while the world is still arriving, and goes on wh
   assert.ok(seen.draws >= 30, "no picture before the world is in");
   assert.equal(sim, null, "window.sim is for a finished world: a check would have measured a loading page");
   assert.equal(seen.vehicle.snapshot.tick, 0, "the briefing is up: nothing is flown behind it");
+  assert.deepEqual(seen.options.page.wind, seen.vehicle.wind.surface, "the scenery is made for the wind that is flown: made for another, it is made twice");
   assert.equal(slice(), 24, "nobody flies: the parts may take longer pieces of a frame");
   page.press("Enter");   // Fly, on the briefing
   page.keyDown("KeyW"); page.fly(2); page.keyUp("KeyW");
