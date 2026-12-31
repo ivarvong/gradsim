@@ -9,7 +9,7 @@
 // and the next one, each an instance of a modelled specimen (specimen.js). The march evaluates those; the smooth
 // fields are the far field's stand-in bodies and the bounds everything is skipped by.
 import { FIT } from "../fit.js";
-import { fullscreenPipeline, shader } from "../gpu.js";
+import { computePipeline, fullscreenPipeline, shader } from "../gpu.js";
 import { KINDS, SLOT_BASE, SLOT_COUNT } from "./specimen.js";
 
 export const SDF_M = 8192;
@@ -46,13 +46,12 @@ export function shellThickness(s) {
   return Math.max(t, s.deck > 0.001 ? s.deckBase + s.deckThick + 250 - s.base : 0, 700);
 }
 
-const GEN_FS = /* wgsl */`
-struct Gen { rect: vec4f, a: vec4f, b: vec4f, c: vec4f, d: vec4f, e: vec4f }   // rect: x0, z0 (advected m), texel m, supersamples
+const GEN_U = /* wgsl */`
+struct Gen { rect: vec4f, a: vec4f, b: vec4f, c: vec4f, d: vec4f, e: vec4f, t: array<vec4i, 4> }   // rect: x0, z0 (advected m), texel m, supersamples
 @group(0) @binding(0) var<uniform> G: Gen;                // a: cover, growth, towers, deck; b: shell thickness m, seed, variability, sdf scale; c: unit downwind direction (xz), cluster the core's thermals (1, WIP), 0
 // d, e: the core's thermals (web/wx/thermals.js) when the air has them: d = (1 on, cell m, i0, j0: the first cell of
 // thT, north and east indices), e = (x, z of the core's frame origin in the advected frame, thT size, cloud depth m).
-// thT texel (j - j0, i - i0): the updraft's centre in the advected frame (x, z), its strength (0: no cloud), and 0.
-@group(0) @binding(1) var thT: texture_2d<f32>;
+// t: each population's part of the table of clouds: its first cell, how many cells a row holds, and where it starts.
 const SDF_M: f32 = ${SDF_M}.0;
 fn hashU(x0: u32) -> u32 { var x = x0; x ^= x >> 16u; x *= 0x7feb352du; x ^= x >> 15u; x *= 0x846ca68bu; x ^= x >> 16u; return x; }
 fn h2(c: vec2i, seed: u32) -> vec4f {
@@ -71,6 +70,20 @@ fn wor2(p: vec2f, seed: u32) -> f32 {
   for (var y = -1; y <= 1; y++) { for (var x = -1; x <= 1; x++) { let o = vec2i(x, y); let q = vec2f(o) + h2(i + o, seed).xy - f; d = min(d, dot(q, q)); } }
   return 1.0 - clamp(sqrt(d), 0.0, 1.0);
 }
+fn sat(x: f32) -> f32 { return clamp(x, 0.0, 1.0); }
+fn cellOf(s: i32) -> f32 { return select(select(select(9500.0, 5600.0, s == 2), 2700.0, s == 1), 800.0, s == 0); }
+`;
+
+/**
+ * The clouds, worked out once: which cell of each population holds one, and where. A texel of the map looks at the 100 cells about
+ * it, and its neighbours at the same ones: working a cell out for every look (20 noise fields) was nearly all of the map's
+ * cost, 2 s and more of one job on a slow chip, which a phone's system ends (docs/lost-graphics.md). One entry a cell: centre xz
+ * (advected m) and column radius, 0 for none.
+ */
+const PLACE_CS = GEN_U + /* wgsl */`
+// thT texel (j - j0, i - i0): the updraft's centre in the advected frame (x, z), its strength (0: no cloud), and 0.
+@group(0) @binding(1) var thT: texture_2d<f32>;
+@group(0) @binding(2) var<storage, read_write> out: array<vec4f>;
 /** Regional (mesoscale) modulation of how much grows where, 0..2 with mean about 1. */
 fn regional(c: vec2f, seed: u32) -> f32 {
   let r = fbm2(c / 55000.0 + 3.7, seed + 900u) * 0.6 + fbm2(c / 17000.0 + 9.1, seed + 950u) * 0.4;
@@ -111,17 +124,12 @@ fn ownThermals(c: vec2f, seed: u32) -> f32 {
   let act = fbm2(c / 6500.0 + 2.9, seed + 1220u);
   return sat((t - 0.36) * 2.4) * smoothstep(0.3, 0.6, act);
 }
-fn sat(x: f32) -> f32 { return clamp(x, 0.0, 1.0); }
 /** The core's updraft in thermal cell (north i, east j): centre (advected x, z), strength; strength 0 outside thT. */
 fn thermalCell(i: i32, j: i32) -> vec4f {
   let n = i32(G.e.z); let k = vec2i(j - i32(G.d.w), i - i32(G.d.z));
   if (any(k < vec2i(0)) || any(k >= vec2i(n))) { return vec4f(0.0); }
   return textureLoad(thT, k, 0);
 }
-struct Scan { fld: vec4f, a: vec4f, b: vec4f, o: f32 }
-/** One cloud as the instance maps hold it: offset of its centre from the texel's (m), column radius (m, 0: none),
- *  and slot * 256 + rotation (sixteenths of a turn) * 16 + vertical scale index (scale = 0.55 + 0.05 * index). */
-fn cellOf(s: i32) -> f32 { return select(select(select(9500.0, 5600.0, s == 2), 2700.0, s == 1), 800.0, s == 0); }
 /** Population s's cloud in cell id, if there is one: centre xz (advected m), column radius (0: none). Its column
  *  stays inside its cell (the radius is capped by the jitter), so two clouds of one population never overlap. */
 fn cand(s: i32, id: vec2i) -> vec3f {
@@ -156,6 +164,53 @@ fn cand(s: i32, id: vec2i) -> vec3f {
   R = min(R, cell * (select(0.62, 0.86, s == 1) - max(abs(off.x), abs(off.y))));
   return vec3f(c, R);
 }
+/** Its cloud, or none where it would stand in a bigger one. */
+fn cloudOf(s: i32, at: vec2i) -> vec3f {
+  let seed = u32(G.b.y); let cover = G.a.x; let id = at;
+  // With the core's thermals the humilis are its cumulus (one over each living updraft, thermals.js cumulus()),
+  // thinned by the cover asked for, on its cells; their own hashes otherwise.
+  var cd: vec3f;
+  if (s == 0 && G.d.x > 0.5) {
+    let u = thermalCell(id.y, id.x);
+    let rh = h2(id, seed + 4321u);
+    // (Judgement: the cloud's column radius a quarter to a third of the cell, as the strength; Allen's updraft
+    // radius at 0.9 z_i, which thermals.js gives, is the lift's core, narrower than the cloud on it.)
+    // Which updrafts carry a cloud (r47's field, one cloud on every updraft, was even as a lattice; a real field
+    // clusters into streets and patches with clear gaps): a deterministic rule, the clouds' own street and
+    // thermal fields (regional(), ownThermals()) at the updraft, scaling the chance a living updraft makes a
+    // cloud from cover x 2.5 (mean about that) between none in a gap and all in a cluster.
+    let cl = select(1.0, mix(1.0, regional(u.xy, seed), G.b.z) * (0.15 + 2.2 * ownThermals(u.xy, seed)), G.c.z > 0.5);   // state.cluster (WIP, default off)
+    cd = select(vec3f(0.0), vec3f(u.xy, G.d.y * mix(0.2, 0.33, sat(u.z / 1.4))), u.z > 0.05 && rh.x < sat(cover * 2.5 * cl));
+  } else { cd = cand(s, id); }
+  let R = cd.z; let c = cd.xy;
+  if (R <= 0.0) { return vec3f(0.0); }
+  // No overlaps, so a texel never needs more than the two instances its maps hold (r33's curtains were the third
+  // cloud dropped there): a smaller cloud whose column meets a bigger population's cloud is not placed. The bigger
+  // one's column lies inside its own cell (cand), so only the cell c falls in can hold it.
+  // (The small ones may hang on one bigger cloud, as scraps do; the two the maps hold are then that cloud and the scrap.)
+  var hit = false;
+  for (var s2 = s + 1; s2 < 4; s2++) {
+    let o = cand(s2, vec2i(floor(c / cellOf(s2))));
+    if (o.z > 0.0 && length(c - o.xy) < 0.85 * (R + o.z)) { hit = s2 > 1 || R > 0.3 * o.z; }
+  }
+  return select(cd, vec3f(0.0), hit);
+}
+@compute @workgroup_size(64) fn place(@builtin(global_invocation_id) g: vec3u) {
+  let n = i32(g.x);
+  if (g.x >= arrayLength(&out)) { return; }
+  var s = 0;
+  while (s < 3 && n >= G.t[s + 1].w) { s++; }
+  let k = n - G.t[s].w; let w = G.t[s].z;
+  out[g.x] = vec4f(cloudOf(s, G.t[s].xy + vec2i(k % w, k / w)), 0.0);
+}`;
+
+const GEN_FS = GEN_U + /* wgsl */`
+@group(0) @binding(1) var<storage, read> clouds: array<vec4f>;
+/** a, b: a cloud as the instance maps hold it: offset of its centre from the texel's (m), column radius (m, 0: none),
+ *  and slot * 256 + rotation (sixteenths of a turn) * 16 + vertical scale index (scale = 0.55 + 0.05 * index). */
+struct Scan { fld: vec4f, a: vec4f, b: vec4f, o: f32 }
+/** Population s's cloud in cell id, as PLACE_CS left it. */
+fn placed(s: i32, id: vec2i) -> vec3f { let t = G.t[s]; let c = id - t.xy; return clouds[t.w + c.y * t.z + c.x].xyz; }
 fn scan(q: vec2f) -> Scan {
   let seed = u32(G.b.y);
   let cover = G.a.x; let growth = G.a.y; let towers = G.a.z; let shell = G.b.x;
@@ -181,33 +236,11 @@ fn scan(q: vec2f) -> Scan {
     let ce = vec2i(floor(vec2f(q.x - G.e.x, G.e.y - q.y) / G.d.y));
     for (var y = -2; y <= 2; y++) { for (var x = -2; x <= 2; x++) {
       var id = gi + vec2i(x, y);
-      var cd = cand(s, id);
-      if (thm) {
-        id = vec2i(ce.x + x, ce.y + y);
-        let u = thermalCell(id.y, id.x);
-        let rh = h2(id, seed + 4321u);
-        // (Judgement: the cloud's column radius a quarter to a third of the cell, as the strength; Allen's updraft
-        // radius at 0.9 z_i, which thermals.js gives, is the lift's core, narrower than the cloud on it.)
-        // Which updrafts carry a cloud (r47's field, one cloud on every updraft, was even as a lattice; a real field
-        // clusters into streets and patches with clear gaps): a deterministic rule, the clouds' own street and
-        // thermal fields (regional(), ownThermals()) at the updraft, scaling the chance a living updraft makes a
-        // cloud from cover x 2.5 (mean about that) between none in a gap and all in a cluster.
-        let cl = select(1.0, mix(1.0, regional(u.xy, seed), G.b.z) * (0.15 + 2.2 * ownThermals(u.xy, seed)), G.c.z > 0.5);   // state.cluster (WIP, default off)
-        cd = select(vec3f(0.0), vec3f(u.xy, G.d.y * mix(0.2, 0.33, sat(u.z / 1.4))), u.z > 0.05 && rh.x < sat(cover * 2.5 * cl));
-      }
+      if (thm) { id = ce + vec2i(x, y); }
+      let cd = placed(s, id);
       var R = cd.z;
       if (R <= 0.0) { continue; }
       let c = cd.xy;
-      // No overlaps, so a texel never needs more than the two instances its maps hold (r33's curtains were the third
-      // cloud dropped there): a smaller cloud whose column meets a bigger population's cloud is not placed. The bigger
-      // one's column lies inside its own cell (cand), so only the cell c falls in can hold it.
-      // (The small ones may hang on one bigger cloud, as scraps do; the two the maps hold are then that cloud and the scrap.)
-      var hit = false;
-      for (var s2 = s + 1; s2 < 4; s2++) {
-        let o = cand(s2, vec2i(floor(c / cellOf(s2))));
-        if (o.z > 0.0 && length(c - o.xy) < 0.85 * (R + o.z)) { hit = s2 > 1 || R > 0.3 * o.z; }
-      }
-      if (hit) { continue; }
       let r2 = h2(id, seed + u32(s) * 977u + 331u);
       R = max(floor(R / 8.0), 1.0) * 8.0;             // 8 m steps: R / 8 * 4 + the slot's high bits fits f16's exact integers
       // Vertical development: the specimen's own proportions, stretched by the day's growth, kept inside the shell.
@@ -370,7 +403,7 @@ fn aboveTops(q: vec2f, v: vec2f, hr: f32, fall: f32) -> f32 {
 }
 `;
 
-export const WGSL = { gen: GEN_FS, tops: TOPS_CS };
+export const WGSL = { place: PLACE_CS, gen: GEN_FS, tops: TOPS_CS };
 
 // A snapped map translates by an integer number of texels. The retained
 // rectangle has exactly the same world sample positions, even for the
@@ -385,12 +418,30 @@ export function weatherScroll(n, dx, dz) {
   return { src: [x + dx, z + dz], dst: [x, z], size: [w, h], strips };
 }
 
-/** A whole map of n texels a side, level k, cut into bands [x, y, w, h] of about BAND looks at the sky each (level k averages (k + 1)^2 and one more). Pure. */
-export const BAND = 400000;
-export function mapBands(n, k) {
-  const looks = n * (k === 0 ? 1 : (k + 1) ** 2 + 1), rows = Math.max(1, Math.floor(BAND / looks)), out = [];
-  for (let y = 0; y < n; y += rows) out.push([0, y, n, Math.min(rows, n - y)]);
-  return out;
+/** The table of clouds that `area` [x, y, w, h] (texels) of a map needs: for each population its first cell, a row's cells and where it starts, and the cells in all. Pure. */
+export const CELL = [800, 2700, 5600, 9500];
+export function cloudTable([x0, z0, , texel], [x, y, w, h], d = [0], e = [0, 0]) {
+  const lo = [x0 + x * texel, z0 + y * texel], hi = [lo[0] + w * texel, lo[1] + h * texel], t = [];
+  let cells = 0;
+  for (let s = 0; s < 4; s++) {
+    // Two cells about a look (GEN_FS scan), and one for the last bits of its arithmetic.
+    const own = s === 0 && d[0] > 0.5, c = own ? d[1] : CELL[s], at = (v) => Math.floor(v / c);
+    const [ax, bx, az, bz] = own ? [at(lo[0] - e[0]), at(hi[0] - e[0]), at(e[1] - hi[1]), at(e[1] - lo[1])] : [at(lo[0]), at(hi[0]), at(lo[1]), at(hi[1])];
+    const row = bx - ax + 7;
+    t.push(ax - 3, az - 3, row, cells); cells += row * (bz - az + 7);
+  }
+  return { t, cells };
+}
+/**
+ * A whole map of n texels a side cut into bands [x, y, w, h], each a job of its own for the chip: no more than `LOOKS` looks at the sky and
+ * `CELLS` cells of the table. `looks`: a texel's (level k averages (k + 1)^2 and one more). Pure.
+ */
+const LOOKS = 1e6, CELLS = 5e5;
+export function mapBands(rect, n, k, d, e) {
+  const looks = n * (k === 0 ? 1 : (k + 1) ** 2 + 1);
+  let rows = n;
+  while (rows > 1 && (rows * looks > LOOKS || cloudTable(rect, [0, 0, n, rows], d, e).cells > CELLS)) rows >>= 1;
+  return Array.from({ length: Math.ceil(n / rows) }, (_, i) => [0, i * rows, n, rows]);
 }
 
 /** The clipmap. update(camAdvXZ, altitude, state) redraws what moved; rects() gives each level's x0, z0, 1/extent. */
@@ -420,11 +471,20 @@ export async function createWeatherMap(gpu) {
   }
   const instViews = [instA, instB, instC].map((t) => [0, 1, 2].map((k) => t.createView({ dimension: "2d", baseArrayLayer: k, arrayLayerCount: 1 })));
   const pipe = await fullscreenPipeline(gpu, "cloud weather", GEN_FS, ["rgba16float", "rgba16float", "rgba16float", "r16float"]);
-  const bufs = [0, 1, 2].map(() => device.createBuffer({ size: 96, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST }));
+  const bufs = [0, 1, 2].map(() => device.createBuffer({ size: 160, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST }));
   // The core's thermals around the camera (setThermals), TH_N x TH_N cells.
   const TH_N = 128;
   const thTex = device.createTexture({ label: "cloud thermals", format: "rgba32float", size: [TH_N, TH_N], usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST });
-  const groups = bufs.map((b) => device.createBindGroup({ layout: pipe.getBindGroupLayout(0), entries: [{ binding: 0, resource: { buffer: b } }, { binding: 1, resource: thTex.createView() }] }));
+  const placePipe = await computePipeline(device, { label: "cloud places", layout: "auto", compute: { module: await shader(gpu, "cloud places", PLACE_CS), entryPoint: "place" } });
+  // The table of clouds: a small one is kept (the strips of a flight), a whole map's goes when the map is made.
+  const KEPT = 1 << 20;
+  let table = null, placeGroups, groups;
+  function room(bytes) {
+    if (table && table.size >= bytes) return;
+    table?.destroy(); table = device.createBuffer({ label: "cloud table", size: Math.max(KEPT, bytes), usage: GPUBufferUsage.STORAGE });
+    placeGroups = bufs.map((b) => device.createBindGroup({ layout: placePipe.getBindGroupLayout(0), entries: [{ binding: 0, resource: { buffer: b } }, { binding: 1, resource: thTex.createView() }, { binding: 2, resource: { buffer: table } }] }));
+    groups = bufs.map((b) => device.createBindGroup({ layout: pipe.getBindGroupLayout(0), entries: [{ binding: 0, resource: { buffer: b } }, { binding: 1, resource: { buffer: table } }] }));
+  }
   const tops = device.createTexture({ label: "cloud tops", format: "r32float", size: [N / 16, N / 16, 3], mipLevelCount: 4, usage: GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.TEXTURE_BINDING });
   const topsModule = await shader(gpu, "cloud tops", TOPS_CS);
   const topsPipes = [16, 128].map((block) => device.createComputePipeline({ label: "cloud tops " + block, layout: "auto", compute: { module: topsModule, entryPoint: "tops", constants: { block } } }));
@@ -441,7 +501,6 @@ export async function createWeatherMap(gpu) {
       const k0 = alt < 6000 ? 0 : alt < 14000 ? 1 : 2;
       const to = (s.wind[0] + 180) * Math.PI / 180, wd = [Math.sin(to), -Math.cos(to)];
       const stateKey = [s.cover, s.growth, s.towers, s.deck, s.seed, s.variability, shell, k0, s.wind[0], th.key, s.cluster ?? 0].join();
-      let enc = null;
       for (let k = 0; k < 3; k++) {
         const texel = 32 * 2 ** k0 * 8 ** k * (N / WX_N[k]), n = WX_N[k], snap = texel * 16;
         const cx = Math.round(cam[0] / snap) * snap, cz = Math.round(cam[1] / snap) * snap;
@@ -452,35 +511,33 @@ export async function createWeatherMap(gpu) {
           : null;
         if (move && !move.strips.length) continue;
         key[k] = stateKey; redraws++;
-        device.queue.writeBuffer(bufs[k], 0, new Float32Array([rect[k][0], rect[k][1], texel, k === 0 ? 1 : k === 1 ? 2 : 3,
-          s.cover, s.growth, s.towers, s.deck, shell, s.seed, s.variability, 0, wd[0], wd[1], s.cluster ?? 0, 0, ...th.d, ...th.e]));
+        const gen = [rect[k][0], rect[k][1], texel, k === 0 ? 1 : k === 1 ? 2 : 3,
+          s.cover, s.growth, s.towers, s.deck, shell, s.seed, s.variability, 0, wd[0], wd[1], s.cluster ?? 0, 0, ...th.d, ...th.e];
         const targets = [layerViews[k], ...instViews.map(views => views[k])];
         const w = prof?.writes("weather" + k);   // one clock over the map and its tops
-        // A whole map is the work of many frames (each texel looks at 100 cells, some of them ten times over): it goes to the
-        // chip a band at a time, each on its own. As one job it ended the graphics in Safari on a slow chip (docs/lost-graphics.md).
-        const bands = move ? [move.strips] : mapBands(n, k).map((b) => [b]);
-        bands.forEach((strips, i) => {
-          const last = i === bands.length - 1;
-          enc ??= device.createCommandEncoder();
-          if (move) scroll(enc, k, move);
-          const pass = enc.beginRenderPass({ label: "weather " + k, timestampWrites: w && i === 0 ? { querySet: w.querySet, beginningOfPassWriteIndex: w.beginningOfPassWriteIndex } : undefined,
-            colorAttachments: targets.map(view => ({ view, loadOp: move || i ? "load" : "clear", storeOp: "store" })) });
-          pass.setViewport(0, 0, n, n, 0, 1);
-          pass.setPipeline(pipe); pass.setBindGroup(0, groups[k]);
-          for (const strip of strips) {
-            pass.setScissorRect(...strip);
-            pass.draw(3);
-          }
-          pass.end();
-          if (last) {
+        // Each part is a job of its own, a whole map one of bands: as one it ended the graphics in Safari on a slow chip (docs/lost-graphics.md).
+        const areas = move ? move.strips : mapBands(rect[k], n, k, th.d, th.e);
+        room(16 * Math.max(...areas.map((a) => cloudTable(rect[k], a, th.d, th.e).cells)));
+        areas.forEach((area, i) => {
+          const { t, cells } = cloudTable(rect[k], area, th.d, th.e), u = new ArrayBuffer(160);
+          new Float32Array(u).set(gen); new Int32Array(u).set(t, 24);
+          device.queue.writeBuffer(bufs[k], 0, u);
+          const enc = device.createCommandEncoder();
+          if (move && i === 0) scroll(enc, k, move);
+          const pp = enc.beginComputePass({ label: "cloud places", timestampWrites: w && i === 0 ? { querySet: w.querySet, beginningOfPassWriteIndex: w.beginningOfPassWriteIndex } : undefined });
+          pp.setPipeline(placePipe); pp.setBindGroup(0, placeGroups[k]); pp.dispatchWorkgroups(Math.ceil(cells / 64)); pp.end();
+          const pass = enc.beginRenderPass({ label: "weather " + k, colorAttachments: targets.map(view => ({ view, loadOp: move || i ? "load" : "clear", storeOp: "store" })) });
+          pass.setViewport(0, 0, n, n, 0, 1); pass.setScissorRect(...area);
+          pass.setPipeline(pipe); pass.setBindGroup(0, groups[k]); pass.draw(3); pass.end();
+          if (i === areas.length - 1) {
             const cp = enc.beginComputePass({ label: "cloud tops", timestampWrites: w && { querySet: w.querySet, endOfPassWriteIndex: w.endOfPassWriteIndex } });
             topsPipes.forEach((p, m) => { cp.setPipeline(p); cp.setBindGroup(0, topsGroups[m][k]); const g = Math.ceil(N / 16 / 8 ** m / 8); cp.dispatchWorkgroups(g, g); });
             cp.end();
           }
-          if (!move) { device.queue.submit([enc.finish()]); enc = null; }
+          device.queue.submit([enc.finish()]);
         });
       }
-      if (enc) device.queue.submit([enc.finish()]);
+      if (table?.size > KEPT) { table.destroy(); table = null; }   // what is submitted keeps it until it is done
     },
     rects: () => rect, redraws: () => redraws, TH_N,
     /** The core's updrafts (index.js from web/wx/thermals.js): cells i0.., j0.. (north, east), TH_N x TH_N texels of
