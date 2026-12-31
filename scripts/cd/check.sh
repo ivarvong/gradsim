@@ -31,7 +31,7 @@ case "${1:?which part}" in
     for f in smoke c172-circuit sr71-takeoff sr71-cruise; do said="$(core/target/release/replay "out/$f.simlog" web/world/*.simtile.bin)"; echo "$f: $said"; [[ "$said" == *" MATCH"* ]] || exit 1; done
     node test/checkride/native.mjs core/target/release/simrun out/checkride web/world/*.simtile.bin ;;
   graphics)   # needs GPU_NODE (scripts/webgpu-node/host.mjs) and Mesa's software chip
-    for a in "memory c172 phone" "memory sr71 phone" "memory c172 laptop" "memory sr71 laptop" "picture c172 phone" "picture sr71 laptop"; do node --expose-gc scripts/cd/graphics.mjs $a | grep -E "^(memory|picture|FAULT) "; done ;;
+    for a in "memory c172 phone" "memory sr71 phone" "memory c172 laptop" "memory sr71 laptop" "picture c172 phone" "picture c172 laptop" "picture sr71 laptop"; do node --expose-gc scripts/cd/graphics.mjs $a | grep -E "^(memory|picture|FAULT) "; done ;;
   site)       # .cloudflare/output/v1, and what Cloudflare's own command line says of it without an account
     node scripts/build.mjs; npx --no-install cf workers versions create --prebuilt --dry-run ;;
   *) echo "no part called $1"; exit 2 ;;

@@ -29,7 +29,7 @@ can't be undone by going back, so it is released by hand (docs/deploy.md). Route
 | core-bytes, programs | `web/sim.wasm` and `web/programs/` are what their sources build. The core has been built on x86-64 Linux since December 24, 2026; a Mac builds the same code to other bytes, so commit the core that Linux builds |
 | replays | flights flown in WebAssembly, replayed natively to the bit; the checkride's score |
 | graphics | the real page on a software chip: graphics memory at its limits, no WebGPU error, and a cockpit by day that isn't dark |
-| browser | the built site in Chrome on GitHub's Mac (`ship_smoke.py`): every page opens and draws |
+| browser | the built site in Chrome on GitHub's Mac (`ship_smoke.py`): every page opens and draws, at a phone's size too; all but the Cessna at a computer's |
 
 `./check.sh` is the whole gate on one computer. A step that changes there changes in `scripts/cd/check.sh`.
 
@@ -42,6 +42,9 @@ In their place:
   (docs/frame-slo.md) stay a gate to run by hand before a change to the renderer reaches `main`. After it, what visitors'
   frames took (`scripts/telemetry.sh burn`).
 - **Memory:** the page's own count, which matches the Mac's.
+- **The Cessna at a computer's size in Chrome:** GitHub's Mac is a virtual machine with 7 GB, and loses its graphics chip while
+  that airplane loads. The version that was live on December 31, 2026 does the same there, and a real Mac opens both. So the
+  browser opens it at a phone's size, and the software chip draws it at a computer's. `ship_smoke.py` on a real Mac opens all.
 - **A black picture:** the software-drawn cockpit. It catches a shader or a table that is wrong everywhere, not a chip or a
   browser that drops work.
 
