@@ -360,13 +360,15 @@ struct Out { @location(0) color: vec4f }
   let localVis = sat(ao / max(aw, 1e-6));
   ao = localVis * bakedAo;
   let cabin = matId == ${MAT.cabin};
-  var contact = 1.0;
+  var contact = 1.0; var share = 1.0;
   if (cabin) {
     // The static horizon and the screen-space horizon see many of the
     // same edges. Use the larger obstruction, never multiply them twice.
     let ink = param > 0.75;
     let fixedVis = select(1.0 - 2.0 * param, 1.0, ink);
     contact = min(fixedVis, localVis);
+    // A print says how much of the cabin's light reaches its place (aircraft/render.js panelLight), 1 where nobody measured it.
+    share = select(1.0, sat((param - 0.76) / 0.24), ink);
     param = select(0.0, 1.0, ink);
   }
 
@@ -434,8 +436,8 @@ struct Out { @location(0) color: vec4f }
     let access = mix(0.24, 1.0, bakedAo);
     let bounce = Esky * 0.14 + Esun * sat(sun.y) * vec3f(0.105, 0.091, 0.078);
     let indirect = Esky * bakedAo * 0.92 + bounce * access;
-    let dialE = Esky * aoM + (Esky + Esun * sat(sun.y)) * 0.29 * (1.0 - bakedAo);
-    let shade = mix(0.12 + 0.88 * contact, 0.82 + 0.18 * contact, param);
+    let dialE = (Esky * aoM + (Esky + Esun * sat(sun.y)) * 0.29 * (1.0 - bakedAo)) * share;
+    let shade = mix(0.12 + 0.88 * contact, mix(0.55, 0.82, share) + mix(0.45, 0.18, share) * contact, param);
     Lo = diffC / PI * (sunL * nl + mix(indirect, dialE, param) * shade);
   }
   // One bounce from what hides the sky (skyvis.js): the occluded cosine-weighted fraction (1 - V) sees walls of
@@ -503,7 +505,7 @@ struct Out { @location(0) color: vec4f }
   if (matId == ${MAT.cabin} && dist < 2.0) {
     let daylight = smoothstep(100.0, 5000.0, E0.g);
     let level = dot(Lo, vec3f(0.2126, 0.7152, 0.0722)) * F.sunE.w;
-    Lo *= 1.0 + daylight * mix(4.0, 9.0, param) / (1.0 + level * mix(12.0, 25.0, param));
+    Lo *= 1.0 + daylight * mix(4.0, 9.0, param) * mix(0.55, 1.0, share) / (1.0 + level * mix(12.0, 25.0, param));
   }
   // Warm reflected flood lighting on the dial ink and pointers. Limit it at
   // dark adaptation so a lit panel does not wash out the view through the glass.

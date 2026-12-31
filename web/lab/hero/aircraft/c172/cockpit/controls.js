@@ -17,7 +17,7 @@ import { P, S, FLOOR_WL, PANEL_N, PANEL_U, PANEL_R, panelFrame, onPanel, smoothT
 export const MATERIALS = [
   { name: "ctlGrip", baseColor: [0.022, 0.022, 0.024], metallic: 0, roughness: 0.46, coat: 0, kind: "plain", grain: "grip" },
   { name: "ctlYoke", baseColor: [0.022, 0.022, 0.024], metallic: 0, roughness: 0.5, coat: 0, kind: "plain", grain: "pebble" },
-  { name: "ctlEmblem", baseColor: [0.72, 0.72, 0.70], metallic: 1, roughness: 0.34, coat: 0, kind: "metal", grain: "brushed" },
+  { name: "ctlHub", baseColor: [0.030, 0.030, 0.032], metallic: 0, roughness: 0.56, coat: 0, kind: "trim" },   // the wheel's moulded cover: the door panels' pressed grain and knocks, in black
   { name: "ctlKnobBlack", baseColor: [0.02, 0.02, 0.022], metallic: 0, roughness: 0.35, coat: 0, kind: "plain" },
   { name: "ctlKnobRed", baseColor: [0.32, 0.011, 0.007], metallic: 0, roughness: 0.35, coat: 0, kind: "plain" },
   { name: "ctlKnobWhite", baseColor: [0.66, 0.65, 0.60], metallic: 0, roughness: 0.4, coat: 0, kind: "plain" },
@@ -42,25 +42,35 @@ export function generate(model) {
     yoke.tube([L([0, 0, -6.5]), L([0, 0, out - 0.6])], YOKE.shaft * IN * 0.92, { segs: 20, mat: M("chrome"), caps: "none" });
     // The hub: a collar on the shaft and the padded centre.
     yoke.lathe([[0.016, 0], [0.021, 0.003], [0.023, 0.03], [0.02, 0.034]], { origin: L([0, 0, out - 2.2]), axis: PANEL_N, segs: 20, mat: M("ctlYoke") });
-    yoke.rbox(inch([0, 0.15, out - 0.2]), inch([2.7, 1.15, 0.95]), 0.012, { frame: f, mat: M("ctlYoke"), segs: 4 });
-    // The pad's face [E, photographs of 1970s and 80s 172 wheels]: a panel set in a moulded groove, a long six-sided metal emblem in its own
-    // recess (blank: no maker's marks), and a screw at each lower corner.
-    const face = out + 0.75, plate = (hw, hh, r, z0, z1, mat, bevel) => yoke.prism(roundRect(hw * IN, hh * IN, r * IN, 5), { frame: { ...f, o: L([0, 0.15, 0]) }, z0: z0 * IN, z1: z1 * IN, bevel, bevelSegs: 2, mat: M(mat) });
-    plate(2.3, 0.86, 0.30, face - 0.02, face + 0.008, "cavity", 0.0001);
-    plate(2.24, 0.80, 0.27, face - 0.02, face + 0.055, "ctlYoke", 0.0012);
-    const hex = (hw, hh, z1, mat, bevel) => yoke.prism([[-hw, 0], [-hw + hh, -hh], [hw - hh, -hh], [hw, 0], [hw - hh, hh], [-hw + hh, hh]].map((a) => inch(a)), { frame: { ...f, o: L([0, 0.15, 0]) }, z0: (face - 0.02) * IN, z1: z1 * IN, bevel, bevelSegs: 2, mat: M(mat) });
-    hex(1.12, 0.36, face + 0.060, "cavity", 0.0001); hex(1.05, 0.30, face + 0.085, "ctlEmblem", 0.0008); hex(0.88, 0.19, face + 0.094, "ctlPlacard", 0.0002);
-    for (const k of [-1, 1]) yoke.lathe([[0.0036, 0], [0.0034, 0.0007], [0.0014, 0.0011], [0.0011, 0.0004], [0, 0.0004]], { origin: L([1.95 * k, -0.42, face + 0.055]), axis: PANEL_N, segs: 12, mat: M("steelDark") });
-    // The ram's horns: each arm leaves the hub level, drops a little, and turns up into the grip.
+    // The hub [E, photographs of 1970s and 80s 172 wheels]: a box of black plastic in two halves, wider at its shoulders than its foot, with the
+    // moulding's joint round it, a shallow step across its face, a round embossed centre (blank: no maker's marks) and a screw at each lower corner.
+    const outline = (k) => { const w = 2.62 + k, h = 1.12 + k, foot = 2.25 + k, c = 0.42, o = []; for (const [x, y, a0] of [[w - c, h - c, 0], [-w + c, h - c, 90], [-foot + c, -h + c, 180], [foot - c, -h + c, 270]]) for (let i = 0; i <= 4; i++) { const a = (a0 + 22.5 * i) * DEG; o.push(inch([x + c * Math.cos(a), y + c * Math.sin(a)])); } return o; };
+    const half = (k, z0, z1, mat, bevel, bevelSegs = 3) => yoke.prism(outline(k), { frame: { ...f, o: L([0, 0.15, 0]) }, z0: z0 * IN, z1: z1 * IN, bevel, bevelSegs, mat: M(mat), smoothOutline: true });
+    half(-0.02, out - 1.15, out - 0.33, "ctlHub", 0.004); half(-0.08, out - 0.36, out - 0.20, "cavity", 0.0001, 1); half(0, out - 0.30, out + 0.72, "ctlHub", 0.0085, 4);
+    const face = out + 0.72;
+    yoke.lathe([[0.0205, -0.0004], [0.0198, 0.0010], [0.0186, 0.0012], [0.0180, 0.0002], [0.0120, 0.0004], [0.00001, 0.0012]], { origin: L([0, 0.22, face]), axis: PANEL_N, segs: 32, mat: (r) => M(r.a > 0.0184 ? "screwDull" : "ctlYoke") });
+    yoke.rbox(inch([0, -0.56, face + 0.004]), inch([1.75, 0.016, 0.006]), 0.0001, { frame: f, mat: M("cavity"), segs: 1 });
+    for (const k of [-1, 1]) yoke.lathe([[0.0036, 0], [0.0034, 0.0005], [0.0014, 0.0007], [0.0011, 0.0002], [0, 0.0002]], { origin: L([1.72 * k, -0.42, face]), axis: PANEL_N, segs: 12, mat: M(k * side > 0 ? "steelDark" : "ctlKnobBlack") });
+    // The ram's horns: each arm leaves the hub level, drops a little, and turns up into the grip. Moulded, not bent from tube: oval with flat sides
+    // (a superellipse), thickest where it turns, deeper fore and aft than it is wide, three faint hollows for the fingers, the top cut nearly square.
+    const flat = (a) => { const c = Math.cos(a), n = Math.sin(a), e = 2 / 3.4; return [Math.sign(c) * Math.abs(c) ** e, Math.sign(n) * Math.abs(n) ** e]; };
+    const step = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
     for (const k of [-1, 1]) {
-      const pts = [[2.2, 0.15, out - 0.2], [3.6, -0.05, out - 0.25], [4.9, -0.15, out - 0.2], [5.75, 0.7, out - 0.05], [5.95, 2.3, out + 0.1], [5.75, 4.0, out + 0.15], [5.35, YOKE.rise, out + 0.1]].map((a) => L([a[0] * k, a[1], a[2]]));
-      const c = curve(pts), n = Math.round(44 * q);
-      yoke.tube(Array.from({ length: n + 1 }, (_, i) => c(i / n)), (t) => { const g = t > 0.5 ? 1 : t / 0.5; return [(0.42 + 0.14 * g) * IN, (0.5 + 0.16 * g) * IN]; }, { segs: 24, mat: M("ctlGrip"), caps: "round", up: PANEL_N });
-      // Finger ridges on the grip's inner side are left to the material's grain; the thumb rest is a small swell.
-      yoke.ellipsoid(c(0.94), [0.014, 0.014, 0.016], { mat: M("ctlYoke"), segs: 14 });
+      const pts = [[2.2, 0.15, out - 0.2], [3.6, -0.02, out - 0.25], [4.85, -0.10, out - 0.2], [5.72, 0.62, out - 0.05], [5.95, 2.2, out + 0.1], [5.72, 4.0, out + 0.22], [5.28, YOKE.rise + 0.12, out + 0.30]].map((a) => L([a[0] * k, a[1], a[2]]));
+      const c = curve(pts), n = Math.round(42 * q), ts = [...Array.from({ length: n + 1 }, (_, i) => 0.975 * i / n), 0.987, 0.995, 1];
+      yoke.tube(ts.map((t) => c(t)), (_, i) => {
+        const t = ts[i], bend = Math.exp(-(((t - 0.47) / 0.13) ** 2)), grip = step(0.45, 0.68, t), top = step(0.86, 0.97, t), end = t > 0.975 ? 1 - 0.34 * ((t - 0.975) / 0.025) ** 2 : 1, hollow = grip * (1 - top) * 0.011 * Math.cos(2 * Math.PI * (t - 0.60) / 0.105);
+        return [(0.40 + 0.17 * bend + 0.05 * grip + 0.05 * top + hollow) * end * IN, (0.44 + 0.14 * bend + 0.19 * grip + 0.05 * top + hollow) * end * IN];
+      }, { segs: 24, mat: M("ctlGrip"), caps: "flat", up: PANEL_N, section: flat });
+    }
+    // The talk switch's lead: out of the hub's back, a coil round the column that has lost its spring, and a clip.
+    if (model.detail >= 0.75) {
+      const turns = 9, m = turns * 11, r0 = YOKE.shaft * IN * 0.92;
+      const lead = Array.from({ length: m + 1 }, (_, i) => { const t = i / m, a = 2 * Math.PI * turns * t, r = r0 + 0.0034 + 0.0028 * Math.sin(t * 7 + side) ** 2, z = 5.55 - 2.15 * (t + 0.05 * Math.sin(t * 9)); return L([0, 0, z]).map((v, j) => v + PANEL_R[j] * r * Math.cos(a) + PANEL_U[j] * (r * Math.sin(a) - 0.0022 * Math.sin(Math.PI * t))); });
+      yoke.tube([L([-1.3 * side, -0.5, out - 1.1]), L([-1.25 * side, -0.75, out - 1.5]), L([-0.7 * side, -0.62, 5.8]), ...lead, L([0.62, -0.2, 3.1]), L([0.55, -0.35, 2.2]), L([0.4, -0.5, 0.9])], 0.0021, { segs: 6, mat: M("rubber"), caps: "round", lod: false });
     }
     // Push-to-talk on the outboard horn's top.
-    const ptt = L([side * 5.45, YOKE.rise + 0.35, out - 0.35]);
+    const ptt = L([side * 5.42, YOKE.rise + 0.02, out - 0.30]);
     yoke.lathe([[0.005, 0], [0.005, 0.009], [0.0045, 0.012], [0, 0.012]], { origin: ptt, axis: unit(add(mul(PANEL_U, 0.5), mul(PANEL_N, -0.85))), segs: 12, mat: M("ctlKnobRed") });
     // The bushing the shaft slides in (fixed), proud of the panel.
     fixed.lathe([[0.0145, 0], [0.024, 0], [0.024, 0.004], [0.018, 0.012], [0.0145, 0.012]], { origin: f.o, axis: PANEL_N, segs: 24, mat: M("plasticBlack") });
