@@ -50,8 +50,11 @@ if which == "mac":
     go("mac-phone", mac, "mode=flight&" + NOON)
     r = sh("screencapture", "-x", "/tmp/s.png"); print("screencapture", r.returncode, r.stderr[:200]); shot()
     sh("osascript", "-e", 'quit app "Safari"'); time.sleep(3)
-    go("mac-full", mac, "mode=flight&" + NOON); stop.set()
-    print(sh("log", "show", "--last", "8m", "--style", "compact", "--predicate", 'eventMessage CONTAINS[c] "command buffer" OR eventMessage CONTAINS "GPU error" OR eventMessage CONTAINS "IOGPU" OR (process CONTAINS "WebKit.GPU" AND messageType >= 16) OR eventMessage CONTAINS[c] "jetsam"').stdout[-9000:])
+    go("mac-full", mac, "mode=flight&" + NOON); sh("osascript", "-e", 'quit app "Safari"'); time.sleep(3); go("mac-phone-tall", mac, "mode=flight&dpr=3.6&" + NOON); stop.set()
+    print("reports", sh("bash", "-c", "ls -t ~/Library/Logs/DiagnosticReports /Library/Logs/DiagnosticReports | head -20").stdout)
+    print(sh("bash", "-c", "for f in $(ls -t ~/Library/Logs/DiagnosticReports/*WebKit.GPU*.ips 2>/dev/null | head -2); do echo \"ips $f\"; python3 -c 'import json,sys; t=open(sys.argv[1]).read().split(chr(10),1)[1]; d=json.loads(t); print(\"ips\", d.get(\"exception\"), d.get(\"termination\"), d.get(\"asi\")); th=[x for x in d[\"threads\"] if x.get(\"triggered\")][0]; im=d[\"usedImages\"]; print(\"ips\", th.get(\"queue\"), [ (im[f[\"imageIndex\"]].get(\"name\"), f.get(\"symbol\")) for f in th[\"frames\"][:14]])' $f; done").stdout[-6000:])
+    for q in ('process CONTAINS "WebKit.GPU" AND (eventMessage CONTAINS[c] "command buffer" OR eventMessage CONTAINS[c] "fatal" OR eventMessage CONTAINS[c] "WebGPU" OR eventMessage CONTAINS "Execution of")', 'eventMessage CONTAINS "GPURestart" OR eventMessage CONTAINS "IOGPU"'):
+        print("\n".join("log " + l[:420] for l in sh("log", "show", "--last", "12m", "--style", "compact", "--predicate", q).stdout.splitlines()[:45]))
 else:
     print(sh("bash", "-c", "ls -d /Applications/Xcode*; xcrun simctl list runtimes").stdout)
     devs = json.loads(sh("xcrun", "simctl", "list", "devices", "available", "-j").stdout)["devices"]

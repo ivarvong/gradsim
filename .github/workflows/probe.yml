@@ -5,7 +5,7 @@ permissions: { contents: read }
 concurrency: { group: probe, cancel-in-progress: true }
 jobs:
   apple:
-    strategy: { fail-fast: false, matrix: { where: [mac, sim] } }
+    strategy: { fail-fast: false, matrix: { where: [mac] } }
     runs-on: macos-26
     timeout-minutes: 20
     steps:

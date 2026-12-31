@@ -1,7 +1,7 @@
 // Runs before the page's own scripts: keeps what WebKit says, and sends it with pictures to the server that served it.
 (() => {
   const RUN = new URLSearchParams(location.search).get("run") ?? sessionStorage.probeRun; sessionStorage.probeRun = RUN;
-  { const u = new URL(location.href); if (u.searchParams.has("run")) { u.searchParams.delete("run"); history.replaceState(null, "", u.search.replace(/%3A/g, ":") || "/"); } }
+  { const u = new URL(location.href); if (u.searchParams.has("run")) { const d = Number(u.searchParams.get("dpr")); if (d) Object.defineProperty(window, "devicePixelRatio", { get: () => d }); u.searchParams.delete("dpr"); u.searchParams.delete("run"); history.replaceState(null, "", u.search.replace(/%3A/g, ":") || "/"); } }
   const L = [], T0 = performance.now(), at = () => ((performance.now() - T0) / 1000).toFixed(1), post = (k, d) => fetch("/report", { method: "POST", body: JSON.stringify({ k, at: at(), run: RUN, d }) }).catch(() => {});
   const S = window.__spy = { textures: [], pipes: [], devices: [] };
   for (const n of ["error", "warn"]) { const o = console[n].bind(console); console[n] = (...a) => { o(...a); post("console." + n, a.map(String).join(" ").slice(0, 900)); }; }
@@ -14,7 +14,7 @@
   GPUAdapter.prototype.requestDevice = async function (d) {
     const lim = {}; for (const k of ["maxTextureDimension2D", "maxBufferSize", "maxStorageBufferBindingSize", "maxSampledTexturesPerShaderStage", "maxTextureArrayLayers", "maxColorAttachmentBytesPerSample", "maxStorageTexturesPerShaderStage", "maxInterStageShaderVariables"]) lim[k] = this.limits[k];
     post("adapter", { info: { v: this.info?.vendor, a: this.info?.architecture, d: this.info?.description }, features: [...this.features].join(" "), lim });
-    const dev = await rd.call(this, d); S.devices.push(dev); dev.lost.then((i) => post("lost", i.reason + ": " + i.message)); return dev;
+    const dev = await rd.call(this, d); dev.addEventListener("uncapturederror", (e) => post("GPU error", e.error.constructor.name + ": " + e.error.message.slice(0, 500))); S.devices.push(dev); dev.lost.then((i) => post("lost", i.reason + ": " + i.message)); return dev;
   };
   const ct = GPUDevice.prototype.createTexture; GPUDevice.prototype.createTexture = function (d) {
     const t = ct.call(this, /^(transmittance|multiscatter|skyview|env|irradiance)$/.test(d.label ?? "") ? { ...d, usage: d.usage | GPUTextureUsage.COPY_SRC } : d); S.textures.push([d.label, t]); return t; };
