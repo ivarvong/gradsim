@@ -51,10 +51,11 @@ if which != "sim":
     print(sh("defaults", "read", "/Applications/Safari.app/Contents/Info", "CFBundleShortVersionString").stdout.strip(), sh("sw_vers").stdout.replace("\n", " "))
     allow(); got = {}
     print(sh("sysctl", "hw.memsize", "iogpu.wired_limit_mb").stdout, sh("bash", "-c", "system_profiler SPDisplaysDataType | head -20").stdout)
-    SETS = {"a": [("control", "", {}), ("no-aircraft", "skip=^(aircraft|fs|toolbar)&", {}), ("no-gbuffer", "skip=^aircraft2$&", {})],
-            "b": [("no-acshadow", "skip=^aircraft2 shadow$&", {}), ("no-forward", "skip=^(fs|aircraft lamps|aircraft spot|toolbar)&", {}), ("sr71", "vehicle=sr71&", {})],
-            "c": [("airframe-half", "", {"airframe: 1,": "airframe: 0.5,"}), ("art-small", "", {"art: 1, ": "art: 0.4,", "registration: 4096": "registration: 1024"}), ("water-half", "", {"water: 4096": "water: 2048", "far: 1,": "far: 2,"})],
-            "d": [("shadow-small", "", {"shadow: 2048": "shadow: 1280"}), ("no-shadows", "skip=shadow&", {}), ("photo-small", "", {"photo: 320, materials: 224": "photo: 144, materials: 128", "voxels: 96": "voxels: 64"})]}
+    F = {"cloudMap: [1024, 1024, 512]": "cloudMap: [512, 512, 256]", "cloudShadow: 1024": "cloudShadow: 512"}
+    SETS = {"a": [("no-weather", "skip=^cloud (weather|tops)&", {}), ("no-tops", "skip=^cloud tops&", {}), ("no-noise", "skip=^cloud noise&", {})],
+            "b": [("cloudmap-small", "", F), ("phone-cloudmap-full", "", {b: a for a, b in F.items()}), ("far-shadow-off", "skip=^far shadow&", {})],
+            "c": [("half-scale", "", {"scale: null,": "scale: 0.5,"}), ("no-blur", "", {"motionBlur: true": "motionBlur: false"}), ("trees-small", "", {"trees: { levels: 1, reach: 1, under: 1, lists: 1 }": "trees: { levels: 0.6, reach: 0.75, under: 0.67, lists: 0.5 }"})],
+            "d": [("maps-small", "", {"skyVisibility: 2048": "skyVisibility: 1024", "canopyMask: 4,": "canopyMask: 8,", "vegmap: 1,": "vegmap: 2,", "paint: 0.25": "paint: 0.5"}), ("workers-3", "", {"workers: 4": "workers: 3"}), ("no-frame", "skip=^(gbuffer|terrain|lighting|cloud march|taa|bloom)&", {})]}
     for name, q, sw in SETS[which[-1]] * 2:
         FORCE["swap"] = sw; done.pop(name, None); go(name, mac, "mode=flight&" + q + NOON, 45); sh("osascript", "-e", 'quit app "Safari"'); time.sleep(3)
     print("reports", sh("bash", "-c", "ls -t ~/Library/Logs/DiagnosticReports /Library/Logs/DiagnosticReports | head -20").stdout)
