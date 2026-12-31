@@ -18,6 +18,7 @@ import { createGyro } from "./gyro.js";
 import { deviceClass } from "./gfx/quality.js";
 import { createGovernor } from "./gfx/governor.js";
 import { buildUrl } from "./scene.js";
+import { watchGraphics } from "./again.js";
 
 const RAD = Math.PI / 180;
 const ICON = {
@@ -113,6 +114,8 @@ export async function runObserver({ params, scene, sceneCanvas, touch, showMsg }
   globalThis.gradsimRefraction = TERRESTRIAL_K;   // before the shaders are written (lab/hero/data/frame.js EARTH_R)
   const [hero, surface, veg] = await Promise.all([import("./lab/hero/renderer.js"), import("./lab/hero/world/index.js"), import("./lab/hero/veg/index.js")]);
   const url = (path) => new URL(path, location.href).href;
+  let tell = null, save = () => {};   // both are made further down
+  watchGraphics({ save: () => save(), say: (t) => tell?.("The picture has stopped", t), phone: device !== "desktop" });
   const renderer = await hero.createHeroRenderer(sceneCanvas, {
     base: url(base), root: url("world/"), strict: true, aircraft: null, page: { world, anchor, controlGlass: null },
     // An eye high in a building stands inside it: that building is not drawn.
@@ -178,6 +181,7 @@ export async function runObserver({ params, scene, sceneCanvas, touch, showMsg }
     if (location.search !== url) history.replaceState(null, "", url);
   }
   let pubTimer = 0, edited = false;
+  save = () => writeUrl();
   const publish = () => { edited = true; clearTimeout(pubTimer); pubTimer = setTimeout(writeUrl, 200); };
 
   // ---- DOM: hide the flight controls, add ours ----
@@ -212,6 +216,7 @@ document.body.append(top);
     const months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
     return d.getUTCDate() + " " + months[d.getUTCMonth()] + " " + d.getUTCFullYear() + ", " + p(d.getUTCHours()) + ":" + p(d.getUTCMinutes()) + " UTC";
   };
+  tell = (title, body) => { noticeTitle.textContent = title; noticeBody.textContent = body; notice.hidden = false; };
   const showNotice = (askedMs, shownMs, because) => {
     noticeTitle.textContent = "Outside the ephemeris";
     const range = civil(spanFrom) + " through " + civil(spanTo);

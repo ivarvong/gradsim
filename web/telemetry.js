@@ -148,6 +148,7 @@
   addEventListener("error", (e) => { if (e instanceof ErrorEvent) err("error", e.message, e.filename && e.filename + ":" + e.lineno + ":" + e.colno); });
   addEventListener("unhandledrejection", (e) => err("rejection", e.reason?.message ?? e.reason, at(e.reason?.stack)));
   addEventListener("sim:gpulost", (e) => err("contextlost", String(e.detail || ""), ""));
+  addEventListener("sim:gpudropped", (e) => err("gpudropped", String(e.detail || ""), ""));
   // Turned away or failed to start: nothing is drawn, so its animation frames are not gradsim's pictures and none is counted.
   addEventListener("sim:fatal", () => { dead = true; if (rafId) { cancelAnimationFrame(rafId); rafId = 0; } H.fill(0); fn = fsum = fmax = o33 = o50 = gaps = 0; });
   addEventListener("sim:fatal", (e) => { const x = e.detail, w = W.WebAssembly; err(w && (x instanceof w.CompileError || x instanceof w.LinkError || x instanceof w.RuntimeError) ? "wasm" : "fatal", x?.message ?? x, at(x?.stack)); });
