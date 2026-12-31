@@ -236,6 +236,16 @@ const DRAW = {
     c.fillStyle = "#0b0b0c"; c.fillRect(-w / 2, -h / 2, w, h);
     lines(c, "N-S", -w * 0.33, h * 0.395, h * 0.095, "#b9b6ab", "center", 600); lines(c, "E-W", w * 0.33, h * 0.395, h * 0.095, "#b9b6ab", "center", 600);
   },
+  hub(c, w, h) {
+    // The badge in the middle of a control wheel: pressed aluminium gone dull, black behind the raised type number and rim, worn bright where
+    // thumbs pass. No maker's name or mark: those are not ours to draw.
+    const R = w / 2; c.fillStyle = "#0d0d0e"; c.fillRect(-R, -R, w, h);
+    c.strokeStyle = "#4e4c47"; c.lineWidth = R * 0.05; c.beginPath(); c.arc(0, 0, R * 0.86, 0, 2 * Math.PI); c.stroke();
+    c.strokeStyle = "#33322f"; c.lineWidth = R * 0.03; for (const y of [-0.42, 0.42]) { const x = Math.sqrt(0.74 ** 2 - y * y); c.beginPath(); c.moveTo(-x * R, y * R); c.lineTo(x * R, y * R); c.stroke(); }
+    lines(c, "172", R * 0.018, R * 0.045, R * 0.72, "#2b2a28", "center", 700); lines(c, "172", 0, R * 0.025, R * 0.72, "#56544e", "center", 700);
+    // (scratches, and the black rubbed through at the lower right)
+    c.strokeStyle = "rgba(90,88,80,0.35)"; c.lineWidth = R * 0.012; for (let k = 0; k < 9; k++) { const a = 2.4 * k, x = R * 0.5 * Math.cos(a * 1.7), y = R * 0.5 * Math.sin(a); c.beginPath(); c.moveTo(x, y); c.lineTo(x + R * 0.22 * Math.cos(a * 3), y + R * 0.16 * Math.sin(a * 3)); c.stroke(); }
+  },
   amps(c, w, h) {
     // Three breaker caps side by side: 5, 10, 15 (white on black, a white ring).
     c.fillStyle = "#0a0a0a"; c.fillRect(-w / 2, -h / 2, w, h);
@@ -320,7 +330,7 @@ function drawPlate(c, w, h, name, b0, w0, b1, w1, kind, T) {
 /** Every cell's drawing by name: (c, w, h, text) with the origin at the cell's centre, clipped to the cell. */
 export function cellDrawings() {
   const out = {};
-  for (const n of ["asi", "alt", "kollsman", "tc", "card", "obs", "vsi", "tach", "fuel", "oil", "amm", "suction", "clock", "cdi", "flags", "adf", "aiRing", "aiBall", "compassStrip", "compassFace", "amps", "hourMeter"]) out[n] = DRAW[n];
+  for (const n of ["asi", "alt", "kollsman", "tc", "card", "obs", "vsi", "tach", "fuel", "oil", "amm", "suction", "clock", "cdi", "flags", "adf", "aiRing", "aiBall", "compassStrip", "compassFace", "amps", "hub", "hourMeter"]) out[n] = DRAW[n];
   for (const [n, , h] of RADIOS) out[n] = (c, w, hp, T) => drawRadio(c, w, hp, n, h, T);
   for (const [n, b0, w0, b1, w1, kind] of PLATES) out[n] = (c, w, h, T) => drawPlate(c, w, h, n, b0, w0, b1, w1, kind, T);
   return out;
@@ -348,7 +358,7 @@ function radioUpdates(make, scale, initial) {
   };
 }
 
-const AGED = { vsi: "#eee2c4", adf: "#f0e6cc", clock: "#e2dcc6", tach: "#dedcd4", tc: "#e9e7e0", cdi: "#e4e4e2", obs: "#ebe6d6", fuel: "#dcd6c2", oil: "#d8d4c6" };
+const AGED = { vsi: "#f4ead2", adf: "#f0e6cc", clock: "#e2dcc6", tach: "#e8e6de", tc: "#e9e7e0", cdi: "#e4e4e2", obs: "#ebe6d6", fuel: "#dcd6c2", oil: "#d8d4c6" };
 /** Draw the whole atlas. See the head of this file. */
 export function drawArt(makeCanvas = null, opts = {}) {
   const scale = opts.scale ?? 1, W = Math.round(ATLAS.width * scale), H = Math.round(ATLAS.height * scale), T = { ...DEFAULT_TEXT, ...(opts.text ?? {}) };

@@ -491,8 +491,10 @@ override LOD_FADE: bool = false;
     let share = panelLight(i.local);
     // The sheet itself: rubbed paler where hands and cloths pass, dull with dust elsewhere.
     if (gk == ${GRAIN.wrinkle}) { albedo *= (0.42 + 0.95 * share) * (0.72 + 0.62 * vnoise(i.local.zy * 17.0) + 0.28 * vnoise(i.local.zy * 71.0)); }
-    occ *= mix(0.40, 1.0, share);
-    param = select(0.5 * i.ao.y, 0.76 + 0.24 * share, (kind == ${KIND.art} && (m.fx.w < 0.5 || luma(albedo) > 0.10)) || m.fx.z > 0.5);
+    occ *= mix(select(0.40, 0.80, kind == ${KIND.art}), 1.0, share);
+    // (A dial keeps most of the light wherever it is: its marks are there to be read, tools/realism/dials.py holds them to it. The sheet takes the shade.)
+    let read = mix(0.92, 1.0, share);
+    param = select(0.5 * i.ao.y, 0.76 + 0.24 * read, (kind == ${KIND.art} && (m.fx.w < 0.5 || luma(albedo) > 0.10)) || m.fx.z > 0.5);
   }
   if (coat > 0.0) { id = ${MAT.clearcoat}.0; param = coat; }
   if (m.surf.w > 0.0) {
@@ -598,9 +600,9 @@ fn noise3g(p: vec3f) -> f32 { return (vnoise(p.xy + p.z * vec2f(0.37, 0.71)) + v
     // (a seventh of the sky's and a thirtieth of the sun's: CHOSEN, a pale shirt at 1,500 cd/m^2 at noon).
     let up = P.model[1].xyz;
     let lit = (textureSampleLevel(irrT, linWrap, envUv(up), 0.0).rgb * 0.15 + sunTrans(transT, lin, 0.2, F.sunDir.y) * sat(F.sunDir.y) * 0.035) * F.sunE.rgb / PI;
-    let room = lit * vec3f(1.0, 0.97, 0.92) * mix(0.12, 1.9, smoothstep(0.28, 0.72, vnoise(rl.zy * 2.6 + vec2f(3.1, 7.7)))) * smoothstep(-1.0, 0.1, rl.y + 0.35);
+    let room = lit * vec3f(1.0, 0.97, 0.92) * mix(0.12, 1.1, smoothstep(0.28, 0.72, vnoise(rl.zy * 2.6 + vec2f(3.1, 7.7)))) * smoothstep(-1.0, 0.1, rl.y + 0.35);
     // And a breath of dust, more of it low on the glass, where a cloth never quite goes.
-    let film = lit * 0.014 * (0.5 + vnoise(i.local.zy * 60.0)) * select(1.0, 1.0 + 2.5 * smoothstep(0.55, 1.0, length(i.uv.xy + vec2f(0.0, 0.12))), dial);
+    let film = lit * 0.010 * (0.5 + vnoise(i.local.zy * 60.0)) * select(1.0, 1.0 + 2.5 * smoothstep(0.55, 1.0, length(i.uv.xy + vec2f(0.0, 0.12))), dial);
     // The bezel's shade on the face down its barrel, needles and all: deepest under the upper rim, for the light comes in over the pilot's
     // shoulders. Taken where this pixel's ray meets the face, so that it lies on the face and not on the glass.
     var shade = 0.0;
@@ -610,7 +612,7 @@ fn noise3g(p: vec3f) -> f32 { return (vnoise(p.xy + p.z * vec2f(0.37, 0.71)) + v
       shade = 1.0 - (1.0 - 0.66 * smoothstep(0.80, 1.08, length(q + vec2f(-0.10, 0.62) * (i.uv.z - 2.0)))) * (1.0 - 0.34 * smoothstep(0.72, 1.0, length(q)));
     }
     let seen = mix(room, env, open) * both + film;
-    return vec4f(cabinSheen(seen, mix(0.13, 0.46, open)), 1.0 - (1.0 - both) * (1.0 - shade));
+    return vec4f(cabinSheen(seen, mix(0.08, 0.32, open)), 1.0 - (1.0 - both) * (1.0 - shade));
   }
   // Blown acrylic is never optically flat: a slow waviness of a few milliradians.
   let pl = i.local;
@@ -660,15 +662,18 @@ fn noise3g(p: vec3f) -> f32 { return (vnoise(p.xy + p.z * vec2f(0.37, 0.71)) + v
     film = max(film + 0.5 * smoothstep(0.55, 0.85, vnoise(q * 9.0 + 17.0)), 0.1);
     haze = 0.007 + 0.021 * film + 0.020 * pow(1.0 - nv, 2.0);
     // Specks of dust and what is left of insects: out of focus each is a disc as the aperture is, round and 6 to 15 pixels wide on a picture 870
-    // high whatever the slope of the sheet it is on. One place in three of a 60 mm grid, one in four of a 30 mm one.
+    // high whatever the slope of the sheet it is on. One place in five of a 60 mm grid, one in eight of a 30 mm one; most hardly there, few of them
+    // round (a smear, a wing, two run together), soft to the middle: even discs all of a kind are what blind viewers knew ours by.
     let det = sx.x * sy.y - sx.y * sy.x;
     if (abs(det) > 1e-14) {
       for (var s = 0.0; s < 2.0; s += 1.0) {
         let size = select(0.060, 0.030, s > 0.5); let g = q / size + s * 13.7; let id = floor(g); let h = hash21(id + s * 71.0);
-        if (h > 0.68 + 0.07 * s) {
+        if (h > 0.80 + 0.075 * s) {
           let e = (fract(g) - vec2f(hash21(id + 3.0), hash21(id + 9.0)) * 0.5 - 0.25) * size;
           let r = mix(select(4.0, 2.8, s > 0.5), select(7.5, 4.5, s > 0.5), fract(h * 53.0)) * F.res.y / 870.0;
-          bug += smoothstep(r, r * 0.5, length(vec2f(e.x * sy.y - e.y * sy.x, e.y * sx.x - e.x * sx.y) / det)) * mix(0.3, 1.0, fract(h * 91.0));
+          let o = vec2f(e.x * sy.y - e.y * sy.x, e.y * sx.x - e.x * sx.y) / det; let t = h * 811.0; let c = cos(t); let n = sin(t);
+          let v = vec2f(o.x * c + o.y * n, (o.y * c - o.x * n) * (1.0 + 0.9 * fract(h * 131.0)));
+          bug += smoothstep(r, 0.0, length(v) * (0.8 + 0.4 * vnoise(o * 0.35 + h * 60.0))) * mix(0.10, 1.0, pow(fract(h * 91.0), 3.0));
         }
       }
     }

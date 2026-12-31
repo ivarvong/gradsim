@@ -108,6 +108,7 @@ for (const n of TWIN.names) cell(n, 2 * TWIN.hw * 260, 2 * TWIN.hh * 260);
 cell("compassStrip", 2400, 200);
 cell("compassFace", 520, 280);
 cell("flags", 160, 480);
+cell("hub", 200, 200);              // the control wheels' badge
 cell("amps", 384, 128);          // "5", "10", "15" breaker caps
 cell("hourMeter", (HOUR_METER.b1 - HOUR_METER.b0) * 260, (HOUR_METER.w1 - HOUR_METER.w0) * 260);
 for (const [n, , h] of RADIOS) cell(n, 2 * RADIO_HALF * 240, h * 0.92 * 240);

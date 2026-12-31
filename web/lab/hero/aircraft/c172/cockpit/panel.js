@@ -192,7 +192,7 @@ export function generate(model) {
    * centre, FS BL WL, and how strongly]. The mesh stays flat: what a degree or ten of tilt would do to the disc itself nobody can see. The renderer
    * reads the place on the glass, the depth of the face under it (+ 2, which marks a round cover) and the strength from the uv.
    */
-  const SHEEN = { alt: [62.5, 13, 25.5, 0.55], cdi: [66, -20, 26.5, 1], vsi: [62.5, -20.3, 24, 0.38], tach: [60, -20.2, 27.2, 0.75], adf: [62.5, 20.2, 13.4, 0.3] };
+  const SHEEN = { alt: [62.5, 13, 25.5, 0.16], cdi: [66, -20, 26.5, 0.20], vsi: [62.5, -20.3, 24, 0.11], tach: [60, -20.2, 27.2, 0.20], adf: [62.5, 20.2, 13.4, 0.14] };
   const eyeP = fromPage(atPage(EYE_STATION.fs, EYE_STATION.bl, EYE_STATION.wl));
   const cover = (c, r, depth, name) => {
     const sheen = SHEEN[name], cB = toB(c), n = seg(48 * sq, 16);

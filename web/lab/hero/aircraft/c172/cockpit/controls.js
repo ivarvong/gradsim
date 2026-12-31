@@ -9,7 +9,7 @@
 // frame B. Shapes [E] from photographs of 172N/P cabins. Signs: controls.pitch > 0 wheel back, controls.roll > 0
 // wheel turned right, controls.yaw > 0 right pedal forward, throttle / mixture 1 = pushed in, carbHeat 1 = pulled out.
 import { add, mul, mad, unit, cross, linspace, curve, roundRect, toFrame, IN, DEG } from "../../geom/kernel.js";
-import { PUSH_PULL, TRIM_WHEEL, PARK_BRAKE } from "./panel-layout.js";
+import { PUSH_PULL, TRIM_WHEEL, PARK_BRAKE, cellUV } from "./panel-layout.js";
 import { PANEL } from "../../../../../aircraft/c172-geometry.js";
 import { YOKE, KNOBS, PEDALS } from "../../../../../aircraft/c172-cabin.js";
 import { P, S, FLOOR_WL, PANEL_N, PANEL_U, PANEL_R, panelFrame, onPanel, smoothTube } from "./cabin-kit.js";
@@ -49,6 +49,10 @@ export function generate(model) {
     half(-0.02, out - 1.15, out - 0.33, "ctlHub", 0.004); half(-0.08, out - 0.36, out - 0.20, "cavity", 0.0001, 1); half(0, out - 0.30, out + 0.72, "ctlHub", 0.0085, 4);
     const face = out + 0.72;
     yoke.lathe([[0.0205, -0.0004], [0.0198, 0.0010], [0.0186, 0.0012], [0.0180, 0.0002], [0.0120, 0.0004], [0.00001, 0.0012]], { origin: L([0, 0.22, face]), axis: PANEL_N, segs: 32, mat: (r) => M(r.a > 0.0184 && r.a < 0.0200 ? "buttonGrey" : "ctlYoke") });
+    // Its badge, a hair above the dish (art.js hub).
+    { const at = (x, y) => { const p = [x / IN, 0.22 + y / IN, face], u = cellUV("hub", 0.5 + x / 0.0352, 0.5 - y / 0.0352); const o = L(p); return yoke.v(mad(o, PANEL_N, 0.0014), PANEL_N, M("artPlate"), [u[0], u[1], 1, 1]); };
+      const n = 28, mid = at(0, 0), rim = Array.from({ length: n + 1 }, (_, k) => at(0.0172 * Math.cos(2 * Math.PI * k / n), 0.0172 * Math.sin(2 * Math.PI * k / n)));
+      for (let k = 0; k < n; k++) yoke.tri(mid, rim[k], rim[k + 1]); }
     yoke.rbox(inch([0, -0.56, face + 0.004]), inch([1.75, 0.016, 0.006]), 0.0001, { frame: f, mat: M("cavity"), segs: 1 });
     for (const k of [-1, 1]) yoke.lathe([[0.0036, 0], [0.0034, 0.0005], [0.0014, 0.0007], [0.0011, 0.0002], [0, 0.0002]], { origin: L([1.72 * k, -0.42, face]), axis: PANEL_N, segs: 12, mat: M(k * side > 0 ? "steelDark" : "ctlKnobBlack") });
     // The ram's horns: each arm leaves the hub level, drops a little, and turns up into the grip. Moulded, not bent from tube: oval with flat sides
