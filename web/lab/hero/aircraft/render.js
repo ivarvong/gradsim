@@ -53,8 +53,8 @@ fn modelSurface(ids: vec4u, p: vec3f, uv: vec2f, nb: vec3f, fw: f32) -> MS { var
 // the post beside the windscreen, held on the way in: FS 29, WL 20), and the doors' window sill.
 const V2 = (fs, wl) => `vec2f(${X(fs).toFixed(4)}, ${Y(wl).toFixed(4)})`;
 const HANDS_WGSL = `const HAND_A = ${V2(36.5, 4.6)}; const HAND_B = ${V2(47, 12.6)}; const HAND_C = ${V2(29, 20)}; const SILL_Y = ${Y(13).toFixed(4)}; const JOINT_HI = ${Y(24.3).toFixed(4)}; const JOINT_X = ${X(30.6).toFixed(4)}; const JOINT_LO = ${Y(-8.4).toFixed(4)};\n`
-  // (the kick panel: cabin.js, a box about FS 21.7, WL 2.65, half 6.1 by 9.25 in, its face 19.5 in out; the shelf's joins at BL 11.4 and its scuff: CHOSEN; WL 11 on the panel's face)
-  + `const KICK = vec3f(${X(21.7).toFixed(4)}, ${Y(2.65).toFixed(4)}, ${(19.2 * IN).toFixed(4)}); const KICK_H = vec2f(${(6.1 * IN).toFixed(4)}, ${(9.25 * IN).toFixed(4)}); const JOIN_Z = ${(11.4 * IN).toFixed(4)}; const SCUFF = vec2f(${(-6.2 * IN).toFixed(4)}, ${X(20.2).toFixed(4)}); const PANEL_Y0 = ${Y(11).toFixed(4)}; const PANEL_W0 = 11.0;\n`;
+  // (the kick panel: cabin.js, a box about FS 21.7, WL 2.65, half 6.1 by 9.25 in, its face 19.5 in out; the shelf's joins at BL 11.4: CHOSEN; WL 11 on the panel's face)
+  + `const KICK = vec3f(${X(21.7).toFixed(4)}, ${Y(2.65).toFixed(4)}, ${(19.2 * IN).toFixed(4)}); const KICK_H = vec2f(${(6.1 * IN).toFixed(4)}, ${(9.25 * IN).toFixed(4)}); const JOIN_Z = ${(11.4 * IN).toFixed(4)}; const PANEL_Y0 = ${Y(11).toFixed(4)}; const PANEL_W0 = 11.0;\n`;
 /**
  * How much of the cabin's light reaches a place on the 172's panel, 0.25 to 1. The shelf overhead hides the sky from its top, the two people in front of
  * it hide most of the middle, and the door windows leave the most at its ends, the left first: its window is the nearer. CHOSEN against photographs of
@@ -409,11 +409,9 @@ fn trimDetail(p: vec3f, nb: vec3f, contact: f32, sort: f32, fw: f32, fg: f32, cu
     k *= 1.0 - (0.18 + 0.38 * h) * smoothstep(0.0007 + fw * 0.5, 0.0007 - fw * 0.5, e) * sat(2.2 - fw * 1500.0);
   }
   if (shelf) {
-    // Dust lies evenly on what faces up, less where a sleeve went over it in long strokes; one pale scuff, and the seam where two covers are joined.
+    // Dust lies evenly on what faces up, less where a sleeve went over it in long strokes, and the seam where two covers are joined.
     let wiped = smoothstep(0.50, 0.62, vnoise(vec2f(p.z * 5.0 + p.x * 9.0, p.x * 34.0 + 4.0)));
     o.dust = smoothstep(0.35, 0.95, nb.y) * (0.62 - 0.22 * wiped);
-    let scuff = (p.zx - SCUFF) * mat2x2f(0.94, -0.34, 0.34, 0.94) / vec2f(0.040, 0.0035);
-    if (dot(scuff, scuff) < 1.5) { o.dust += 1.5 * smoothstep(0.62, 0.72, vnoise(vec2f(scuff.x * 1.6, scuff.y * 6.0) + 30.0) + 0.25 * (1.0 - dot(scuff, scuff))); }
     let d = abs(p.z) - JOIN_Z; k *= 1.0 - 0.6 * exp(-d * d / (0.0007 * 0.0007 + fw * fw * 0.3)) * sat(0.0016 / max(fw, 1e-5)); o.n.z += 0.5 * sign(d * p.z) * exp(-abs(d) * 300.0);
   }
   o.tint *= k;

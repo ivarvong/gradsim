@@ -113,9 +113,10 @@ function roofColour(entry, rgb, albedoScale, r) {
   let l = lum(c);
   const [lo, hi] = entry.lum ?? [0.03, 0.7], t = Math.min(hi, Math.max(lo, l)) / Math.max(l, 1e-4);
   c = c.map((v) => v * t); l *= t;
+  // (0.38, not 0.75: from the air a town of red and blue roofs was the one thing in the picture louder than its photograph.)
   // The photo's hue, held back: asphalt and membrane are nearly neutral, and NAIP's own cast (blue-violet on dark
   // decks, rounds r02 f2r/dt2) is not the roof's colour.
-  return c.map((v) => l + (v - l) * (entry.hue ?? 0.75));
+  return c.map((v) => l + (v - l) * (entry.hue ?? 0.38));
 }
 
 /** Record flag: a hangar (buildings-wgsl.js reads the same bit). */
