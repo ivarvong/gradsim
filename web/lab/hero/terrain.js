@@ -780,7 +780,7 @@ struct VOut {
       if (fM > 0.0) {
         let n2 = (fbm(xz / 13.0 + 7.7) - 0.47) * (1.0 - smoothstep(4.0, 12.0, fpMax)); let n3 = (fbm(xz / 43.0 + 1.9) - 0.47) * (1.0 - smoothstep(12.0, 40.0, fpMax)) + 0.4 * (vnoise(xz / 118.0 + 5.3) - 0.5) * (1.0 - smoothstep(40.0, 120.0, fpMax));
         let rel = xz - F.camPos.xz;
-        let t1 = viewGrain(xz, rel, 0.58 * gx, 0.58 * gy, 0.05); let t2 = viewGrain(xz + 311.0, rel, gx, gy, 0.6);
+        let t1 = viewGrain(xz, rel, 0.80 * gx, 0.80 * gy, 0.05); let t2 = viewGrain(xz + 311.0, rel, gx, gy, 0.6);
         let tuft = mix(0.26, 0.38, T.seas.y) * pow(t1.y, -0.10) * t1.x * (1.0 - under); let clump = 0.12 * pow(t2.y, -0.10) * t2.x * (1.0 - smoothstep(0.8, 2.5, fpMax));     // (a pixel longer than a clump: its cells would be dashes, six pixels wide and one high)
         let dry = n2 * 0.9 + n3 * 1.1 + 0.45 * clump + 0.2 * tuft;
         // Where the sward is thin or the ground drains it is straw, in the hollows and where it was fed it is dark and green: more so out of season,
