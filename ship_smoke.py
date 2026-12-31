@@ -77,6 +77,9 @@ async def scene(context, base, shots, name, query, ready, draws, timeout, gone=N
     page.on("pageerror", lambda e: faults.append(f"uncaught: {e}"))
     page.on("response", lambda r: faults.append(f"HTTP {r.status} {r.url}") if r.status >= 400 else None)
     page.on("requestfailed", lambda r: None if r.url.endswith("/t") or r.failure == "net::ERR_ABORTED" else faults.append(f"request failed: {r.url} {r.failure}"))
+    # A page that loses the graphics chip starts itself again (web/lab/hero/gpu.js): say so, or the second start hides why.
+    starts = []
+    page.on("framenavigated", lambda f: starts.append(time.monotonic()) if f == page.main_frame else None)
     started = time.monotonic()
     notes = ""
     try:
@@ -107,6 +110,7 @@ async def scene(context, base, shots, name, query, ready, draws, timeout, gone=N
         took = time.monotonic() - started
         faults.append(f"{type(err).__name__}: {str(err).splitlines()[0]}")
         # How far it got: a page that is slow here and a page that stopped look the same from outside.
+        if len(starts) > 1: faults.append("it started itself again after " + ", ".join(f"{b - a:.0f} s" for a, b in zip(starts, starts[1:])))
         try: faults.append("it got to: " + await page.evaluate("performance.getEntriesByType('mark').map((m) => m.name.replace('sim:', '') + ' ' + (m.startTime / 1000).toFixed(1)).slice(-12).join(', ') + '; it says: ' + document.body.innerText.replace(/\\s+/g, ' ').slice(0, 200)"))
         except Exception: pass
         if shots:
@@ -135,6 +139,7 @@ async def main():
     ap.add_argument("--worker", default="gradsim", help="Worker name for --override")
     ap.add_argument("--shots", default=R.out("ship-smoke"), help="directory for screenshots ('' for none)")
     ap.add_argument("--only", help="only the scenes whose name holds this")
+    ap.add_argument("--extra", default="", help="added to every flight's address, such as &acaodirs=16")
     ap.add_argument("--timeout", type=float, default=120, help="seconds allowed for each scene to report ready")
     args = ap.parse_args()
     server = None
@@ -157,7 +162,7 @@ async def main():
             print(f"ship smoke: {args.target}{' pinned to ' + args.override if args.override else ''} (Chrome {browser.version}, this machine's GPU)")
             await warm(context, base)
             passed = []
-            for s in [s for s in SCENES if (args.only or '') in s[0]]: passed.append(await scene(context, base, args.shots, *s, args.timeout * 1000))
+            for name, query, ready, draws in [s for s in SCENES if (args.only or '') in s[0]]: passed.append(await scene(context, base, args.shots, name, query + (args.extra if query.startswith('?mode=flight') else ''), ready, draws, args.timeout * 1000))
             for name, gone in [w for w in WITHOUT if (args.only or '') in w[0]]: passed.append(await scene(context, base, args.shots, name, "?mode=flight&" + NOON, TOLD, False, args.timeout * 1000, gone))
             await browser.close()
     finally:

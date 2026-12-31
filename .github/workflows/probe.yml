@@ -6,7 +6,7 @@ jobs:
   probe:
     strategy:
       fail-fast: false
-      matrix: { what: [this] }
+      matrix: { extra: ["", "&acaodirs=16", "&acaodirs=16&acao=0", "&veg=0"] }
     runs-on: macos-15
     timeout-minutes: 30
     steps:
@@ -14,9 +14,7 @@ jobs:
         with: { persist-credentials: false }
       - run: |
           python3 -m venv "$RUNNER_TEMP/venv" && "$RUNNER_TEMP/venv/bin/pip" install --quiet playwright numpy pillow
-          at=web; [ "${{ matrix.what }}" = this ] || at=https://gradsim.com
-          "$RUNNER_TEMP/venv/bin/python3" -I ship_smoke.py "$at" --only "Cessna" --timeout 200 || true
-          "$RUNNER_TEMP/venv/bin/python3" -I ship_smoke.py "$at" --only "bare" --timeout 200 || true
-          sysctl hw.memsize; vm_stat | head -8
+          at=web
+          "$RUNNER_TEMP/venv/bin/python3" -I ship_smoke.py "$at" --only "flight, Cessna" --timeout 240 --extra "${{ matrix.extra }}" || true
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with: { name: "probe-${{ matrix.what }}", path: out/ship-smoke, if-no-files-found: ignore }
+        with: { name: "probe-${{ strategy.job-index }}", path: out/ship-smoke, if-no-files-found: ignore }
