@@ -312,16 +312,17 @@ fn trimDetail(p: vec3f, nb: vec3f, contact: f32, sort: f32, fw: f32, fg: f32) ->
   let cell = noise3(p * fr); let cell2 = noise3(p * fr + 17.0);
   let wide = max(0.035, fg * fr * 0.16);
   let crease = exp(-(cell - 0.5) * (cell - 0.5) / (wide * wide));
-  o.n = sag * select(0.075, 0.05, shelf) + (vec3f(cell, cell2, cell + cell2 * 0.7 - 0.35) - 0.5) * select(0.17, 0.30, shelf) * f;
+  o.n = sag * select(0.075, 0.05, shelf) + (vec3f(cell, cell2, cell + cell2 * 0.7 - 0.35) - 0.5) * select(0.17, 0.40, shelf) * f;
   // Colour: broad fading, blotches a hand wide, and the creases' own dirt.
   let broad = vnoise(q.xy * 0.42 + q.z * 0.3) - 0.5; let blot = noise3(p * 19.0) - 0.5;
-  var k = 1.0 + broad * 0.16 + blot * 0.09 - (crease - 0.32) * select(0.035, 0.25, shelf) * f;
+  var k = 1.0 + broad * 0.16 + blot * 0.09 - (crease - 0.32) * select(0.035, 0.42, shelf) * f;
   // Where two mouldings meet: a joint a millimetre and a half wide that wanders, one side a shade darker and dirt drawn along it. One across the
   // posts and one across the doors' lower panels (WL 24.3 and -8.4: CHOSEN, clear of handle, latch and hinge).
   if (sort < 0.5 && abs(nb.y) < 0.8) {
     for (var j = 0; j < 2; j++) {
-      let d = p.y - select(JOINT_HI, JOINT_LO, j == 1) - p.x * select(0.035, -0.012, j == 1) - 0.0045 * step(JOINT_X, p.x) - (vnoise(vec2f(p.x * 11.0, 3.0 + f32(j) * 9.0)) - 0.5) * 0.004;
+      var d = p.y - select(JOINT_HI, JOINT_LO, j == 1) - p.x * select(0.035, -0.012, j == 1) - 0.0045 * step(JOINT_X, p.x);
       if (abs(d) < 0.05) {
+        d -= (vnoise(vec2f(p.x * 11.0, 3.0 + f32(j) * 9.0)) - 0.5) * 0.004;
         let line = smoothstep(0.0008 + fw * 0.7, max(0.0008 - fw * 0.7, 0.0), abs(d)) * sat(0.0022 / max(fw, 1e-5));
         k *= (1.0 - 0.72 * line) * (1.0 - 0.10 * exp(-abs(d) * 260.0) * (0.5 + vnoise(p.xz * 60.0))) * select(1.0, 0.955, d < 0.0);
         o.n += vec3f(0.0, sign(d) * 0.30 * exp(-abs(d) * 420.0) * (1.0 - line), 0.0);
@@ -334,12 +335,15 @@ fn trimDetail(p: vec3f, nb: vec3f, contact: f32, sort: f32, fw: f32, fg: f32) ->
   // Grime gathers where another part stands over the surface, and where hands go: the pull, the latch, the post beside the windscreen.
   let hand = exp(-dot(p.xy - HAND_A, p.xy - HAND_A) * 95.0) + exp(-dot(p.xy - HAND_B, p.xy - HAND_B) * 130.0) + 0.8 * exp(-dot(p.xy - HAND_C, p.xy - HAND_C) * 60.0);
   // Runs and thumb marks: streaks drawn down the sheet by damp, in a few places only.
-  let run = smoothstep(0.60, 0.86, vnoise(vec2f((p.x + p.z) * 46.0, p.y * 3.1 + 8.0))) * smoothstep(0.42, 0.72, vnoise(q.xy * 0.9 + 60.0));
+  var run = smoothstep(0.42, 0.72, vnoise(q.xy * 0.9 + 60.0));
+  if (run > 0.0) { run *= smoothstep(0.60, 0.86, vnoise(vec2f((p.x + p.z) * 46.0, p.y * 3.1 + 8.0))); }
+  var fingers = 0.0;
+  if (hand > 0.02 && !shelf) { fingers = sat(hand) * (0.12 + 0.85 * smoothstep(0.44, 0.80, vnoise(vec2f(p.x * 95.0 + p.y * 30.0, p.y * 52.0) + 70.0))); }
   // (finger marks: smears two to four centimetres long, not an even tone)
-  let grime = sat(contact * 1.9 * (0.45 + 0.7 * cell2 + 0.6 * blot) + select(run * 0.30, 0.0, shelf) + select(sat(hand) * (0.25 + 1.5 * smoothstep(0.46, 0.80, vnoise(vec2f(p.x * 34.0 + p.y * 12.0, p.y * 21.0) + 70.0))), 0.0, shelf));
-  o.tint *= mix(vec3f(1.0), vec3f(0.60, 0.53, 0.43), grime * 0.75);
+  let grime = sat(contact * 1.9 * (0.45 + 0.7 * cell2 + 0.6 * blot) + select(run * 0.30, 0.0, shelf) + fingers);
+  o.tint *= mix(vec3f(1.0), vec3f(0.60, 0.555, 0.48), grime * 0.75);
   // Shoes: scuffed grey in patches from the floor up to the knee.
-  if (sort < 0.5) { o.tint *= 1.0 - 0.34 * smoothstep(SILL_Y - 0.16, SILL_Y - 0.50, p.y + (vnoise(q.xy * 1.3 + 77.0) - 0.5) * 0.30) * (0.35 + 0.9 * vnoise(vec2f(p.x * 31.0, p.y * 17.0))); }
+  if (sort < 0.5 && p.y < SILL_Y) { o.tint *= 1.0 - 0.34 * smoothstep(SILL_Y - 0.16, SILL_Y - 0.50, p.y + (vnoise(q.xy * 1.3 + 77.0) - 0.5) * 0.30) * (0.35 + 0.9 * vnoise(vec2f(p.x * 31.0, p.y * 17.0))); }
   o.rough = (blot * 0.5 + grime * 0.1 - select(hand * 0.10, 0.0, shelf));
   // Scuffs: hairs a millimetre wide and 2 to 4 cm long, bent and never two alike, in patches, most of them below the sill.
   let low = mix(0.30, 1.0, smoothstep(SILL_Y + 0.12, SILL_Y - 0.05, p.y));
@@ -648,8 +652,11 @@ fn noise3g(p: vec3f) -> f32 { return (vnoise(p.xy + p.z * vec2f(0.37, 0.71)) + v
     // Wiped with a sleeve: a few broad bent smears, each of its own length and strength, and a patch of finger marks low on the left.
     let bent = q + vec2f(0.0, 0.10) * sin(q.x * 5.0 + 1.0) + (vnoise(q * 6.0) - 0.5) * 0.05;
     film += 0.9 * smoothstep(0.60, 0.92, vnoise(vec2f(bent.x * 2.2 + 5.0, bent.y * 15.0))) * smoothstep(0.35, 0.75, vnoise(q * 2.7 + 31.0));
-    let hand = q - vec2f(-0.30, 0.36 + 0.0); let tip = fract(hand / 0.024) - 0.5 - (vec2f(hash21(floor(hand / 0.024) + 2.0), hash21(floor(hand / 0.024) + 8.0)) - 0.5) * 0.45;
-    film += 1.3 * step(0.45, hash21(floor(hand / 0.024) + 4.0)) * smoothstep(0.40, 0.16, length(tip * vec2f(1.0, 0.72))) * smoothstep(0.075, 0.03, length(hand)) * sat(1.6 - length(sx) * 260.0);
+    let hand = q - vec2f(-0.30, 0.36);
+    if (dot(hand, hand) < 0.0057) {
+      let tip = fract(hand / 0.024) - 0.5 - (vec2f(hash21(floor(hand / 0.024) + 2.0), hash21(floor(hand / 0.024) + 8.0)) - 0.5) * 0.45;
+      film += 1.3 * step(0.45, hash21(floor(hand / 0.024) + 4.0)) * smoothstep(0.40, 0.16, length(tip * vec2f(1.0, 0.72))) * smoothstep(0.075, 0.03, length(hand)) * sat(1.6 - length(sx) * 260.0);
+    }
     film = max(film + 0.5 * smoothstep(0.55, 0.85, vnoise(q * 9.0 + 17.0)), 0.1);
     haze = 0.007 + 0.021 * film + 0.020 * pow(1.0 - nv, 2.0);
     // Specks of dust and what is left of insects: out of focus each is a disc as the aperture is, round and 6 to 15 pixels wide on a picture 870
