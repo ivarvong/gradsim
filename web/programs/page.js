@@ -17,6 +17,8 @@ const EXAMPLES = {
   tower: ["Tower", "programs/tower.wasm"],
 };
 const CALLSIGN = "N172GS", OTHER = "N52HP", FEW = 4, KEPT = "gradsim:programs";
+/** The most of the window's height that a picture takes: index.html's max-height for it. */
+const TALLEST = 0.6;
 
 /** What a program may do, in one line, from its imports. */
 export function permissions({ uses, holds, sets }) {
@@ -211,8 +213,10 @@ export async function createProgramsPage({ core, vehicle, manifest, bearingAndDi
       const s = seen ?? { canvas: make("canvas", "", { className: "picture" }), of: null };
       if (!seen) { s.ctx = s.canvas.getContext("2d"); s.canvas.setAttribute("role", "img"); glass.append(s.canvas); shows.set(p.name, s); stale = true; }
       if (s.of === p.picture) continue;
-      const w = s.canvas.clientWidth || 220, k = Math.min(3, globalThis.devicePixelRatio || 1), W = Math.round(w * k), H = Math.round(W * p.picture.height / p.picture.width);
-      if (s.canvas.width !== W || s.canvas.height !== H) { s.canvas.width = W; s.canvas.height = H; s.canvas.style.aspectRatio = `${p.picture.width} / ${p.picture.height}`; }
+      // As wide as its place, or as tall as the window lets it be (index.html, #pictures), whichever comes first: a program chooses its picture's shape.
+      const { width, height } = p.picture, k = Math.min(3, globalThis.devicePixelRatio || 1) * Math.min((s.canvas.clientWidth || 220) / width, TALLEST * globalThis.innerHeight / height);
+      const W = Math.max(1, Math.round(width * k)), H = Math.max(1, Math.round(height * k));
+      if (s.canvas.width !== W || s.canvas.height !== H) { s.canvas.width = W; s.canvas.height = H; s.canvas.style.aspectRatio = `${width} / ${height}`; }
       paint(s.ctx, p.picture, W, H); s.of = p.picture;
       // What it writes, for a screen reader, at most once a second.
       if (!(now - s.read < 1000)) { s.read = now; s.canvas.setAttribute("aria-label", `${p.name}: ${p.picture.ops.filter(([op]) => op === "text").map((o) => o[1]).join(" ")}`); }

@@ -30,7 +30,7 @@
   body { font: 500 15px/1.35 var(--font); font-variant-numeric: tabular-nums; color: var(--ink);
     -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent;
     -webkit-text-size-adjust: 100%; text-size-adjust: 100%; touch-action: none; }
-  canvas { position: fixed; inset: 0; width: 100%; height: 100%; touch-action: none; display: block; }
+  #scene, #inst, #c { position: fixed; inset: 0; width: 100%; height: 100%; touch-action: none; display: block; }   /* The three that fill the window, by name: any other canvas has a size of its own. */
   #gripHint { position:fixed; pointer-events:none; z-index:12; padding:5px 9px; background:#101721ed;
     border:1px solid #ffffff30; border-radius:6px; color:#fff; font:600 13px/1.4 var(--font); font-variant-numeric:tabular-nums; }
   #returnLook { position:fixed; left:calc(env(safe-area-inset-left,0px) + 8px); bottom:calc(env(safe-area-inset-bottom,0px) + 100px); z-index:5; }
@@ -119,7 +119,7 @@
   .line .say { flex: 1 1 0; width: auto; text-align: left; text-align-last: left; }
   #aboard .radio { white-space: pre-line; overflow-wrap: anywhere; }
   #pictures { position: fixed; left: calc(env(safe-area-inset-left, 0px) + 12px); top: calc(env(safe-area-inset-top, 0px) + 100px); z-index: 4; display: flex; flex-direction: column; gap: 8px; pointer-events: none; }
-  #pictures canvas { width: min(40vw, 300px); border-radius: 8px; background: rgba(16,20,24,.72); }
+  #pictures canvas { width: min(40vw, 300px); max-height: 60vh; object-fit: contain; object-position: left top; border-radius: 8px; background: rgba(16,20,24,.72); }
   .sheet .lab { flex: 0 0 96px; color: var(--ink); font-weight: 600; }
   .sheet .val { font: 600 15px var(--mono); color: var(--ink); }
   /* The usage-data notice (usage.js): a line on the briefing, a card elsewhere until it is answered. */
