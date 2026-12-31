@@ -26,7 +26,7 @@ can't be undone by going back, so it is released by hand (docs/deploy.md). Route
 | Part | What it holds |
 |---|---|
 | world, kernel, core, pages | the baked world, format, lint, every Rust and node test |
-| core-bytes, programs | `web/sim.wasm` and `web/programs/` are what their sources build. The core's is on a Mac: Linux builds the same code to other bytes |
+| core-bytes, programs | `web/sim.wasm` and `web/programs/` are what their sources build. The core has been built on x86-64 Linux since December 24, 2026; a Mac builds the same code to other bytes, so commit the core that Linux builds |
 | replays | flights flown in WebAssembly, replayed natively to the bit; the checkride's score |
 | graphics | the real page on a software chip: graphics memory at its limits, no WebGPU error, and a cockpit by day that isn't dark |
 | browser | the built site in Chrome on GitHub's Mac (`ship_smoke.py`): every page opens and draws |
@@ -49,8 +49,9 @@ In their place:
 
 As of December 31, 2026 (developers.cloudflare.com/workers/ci-cd/builds, docs.github.com/actions):
 
-- Workers Builds ends a build after 20 minutes, on one Linux computer. The core's tests alone take most of that, and the
-  core's bytes need a Mac. GitHub runs the parts side by side, Macs included, free for a public repository.
+- Workers Builds ends a build after 20 minutes, on one Linux computer. The parts take
+  about 40 minutes one after another, and Chrome needs a graphics chip. GitHub runs them side by side in about 12, a Mac
+  included, free for a public repository.
 - The token that Workers Builds makes can edit every Worker, KV namespace, R2 bucket and route of the account. The one here
   can edit one Worker.
 - Size decides nothing: 277 MB in 9,162 files, the largest under 25 MiB, against 14 GB (GitHub) and 20 GB (Cloudflare) of

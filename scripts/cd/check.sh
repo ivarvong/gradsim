@@ -15,7 +15,7 @@ case "${1:?which part}" in
     cd kernel; cargo fmt --check; cargo clippy --release --all-targets --quiet -- -D warnings; cargo test --release --quiet ;;
   core)
     cd core; cargo fmt --check; cargo clippy --release --all-targets --quiet -- -D warnings; cargo test --release --quiet ;;
-  core-bytes) # web/sim.wasm is what core/ builds. On a Mac: Linux builds the same code to other bytes (docs/cd.md).
+  core-bytes) # web/sim.wasm is what core/ builds, on x86-64 Linux: a Mac builds the same code to other bytes (docs/cd.md).
     remap="--remap-path-prefix=$(rustc --print sysroot)=/rust-toolchain --remap-path-prefix=${CARGO_HOME:-$HOME/.cargo}=/cargo --remap-path-prefix=$PWD=/gradsim"
     (cd core && RUSTFLAGS="$remap" cargo build --profile wasm --lib --target wasm32-unknown-unknown --quiet)
     cmp "$CARGO_TARGET_DIR/wasm32-unknown-unknown/wasm/simcore.wasm" web/sim.wasm || { echo "web/sim.wasm is not what core/ builds"; exit 1; }

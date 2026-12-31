@@ -2,7 +2,9 @@
 //   GPU_NODE=<dir with webgpu and @napi-rs/canvas> node --expose-gc scripts/cd/graphics.mjs memory|picture c172|sr71 phone|laptop
 // memory: every shader compiles, every call is valid, and the page's own count of graphics memory is under its limit
 // (GRAPHICS_MB, web/lab/hero/fit.js), at the size where it is largest: a phone on its side. Nothing is drawn.
-// picture: the cockpit by day, drawn in software (Mesa), is a picture and not a black one. Written to out/graphics/.
+// picture: the cockpit by day, drawn in software (Mesa), is a picture and not a black one. Written to out/graphics/. A fifth of
+// it lit: the Cessna's is 62 %, the SR-71's 39 % (a black cockpit around its windows), and both are 0 % when the table all
+// daylight passes through stays empty (measured Dec 31, 2026).
 // Neither says anything about frame times, or about how a real chip or browser behaves (docs/cd.md).
 import * as nodeModule from "node:module";
 import { mkdirSync } from "node:fs";
@@ -43,7 +45,7 @@ if (what === "memory") {
   for (let i = 0; i < d.length; i += 4) { const v = 0.2126 * d[i] + 0.7152 * d[i + 1] + 0.0722 * d[i + 2]; sum += v; if (v > 48) lit++; seen.add((d[i] >> 4) << 8 | (d[i + 1] >> 4) << 4 | d[i + 2] >> 4); }
   const n = d.length / 4;
   said = `${(100 * lit / n).toFixed(0)} % lit, mean ${(sum / n).toFixed(0)} of 255, ${seen.size} colours`;
-  if (lit / n < 0.4 || seen.size < 100) faults.push(`the picture is dark or flat: ${said}`);
+  if (lit / n < 0.2 || seen.size < 100) faults.push(`the picture is dark or flat: ${said}`);
 }
 if (sim.inspect("hero").fit !== (phone ? "phone" : "full")) faults.push(`the page took this for a ${sim.inspect("hero").fit} screen`);
 const errors = sim.inspect("hero").errors;

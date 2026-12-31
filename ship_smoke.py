@@ -106,6 +106,12 @@ async def scene(context, base, shots, name, query, ready, draws, timeout, gone=N
     except Exception as err:
         took = time.monotonic() - started
         faults.append(f"{type(err).__name__}: {str(err).splitlines()[0]}")
+        # How far it got: a page that is slow here and a page that stopped look the same from outside.
+        try: faults.append("it got to: " + await page.evaluate("performance.getEntriesByType('mark').map((m) => m.name.replace('sim:', '') + ' ' + (m.startTime / 1000).toFixed(1)).slice(-12).join(', ') + '; it says: ' + document.body.innerText.replace(/\\s+/g, ' ').slice(0, 200)"))
+        except Exception: pass
+        if shots:
+            try: await page.screenshot(path=os.path.join(shots, name.replace(",", "").replace(" ", "-") + "-failed.png"), timeout=20000)
+            except Exception: pass
     await page.close()
     print(f"{'ok  ' if not faults else 'FAIL'} {name}: ready in {took:.1f} s; {notes}  /{query}")
     for f in dict.fromkeys(faults): print("     " + f)

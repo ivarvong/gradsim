@@ -23,7 +23,7 @@ jobs:
           - { part: world, on: ubuntu-24.04 }
           - { part: kernel, on: ubuntu-24.04 }
           - { part: core, on: ubuntu-24.04 }
-          - { part: core-bytes, on: macos-15 }
+          - { part: core-bytes, on: ubuntu-24.04 }
           - { part: programs, on: ubuntu-24.04 }
           - { part: pages, on: ubuntu-24.04 }
           - { part: replays, on: ubuntu-24.04 }
