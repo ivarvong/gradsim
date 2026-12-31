@@ -787,10 +787,9 @@ struct RayQueue { count: atomic<u32>, rays: array<vec4u> }
       // across the sky showed it plainly).
       let up0 = normalize(vec3f(p.x, EARTH_R + alt + p.y, p.z));
       let wide = 0.75 * tc * 2.0 * F.proj.y * CU.far.y / CU.res.y / sqrt(max(abs(dot(up0, dir)), 0.03));
-      // Fibres: ice falling out of small heads and drawn out by the shear, so they bend together over tens of km (the warp),
-      // run finer and finer (1.7 km down to 100 m apart, then 400 to 25 m), and thicken and thin along their length. How much there
-      // is varies smoothly from nothing: three fields added and taken through one wide ramp, no field cut at a threshold
-      // (that drew brush strokes with an edge all round).
+      // A veil: patches some ten km across, each broken into finer ones only half as long again as they are wide and pushed about by the
+      // coarser field, so that nothing in it is ruled (fibres nine times as long as wide read as brush strokes). How much there is varies
+      // smoothly from nothing: three fields added and taken through one wide ramp, no field cut at a threshold.
       let bend = textureSampleLevel(baseT, linR, vec3f(al / 83000.0, 0.31, ac / 67000.0), 1.0).bg - vec2f(0.5, 0.42);
       let a1 = ac + bend.x * 11000.0; let l1 = al + bend.y * 9000.0;
       let f1 = textureSampleLevel(baseT, linR, vec3f(l1 / 21000.0, 0.63, a1 / 13000.0), clamp(log2(wide * 128.0 / 13000.0), 0.0, 5.0));
