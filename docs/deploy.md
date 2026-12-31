@@ -8,6 +8,9 @@ state. Blob bytes live in the SQLite Durable Object below. `web/` itself is a co
 `docs/serving.md` has the caching contract and `bake/pack_text.py` the text-only packaging. A static host has no
 `/mcp` and no `/blobs`; the page's URLs still work.
 
+A push to `main` is checked and released by itself once the repository has its token: docs/cd.md. What follows is what it
+releases, and how to do it by hand.
+
 ## What is deployed
 
 `cloudflare.config.ts` owns the Worker's configuration:
@@ -286,7 +289,8 @@ Gotchas, each found by measurement:
   (`application/wasm`, immutable, compressed), a `/code/...js` (immutable, one value, not joined), `/world/world.json`
   (`no-cache`), an imagery `.webp` and a `*.simtile.bin` (immutable; the bin as `application/x-protobuf`, compressed).
 - `POST /t` with a valid body gives 204; junk 400; a 9 KB body 413; a foreign `Origin` 403;
-  `GET` 200 with `{"off":null}` from the US and `{"off":"europe"}` from Europe, `no-store`.
+  `GET` 200 with `{"off":null}` from the US and `{"off":"europe"}` from Europe, `no-store`, and the version that answered in
+  `x-gradsim-version`.
 - Load the page in a real browser with a fresh profile, then reload: `window.sim.core` ready, a WebGPU canvas, no
   console errors.
 

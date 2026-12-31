@@ -59,7 +59,8 @@ function osOf(ua) {
 
 export async function sink(request, env) {
   const off = startsOff(request.cf?.country);
-  if (request.method === "GET") return Response.json({ off }, { headers: { "cache-control": "no-store" } });
+  // The version that answered, whole: how a release knows whom it is testing (scripts/cd/smoke.mjs).
+  if (request.method === "GET") return Response.json({ off }, { headers: { "cache-control": "no-store", ...(env.VERSION?.id ? { "x-gradsim-version": env.VERSION.id } : {}) } });
   if (request.method !== "POST") return new Response(null, { status: 405, headers: { allow: "GET, POST", "cache-control": "no-store" } });
   const origin = request.headers.get("origin");
   if (origin && !ORIGINS.has(origin)) return empty(403);

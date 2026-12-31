@@ -1,0 +1,10 @@
+{
+  "name": "gradsim-webgpu-node",
+  "version": "1.0.0",
+  "private": true,
+  "description": "What host.mjs needs to draw the page without a browser. Not part of the site: npm ci --prefix scripts/webgpu-node, then GPU_NODE=scripts/webgpu-node.",
+  "dependencies": {
+    "@napi-rs/canvas": "1.2.1",
+    "webgpu": "0.6.2"
+  }
+}
