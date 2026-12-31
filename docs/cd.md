@@ -29,7 +29,7 @@ can't be undone by going back, so it is released by hand (docs/deploy.md). Route
 | core-bytes, programs | `web/sim.wasm` and `web/programs/` are what their sources build. The core has been built on x86-64 Linux since December 24, 2026; a Mac builds the same code to other bytes, so commit the core that Linux builds |
 | replays | flights flown in WebAssembly, replayed natively to the bit; the checkride's score |
 | graphics | the real page on a software chip: graphics memory at its limits, no WebGPU error, and a cockpit by day that isn't dark |
-| browser | the built site in Chrome on GitHub's Mac (`ship_smoke.py`): every page opens and draws, at a phone's size too; all but the Cessna at a computer's |
+| browser | the built site in Chrome on GitHub's Mac (`ship_smoke.py`): every page opens and draws, at a phone's size too, and the example flight display keeps its shape; all but the Cessna at a computer's |
 
 `./check.sh` is the whole gate on one computer. A step that changes there changes in `scripts/cd/check.sh`.
 
