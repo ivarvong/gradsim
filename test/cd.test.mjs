@@ -154,7 +154,7 @@ test("a cancelled run goes back, and one that was killed is settled afterwards",
 
 test("Cloudflare's command line: what is asked of it, and what is read from its answers", async () => {
   const asked = [], answers = {
-    list: JSON.stringify({ deployments: [{ id: "d", versions: [{ version_id: OLD, percentage: 100 }] }, { id: "c", versions: [{ version_id: OTHER, percentage: 100 }] }] }),
+    list: "A new version of cf is out.\n" + JSON.stringify({ deployments: [{ id: "d", versions: [{ version_id: OLD, percentage: 100 }] }, { id: "c", versions: [{ version_id: OTHER, percentage: 100 }] }] }),
     create: `Uploaded gradsim (12.3 sec)\nWorker Version ID: ${NEW}\n`,
   };
   const cf = cloudflare({ worker: "gradsim", run: async (a) => { asked.push(a); return answers[a[2]] ?? ""; } });

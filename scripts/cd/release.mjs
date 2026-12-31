@@ -20,7 +20,7 @@ export const CLASSES = ["BlobStore"];
 export function cloudflare({ worker, run = async (args) => (await promisify(execFile)("npx", ["--no-install", "cf", ...args], { maxBuffer: 64e6, env: { ...process.env, CF_SEND_TELEMETRY: "false", NO_COLOR: "1" } })).stdout }) {
   return {
     async live() {
-      const got = JSON.parse(await run(["workers", "deployments", "list", "--worker", worker]));
+      const said = await run(["workers", "deployments", "list", "--worker", worker]), got = JSON.parse(said.slice(said.search(/[[{]/)));   // a notice may stand before it
       const newest = (Array.isArray(got) ? got : got.deployments ?? got.result?.deployments ?? [])[0];
       if (!newest?.versions?.length) throw new Error("Cloudflare names no deployment of " + worker);
       return newest.versions.map((v) => ({ id: v.version_id, percent: v.percentage }));

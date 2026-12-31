@@ -44,7 +44,8 @@ In their place:
 - **Memory:** the page's own count, which matches the Mac's.
 - **The Cessna at a computer's size in Chrome:** GitHub's Mac is a virtual machine with 7 GB, and loses its graphics chip while
   that airplane loads. The version that was live on December 31, 2026 does the same there, and a real Mac opens both. So the
-  browser opens it at a phone's size, and the software chip draws it at a computer's. `ship_smoke.py` on a real Mac opens all.
+  browser opens it at a phone's size, where it is lost only now and then and gets three tries, and the software chip draws it
+  at a computer's. `ship_smoke.py` on a real Mac opens all, with one try.
 - **A black picture:** the software-drawn cockpit. It catches a shader or a table that is wrong everywhere, not a chip or a
   browser that drops work.
 

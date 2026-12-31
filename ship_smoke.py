@@ -121,9 +121,10 @@ async def scene(context, base, shots, name, query, ready, draws, timeout, gone=N
             try: await page.screenshot(path=os.path.join(shots, name.replace(",", "").replace(":", "").replace(" ", "-") + "-failed.png"), timeout=20000)
             except Exception: pass
     await page.close()
+    lost = bool(faults) and len(starts) > 1
     print(f"{'ok  ' if not faults else 'FAIL'} {name}: ready in {took:.1f} s; {notes}  /{query}")
     for f in dict.fromkeys(faults): print("     " + f)
-    return not faults
+    return "lost" if lost else not faults
 
 async def warm(context, base):
     """A browser that has just started can answer that there is no graphics adapter, and have one a moment later (GitHub's
@@ -169,11 +170,20 @@ async def main():
             await warm(context, base)
             passed = []
             for name, query, ready, draws in [s for s in SCENES if (args.only or '') in s[0] and not (args.small_chip and 'Cessna' in s[0])]: passed.append(await scene(context, base, args.shots, name, query, ready, draws, args.timeout * 1000))
-            for name, query, ready, draws in [s for s in ON_A_PHONE if (args.only or '') in s[0]]: passed.append(await scene(phone, base, args.shots, name, query, ready, draws, args.timeout * 1000))
+            for name, query, ready, draws in [s for s in ON_A_PHONE if (args.only or '') in s[0]]:
+                got = await scene(phone, base, args.shots, name, query, ready, draws, args.timeout * 1000)
+                # GitHub's Mac now and then loses its chip while the Cessna loads for the first time (docs/cd.md). Only that, and
+                # only there, gets two more tries: a page that always loses it still fails, and any other fault fails at once.
+                for again in range(2):
+                    if not (args.small_chip and got == "lost"): break
+                    print(f"     the chip was lost: try {again + 2} of 3"); await warm(context, base)
+                    got = await scene(phone, base, args.shots, name, query, ready, draws, args.timeout * 1000)
+                passed.append(got)
             for name, gone in [w for w in WITHOUT if (args.only or '') in w[0]]: passed.append(await scene(context, base, args.shots, name, "?mode=flight&" + NOON, TOLD, False, args.timeout * 1000, gone))
             await browser.close()
     finally:
         if server: server.terminate()
+    passed = [p is True for p in passed]
     print(f"{sum(passed)} of {len(passed)} scenes passed in {time.monotonic() - started:.0f} s")
     if not all(passed): sys.exit(1)
     print("SHIP SMOKE PASSED")
