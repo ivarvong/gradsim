@@ -30,6 +30,10 @@ SCENES = [
     ("what the site says it sends", "privacy.html", "document.querySelectorAll('dl [data-f]').length >= 6 && /^Usage data o/.test(document.getElementById('switch').textContent)", False),
     ("a link that cannot be opened", "?mode=bogus", "window.sim && sim.refused === true && sim.error === 'bad-mode'", False),
 ]
+# The same page at an iPhone's size, with its smaller sizes of everything (web/lab/hero/fit.js).
+PHONE = {"viewport": {"width": 440, "height": 796}, "device_scale_factor": 3, "is_mobile": True, "has_touch": True,
+         "user_agent": "Mozilla/5.0 (iPhone; CPU iPhone OS 26_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.1 Mobile/15E148 Safari/604.1"}
+ON_A_PHONE = [("a phone: " + name, *rest) for name, *rest in SCENES[:3]]
 # A browser with no WebGPU, and one whose adapter is refused (web/webgpu.js): the page says which browser has it.
 WITHOUT = [
     ("a browser without WebGPU", "Object.defineProperty(Navigator.prototype, 'gpu', { value: undefined })"),
@@ -139,7 +143,7 @@ async def main():
     ap.add_argument("--worker", default="gradsim", help="Worker name for --override")
     ap.add_argument("--shots", default=R.out("ship-smoke"), help="directory for screenshots ('' for none)")
     ap.add_argument("--only", help="only the scenes whose name holds this")
-    ap.add_argument("--extra", default="", help="added to every flight's address, such as &acaodirs=16")
+    ap.add_argument("--small-chip", action="store_true", help="leave out the Cessna at a computer's size (docs/cd.md), and say so")
     ap.add_argument("--timeout", type=float, default=120, help="seconds allowed for each scene to report ready")
     args = ap.parse_args()
     server = None
@@ -155,14 +159,17 @@ async def main():
         async with async_playwright() as p:
             browser = await R.launch(p)
             context = await browser.new_context(viewport={"width": 1280, "height": 800})
+            phone = await browser.new_context(**PHONE)
             if args.override:   # on the site's own requests only: sent to another origin the header fails its CORS preflight
                 pin = {"cloudflare-workers-version-overrides": f'{args.worker}="{args.override}"'}
                 async def pinned(route): await route.continue_(headers={**route.request.headers, **pin})
-                await context.route(base + "/**", pinned)
+                for c in (context, phone): await c.route(base + "/**", pinned)
             print(f"ship smoke: {args.target}{' pinned to ' + args.override if args.override else ''} (Chrome {browser.version}, this machine's GPU)")
+            if args.small_chip: print("LEFT OUT on this chip: the Cessna at a computer's size")
             await warm(context, base)
             passed = []
-            for name, query, ready, draws in [s for s in SCENES if (args.only or '') in s[0]]: passed.append(await scene(context, base, args.shots, name, query + (args.extra if query.startswith('?mode=flight') else ''), ready, draws, args.timeout * 1000))
+            for name, query, ready, draws in [s for s in SCENES if (args.only or '') in s[0] and not (args.small_chip and 'Cessna' in s[0])]: passed.append(await scene(context, base, args.shots, name, query, ready, draws, args.timeout * 1000))
+            for name, query, ready, draws in [s for s in ON_A_PHONE if (args.only or '') in s[0]]: passed.append(await scene(phone, base, args.shots, name, query, ready, draws, args.timeout * 1000))
             for name, gone in [w for w in WITHOUT if (args.only or '') in w[0]]: passed.append(await scene(context, base, args.shots, name, "?mode=flight&" + NOON, TOLD, False, args.timeout * 1000, gone))
             await browser.close()
     finally:
