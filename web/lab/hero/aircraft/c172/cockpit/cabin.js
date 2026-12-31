@@ -1,7 +1,7 @@
 // The 172P's cabin: the inner shell (the fuselage's mould line set in by the wall's thickness and trimmed at the same
 // openings, so every window reveal and door jamb has real depth), headliner on its bows over the spar carry-throughs,
 // floor and toe board, firewall, baggage compartment, the doors' inner panels (riding with the doors), glareshield
-// with a stitched lip, seats on rails with pleated cushions and welts, belts, visors, dome lamp, vents, small props.
+// with a padded lip, seats on rails with pleated cushions and welts, belts, visors, dome lamp, vents, small props.
 // The instrument panel and everything on it is cockpit/panel.js; the moving controls are cockpit/controls.js.
 //
 // SOURCES: [POH] 172P handbook section 6 (cabin dimensions Figure 6-4: 48 in high and 39.5 in wide at the front
@@ -14,7 +14,8 @@ import { ventilator } from "./vent.js";
 import { add, sub, mul, mad, unit, cross, dot, len, lerp, linspace, mix, clamp, smooth, roundRect, toFrame, IN, DEG } from "../../geom/kernel.js";
 import { X, Y, FS, WL, sectionAt, skin, skinNormal, skinZ, gAtY, OPENINGS } from "../lines.js";
 import { SCREEN, GLARE, glareWL, glareBase as base, glareProfile, PANEL, LAMPS } from "../../../../../aircraft/c172-geometry.js";
-import { P, S, WALL, FLOOR_WL, liner, gAtWL, wallFrame, pad, ribbon, loopTube, smoothTube } from "./cabin-kit.js";
+import { JACKS } from "./panel-layout.js";
+import { onPanel, PANEL_R, PANEL_U, PANEL_N, P, S, WALL, FLOOR_WL, liner, gAtWL, wallFrame, pad, ribbon, loopTube, smoothTube } from "./cabin-kit.js";
 
 /** The scheme ("slate", original): blue-grey vinyl bolsters and tweed centres, pale grey walls, off-white headliner,
  *  charcoal carpet, warm grey painted trim, black glareshield. Linear albedos. */
@@ -27,12 +28,14 @@ export const MATERIALS = [
   { name: "cabTrim", baseColor: [0.40, 0.40, 0.385], metallic: 0, roughness: 0.48, coat: 0, kind: "trim" },   // painted posts, window frames, jambs
   { name: "cabPlastic", baseColor: [0.27, 0.27, 0.265], metallic: 0, roughness: 0.55, coat: 0, kind: "trim" },   // moulded panels (baggage, kick)
   { name: "cabGlare", baseColor: [0.018, 0.018, 0.019], metallic: 0, roughness: 0.62, coat: 0, kind: "trim", sort: 2, f0cut: 0.15 },
-  { name: "cabThread", baseColor: [0.45, 0.44, 0.40], metallic: 0, roughness: 0.9, coat: 0, kind: "plain" },
+  { name: "cabScrew", baseColor: [0.30, 0.29, 0.27], metallic: 1, roughness: 0.58, coat: 0, kind: "metal" },   // a head thirty years dull
   { name: "cabWebbing", baseColor: [0.045, 0.047, 0.052], metallic: 0, roughness: 0.85, coat: 0, kind: "plain", grain: "fabric" },
   { name: "cabBlanket", baseColor: [0.10, 0.10, 0.105], metallic: 0, roughness: 0.9, coat: 0, kind: "plain", grain: "fabric" },   // firewall insulation
   { name: "cabLens", baseColor: [0.78, 0.76, 0.68], metallic: 0, roughness: 0.35, coat: 0, kind: "plain", emissive: 0 },          // dome lamp's lens (the renderer lights it)
   { name: "cabGrille", baseColor: [0.03, 0.03, 0.032], metallic: 0, roughness: 0.7, coat: 0, kind: "plain", grain: "pebble" },
   { name: "cabRed", baseColor: [0.55, 0.03, 0.025], metallic: 0, roughness: 0.4, coat: 0.5, kind: "plain" },
+  { name: "cabChart", baseColor: [0.56, 0.55, 0.48], metallic: 0, roughness: 0.8, coat: 0, kind: "plain" },
+  { name: "cabCard", baseColor: [0.52, 0.46, 0.30], metallic: 0, roughness: 0.55, coat: 0, kind: "plain" },
   { name: "cabPaper", baseColor: [0.70, 0.69, 0.64], metallic: 0, roughness: 0.8, coat: 0, kind: "plain" },
 ];
 
@@ -56,12 +59,17 @@ function retainer(part, loop, gOf, mat) {
   for (let i = 0; i < (closed ? n : n - 1); i++) { const a = rows[i], b = rows[(i + 1) % n]; for (const j of [0, 2]) { tri(a[j], b[j], b[j + 1]); tri(a[j], b[j + 1], a[j + 1]); } }
 }
 /** A no. 8 truss-head screw (head 8.2 mm across) in its countersunk cup washer, 11.4 mm: what holds a light airplane's trim. */
+let trimScrews = 0;
 function trimScrew(part, o, axis, turn, M) {
-  part.lathe([[0.0057, -0.0004], [0.0055, 0.0008], [0.0043, 0.0012]], { origin: o, axis, segs: 12, mat: M("steelDark") });
-  part.lathe([[0.0041, 0.0009], [0.0039, 0.0017], [0.0026, 0.0025], [0.0001, 0.0028]], { origin: o, axis, segs: 12, mat: M("steel") });
+  // No two alike: most dull, a few bright, some painted over with the trim, some without their washer, and one place in sixteen empty.
+  const h = Math.abs(Math.sin(++trimScrews * 12.9898) * 43758.5453) % 1, dull = h < 0.62 ? "cabScrew" : h < 0.74 ? "cabTrim" : h < 0.86 ? "steelDark" : "steel";
+  turn += h * 23; o = mad(mad(o, unit(cross(axis, [0.3, 0.8, 0.5])), (h - 0.5) * 0.0024), axis, h < 0.3 ? 0 : -0.0004);
+  if (h > 0.94) { part.lathe([[0.0030, 0.0004], [0.0001, 0.0003]], { origin: o, axis, segs: 12, mat: M("cavity") }); return; }
+  if (h > 0.28) part.lathe([[0.0057, -0.0004], [0.0055, 0.0008], [0.0043, 0.0012]], { origin: o, axis, segs: 12, mat: M(h < 0.74 && h > 0.62 ? "cabTrim" : "steelDark") });
+  part.lathe([[0.0041, 0.0002], [0.0039, 0.0017], [0.0026, 0.0025], [0.0001, 0.0028]], { origin: o, axis, segs: 12, mat: M(dull) });
   const x0 = unit(cross(axis, Math.abs(axis[1]) < 0.9 ? [0, 1, 0] : [1, 0, 0])), y0 = cross(axis, x0), c = Math.cos(turn), s = Math.sin(turn);
   const x = add(mul(x0, c), mul(y0, s)), y = cross(axis, x), top = mad(o, axis, 0.0028);
-  for (const [a, b] of [[x, y], [y, mul(x, -1)]]) part.polygon([[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([i, j]) => mad(mad(top, a, i * 0.0021), b, j * 0.00042)), axis, M("cavity"));
+  for (const [a, b] of h > 0.52 && h < 0.62 ? [[x, y]] : [[x, y], [y, mul(x, -1)]]) part.polygon([[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([i, j]) => mad(mad(top, a, i * 0.0017), b, j * 0.00036)), axis, M(h > 0.3 ? "cavity" : "steelDark"));
 }
 /** Screws along a trim loop, `gap` metres apart, `a` metres back from its edge and `b` proud; where: which of them stand (B). */
 function screwsAlong(part, loop, gap, a, b, M, where = () => true) {
@@ -214,6 +222,13 @@ export function generate(model) {
     f = W(41, -5.2);
     pad(trim, { o: L(f, [0, 0, 0.75]), x: f.x, y: f.y, z: f.z }, 7.2 * IN, 3.0 * IN, { r: 0.012, depth: 0.75 * IN, corner: 0.03, crown: 0.006, mat: M("cabWall"), seg: [56, 8], back: false });
     smoothTube(trim, [[-6.9, 3.0, 0.5], [-3, 2.75, 1.0], [3, 2.75, 1.0], [6.9, 3.0, 0.5]].map((a) => L(f, a)), 0.004, M("cabVinyl"), { segs: 8 });
+    // What a used airplane's doors have: a strip of carpet along the foot with its binding, and a folded chart and a checklist in the pocket.
+    if (d >= 0.75) {
+      const strip = (wl0, wl1, t, mat) => S(trim, (fs, wl) => { const w = W(fs, wl); return mad(w.o, w.z, t * IN); }, linspace(33.6, 60, 40), linspace(wl0, wl1, 5), { mat: M(mat) }, W(46, -9).z);
+      strip(-10.6, -8.75, 0.14, "cabCarpet"); strip(-8.78, -8.5, 0.19, "cabVinyl");
+      const slip = (x, y, tilt, hx, hy, z, mat) => { const c = Math.cos(tilt), n = Math.sin(tilt), X1 = add(mul(f.x, c), mul(f.y, n)); trim.rbox([0, 0, 0], [hx * IN, hy * IN, 0.0011], 0.0008, { frame: { o: L(f, [x, y, z]), x: X1, y: cross(f.z, X1), z: f.z }, mat: M(mat), segs: 1 }); };
+      slip(1.4, 1.7, 0.09, 2.6, 2.7, 0.52, "cabPaper"); slip(0.9, 1.55, 0.15, 2.5, 2.7, 0.40, "cabChart"); slip(-3.2, 1.2, -0.12, 1.7, 2.6, 0.55, "cabCard");
+    }
     // The window: its latch on the sill rail and the hinge along its head (the 172's windows open outward from the bottom).
     f = W(47, 12.55);
     trim.rbox([0, 0, 0.004], [0.9 * IN, 0.3 * IN, 0.004], 0.002, { frame: f, mat: M("plasticBlack") });
@@ -264,25 +279,29 @@ export function generate(model) {
       seen.set(bl, f); return f;
     };
     // Its forward edge turns down into the gap at the glass.
-    const fn = (a, b) => { const p = glareProfile(a, Math.max(0, b), edge); return P(p[0], p[1], p[2] + 1.4 * Math.min(0, b)); };
+    // Vinyl over foam that has sat in the sun: the lip waves a millimetre or two along its length and is creased across in a few places (inches).
+    const wave = (a, b) => { const on = clamp((b - 0.72) / 0.25) * clamp((2.6 - b) / 0.5), crease = (x, w, h) => -h * Math.exp(-(((a - x + 0.35 * (b - 1.4)) / w) ** 2));
+      return on * (0.022 * Math.sin(a * 0.83 + 0.6) + 0.028 * Math.sin(a * 0.37 + 2.1) + 0.008 * Math.sin(a * 2.1 + b * 1.3) + crease(-15.3, 0.42, 0.055) + crease(-14.1, 0.30, 0.03) + crease(-3.9, 0.26, 0.022) + crease(6.3, 0.35, 0.03) + crease(15.9, 0.4, 0.05)); };
+    const fn = (a, b) => { const p = glareProfile(a, Math.max(0, b), edge); return P(p[0], p[1], p[2] + 1.4 * Math.min(0, b) + (d >= 0.75 ? wave(a, b) : 0)); };
     const profile = [-1, ...linspace(0, 1, Math.round(26 * q)), ...linspace(1, 2, 12).slice(1), ...linspace(2, 3, 5).slice(1)];
-    S(gl, fn, linspace(-HB, HB, Math.round(144 * q)), profile, { mat: M("cabGlare"), probe: [0.01, 0.5] }, [0, 1, 0]);
+    S(gl, fn, linspace(-HB, HB, Math.round((d >= 0.75 ? 230 : 144) * q)), profile, { mat: M("cabGlare"), probe: [0.01, 0.5] }, [0, 1, 0]);
     for (const side of [-1, 1]) {
       // Side bolsters run aft from the panel edges to the door posts.
-      gl.rbox(P(21.7, side * 20.02, 2.65), [6.1 * IN, 9.25 * IN, 0.49 * IN], 0.013, { mat: M("cabWall"), segs: 5 });
+      gl.rbox(P(21.7, side * 20.02, 2.65), [6.1 * IN, 9.25 * IN, 0.49 * IN], 0.0075, { mat: M("cabWall"), segs: 5 });
       // The kick panel's own things: its screws, and a pocket with an elastic top.
       if (d >= 0.75) for (const [fs, wl] of [[17.2, 10.6], [21.6, 10.8], [26.4, 10.7], [26.5, 4.4], [26.4, -1.6], [17.2, -1.4], [17.1, 4.6]]) trimScrew(gl, P(fs, side * 19.53, wl), [0, 0, -side], fs * 3 + wl, M);
       if (d < 0.75) continue;
       const pf = { o: P(21.8, side * 19.05, 0.4), x: [side, 0, 0], y: [0, 1, 0], z: [0, 0, -side] };
       pad(gl, pf, 4.1 * IN, 2.7 * IN, { r: 0.009, depth: 0.5 * IN, corner: 0.022, crown: 0.004, mat: M("cabWall"), seg: [40, 6], back: false });
+      // A chart folded small and the checklist stand in it, and a strip of carpet, bound along its top, covers the panel's foot.
+      for (const [x, y, tilt, hx, hy, z, mat] of [[0.7, 1.75, 0.07, 2.0, 2.5, -0.30, "cabChart"], [1.0, 1.55, 0.16, 1.9, 2.5, -0.38, "cabPaper"], [-1.9, 1.5, -0.10, 1.5, 2.2, -0.24, "cabCard"]]) {
+        const cx = Math.cos(tilt), sx = Math.sin(tilt);
+        gl.rbox([0, 0, 0], [hx * IN, hy * IN, 0.0010], 0.0007, { frame: { o: toFrame(pf, [x * IN, y * IN, z * IN]), x: add(mul(pf.x, cx), mul(pf.y, sx)), y: add(mul(pf.x, -sx), mul(pf.y, cx)), z: pf.z }, mat: M(mat), segs: 1 });
+      }
+      gl.rbox(P(21.7, side * 19.52, -4.9), [5.95 * IN, 1.65 * IN, 0.07 * IN], 0.0016, { mat: M("cabCarpet"), segs: 2 });
+      gl.rbox(P(21.7, side * 19.49, -3.2), [5.95 * IN, 0.11 * IN, 0.09 * IN], 0.002, { mat: M("cabVinyl"), segs: 2 });
       smoothTube(gl, [[-3.9, 2.5, -0.35], [-2, 2.55, 0.02], [2, 2.55, 0.02], [3.9, 2.5, -0.35]].map((a) => toFrame(pf, a.map((v) => v * IN))), 0.0035, M("cabVinyl"), { segs: 8 });
     }
-    // The stitched edge where the pilot sees it, half way round the roll: 6 mm stitches 9 mm apart over a welted seam. (It was on the shelf, out
-    // of sight from the seat; the photographs have it on the lip.)
-    const lip = (bl, b, out) => { const e = 0.02, p = fn(bl, b), t = unit(sub(fn(bl + e, b), fn(bl - e, b))), w = unit(sub(fn(bl, b + e), fn(bl, b - e))), nn = cross(t, w), up = nn[0] < 0 ? nn : mul(nn, -1); return { o: mad(p, up, out), x: t, y: cross(up, t), z: up }; };
-    const seam = 1.52, m = Math.round(2 * HB * IN / 0.009 * Math.min(1, d));
-    for (let k = 0; k < m; k++) gl.rbox([0, 0, 0], [0.0029, 0.0006, 0.0005], 0.0005, { frame: lip(-HB + 0.4 + (2 * HB - 0.8) * (k + 0.5) / m, seam - 0.075, 0.0002), mat: M("cabThread"), segs: 1 });
-    if (d >= 0.75) gl.tube(linspace(-HB + 0.2, HB - 0.2, Math.round(110 * q)).map((bl) => lip(bl, seam, 0.0004).o), 0.0015, { segs: 6, mat: M("cabGlare"), caps: "none" });
     // Defroster outlets at the windscreen's base.
     for (const s of [-1, 1]) {
       const bl = s * 7.5, fs = base(bl) + 1.3, o = P(fs, bl, glareWL(fs, bl)), up = unit([GLARE.lipWL - GLARE.baseWL, GLARE.lipFS - SCREEN.baseFS, 0]), f = { o, x: [0, 0, 1], y: [up[1], -up[0], 0], z: up };
@@ -393,6 +412,12 @@ export function generate(model) {
       for (const b of [4.6, 11.2]) t.rbox(P(33.6, s * b, 34.1), [0.006, 0.005, 0.012], 0.002, { mat: M("cabTrim") });
     }
     for (const s of [-1, 1]) ventilator(t, s);
+    // The right seat's headset is on the hook behind it: its two plugs stand in the jacks under the panel, their leads hanging to the floor.
+    if (d >= 0.75) JACKS.forEach(([, b, w], k) => {
+      const j = onPanel(b, w, 0.05), fr = (x, y, z) => add(j, add(mul(PANEL_R, x * IN), add(mul(PANEL_U, y * IN), mul(PANEL_N, z * IN))));
+      t.lathe([[0.0035, 0], [0.0062, 0.002], [0.0066, 0.020], [0.0048, 0.026], [0.0030, 0.034]], { origin: j, axis: PANEL_N, segs: 14, mat: M("plasticBlack") });
+      smoothTube(t, [fr(0, 0, 1.2), fr(0.1, -0.5, 2.3), fr(-0.2 - 0.5 * k, -3.2, 2.9), fr(-0.6 - 0.9 * k, -7, 3.6 + k), fr(-2.4 + k * 0.4, -12, 7), fr(-3.2, -14.3, 14)], 0.0022, M("rubber"), { segs: 6, n: 60 });
+    });
     // Fire extinguisher on the floor between the front seats.
     {
       const o = P(52.5, 0, FLOOR_WL + 1.85), ax = [1, 0, 0];

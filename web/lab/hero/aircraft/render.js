@@ -18,6 +18,7 @@ import { MAT } from "../lighting.js";
 import { LIVERY_WGSL, drawRegistration } from "./c172/livery.js";
 import { REFLECTION_WGSL } from "./c172/reflection.js";
 import { X, Y } from "./c172/lines.js";
+import { PANEL, IN } from "../../../aircraft/c172-geometry.js";
 import { bakeOcclusion } from "./gpu-ao.js";
 import { packVertices, VERT_BYTES } from "./geom/pack.js";
 
@@ -50,8 +51,25 @@ fn modelSurface(ids: vec4u, p: vec3f, uv: vec2f, nb: vec3f, fw: f32) -> MS { var
 // Where hands go in the 172's cabin, x forward and y up (cabin.js: the inner handle at FS 36.5, WL 4.6; the window's latch at FS 47, WL 12.6;
 // the post beside the windscreen, held on the way in: FS 29, WL 20), and the doors' window sill.
 const V2 = (fs, wl) => `vec2f(${X(fs).toFixed(4)}, ${Y(wl).toFixed(4)})`;
-const HANDS_WGSL = `const HAND_A = ${V2(36.5, 4.6)}; const HAND_B = ${V2(47, 12.6)}; const HAND_C = ${V2(29, 20)}; const SILL_Y = ${Y(13).toFixed(4)};\n`;
-const acWgsl = (shading) => FRAME_WGSL + GBUF_WGSL + PART_WGSL + HANDS_WGSL + /* wgsl */`
+const HANDS_WGSL = `const HAND_A = ${V2(36.5, 4.6)}; const HAND_B = ${V2(47, 12.6)}; const HAND_C = ${V2(29, 20)}; const SILL_Y = ${Y(13).toFixed(4)}; const JOINT_HI = ${Y(24.3).toFixed(4)}; const JOINT_X = ${X(30.6).toFixed(4)}; const JOINT_LO = ${Y(-8.4).toFixed(4)};\n`;
+/**
+ * How much of the cabin's light reaches a place on the 172's panel, 0.25 to 1. The shelf overhead hides the sky from its top, the two people in front of
+ * it hide most of the middle, and the door windows leave the most at its ends, the left first: its window is the nearer. CHOSEN against photographs of
+ * panels by day, whose dials are two to three times as bright low and outboard as under the shelf. No texture: two noises.
+ */
+const panelLightWgsl = (on) => !on ? "fn panelLight(p: vec3f) -> f32 { return 1.0; }\n" : /* wgsl */`
+fn panelLight(p: vec3f) -> f32 {
+  let up = (p.y - ${Y(PANEL.bottomWL).toFixed(4)}) / ${((PANEL.topWL - PANEL.bottomWL) * IN).toFixed(4)};
+  let off = abs(p.x - ${X(PANEL.fs).toFixed(4)} + (p.y - ${Y(PANEL.midWL).toFixed(4)}) * ${(-Math.tan(PANEL.lean)).toFixed(5)});
+  let here = smoothstep(0.16, 0.07, off) * smoothstep(1.16, 1.08, up);
+  if (here <= 0.0) { return 1.0; }
+  let ends = 0.92 * exp(-(p.z + ${(PANEL.halfWidth * IN).toFixed(4)}) / 0.20) + 0.62 * exp((p.z - ${(PANEL.halfWidth * IN).toFixed(4)}) / 0.17);
+  let shelf = mix(0.24, 1.0, smoothstep(1.02, 0.25, up + (vnoise(p.zy * 5.0 + 2.0) - 0.5) * 0.18));
+  let f = shelf * (0.50 + 0.50 * sat(ends)) * (0.88 + 0.24 * vnoise(p.zy * 9.0 + 40.0));
+  return mix(1.0, clamp(f, 0.0, 1.0), here);
+}
+`;
+const acWgsl = (shading) => FRAME_WGSL + GBUF_WGSL + PART_WGSL + HANDS_WGSL + panelLightWgsl(!shading) + /* wgsl */`
 @group(0) @binding(0) var<uniform> F: Frame;
 @group(1) @binding(0) var<uniform> P: Part;
 @group(1) @binding(1) var<uniform> M: Materials;
@@ -294,17 +312,38 @@ fn trimDetail(p: vec3f, nb: vec3f, contact: f32, sort: f32, fw: f32, fg: f32) ->
   let cell = noise3(p * fr); let cell2 = noise3(p * fr + 17.0);
   let wide = max(0.035, fg * fr * 0.16);
   let crease = exp(-(cell - 0.5) * (cell - 0.5) / (wide * wide));
-  o.n = sag * select(0.075, 0.05, shelf) + (vec3f(cell, cell2, cell + cell2 * 0.7 - 0.35) - 0.5) * select(0.30, 0.30, shelf) * f;
+  o.n = sag * select(0.075, 0.05, shelf) + (vec3f(cell, cell2, cell + cell2 * 0.7 - 0.35) - 0.5) * select(0.17, 0.40, shelf) * f;
   // Colour: broad fading, blotches a hand wide, and the creases' own dirt.
   let broad = vnoise(q.xy * 0.42 + q.z * 0.3) - 0.5; let blot = noise3(p * 19.0) - 0.5;
-  var k = 1.0 + broad * 0.10 + blot * 0.15 - (crease - 0.32) * select(0.10, 0.25, shelf) * f;
+  var k = 1.0 + broad * 0.16 + blot * 0.09 - (crease - 0.32) * select(0.035, 0.42, shelf) * f;
+  // Where two mouldings meet: a joint a millimetre and a half wide that wanders, one side a shade darker and dirt drawn along it. One across the
+  // posts and one across the doors' lower panels (WL 24.3 and -8.4: CHOSEN, clear of handle, latch and hinge).
+  if (sort < 0.5 && abs(nb.y) < 0.8) {
+    for (var j = 0; j < 2; j++) {
+      var d = p.y - select(JOINT_HI, JOINT_LO, j == 1) - p.x * select(0.035, -0.012, j == 1) - 0.0045 * step(JOINT_X, p.x);
+      if (abs(d) < 0.05) {
+        d -= (vnoise(vec2f(p.x * 11.0, 3.0 + f32(j) * 9.0)) - 0.5) * 0.004;
+        let line = smoothstep(0.0008 + fw * 0.7, max(0.0008 - fw * 0.7, 0.0), abs(d)) * sat(0.0022 / max(fw, 1e-5));
+        k *= (1.0 - 0.72 * line) * (1.0 - 0.10 * exp(-abs(d) * 260.0) * (0.5 + vnoise(p.xz * 60.0))) * select(1.0, 0.955, d < 0.0);
+        o.n += vec3f(0.0, sign(d) * 0.30 * exp(-abs(d) * 420.0) * (1.0 - line), 0.0);
+      }
+    }
+  }
   // The sun yellows ABS and vinyl unevenly.
   let yellow = sat(0.45 + broad * 1.3 + blot * 0.8);
   o.tint = mix(vec3f(1.0), vec3f(1.0, 0.965, 0.87), select(yellow, 0.0, shelf));
   // Grime gathers where another part stands over the surface, and where hands go: the pull, the latch, the post beside the windscreen.
   let hand = exp(-dot(p.xy - HAND_A, p.xy - HAND_A) * 95.0) + exp(-dot(p.xy - HAND_B, p.xy - HAND_B) * 130.0) + 0.8 * exp(-dot(p.xy - HAND_C, p.xy - HAND_C) * 60.0);
-  let grime = sat(contact * 1.5 * (0.6 + 0.8 * cell2) + select(hand * (0.55 + blot * 2.2), 0.0, shelf));
-  o.tint *= mix(vec3f(1.0), vec3f(0.66, 0.60, 0.51), grime * 0.55);
+  // Runs and thumb marks: streaks drawn down the sheet by damp, in a few places only.
+  var run = smoothstep(0.42, 0.72, vnoise(q.xy * 0.9 + 60.0));
+  if (run > 0.0) { run *= smoothstep(0.60, 0.86, vnoise(vec2f((p.x + p.z) * 46.0, p.y * 3.1 + 8.0))); }
+  var fingers = 0.0;
+  if (hand > 0.02 && !shelf) { fingers = sat(hand) * (0.12 + 0.85 * smoothstep(0.44, 0.80, vnoise(vec2f(p.x * 95.0 + p.y * 30.0, p.y * 52.0) + 70.0))); }
+  // (finger marks: smears two to four centimetres long, not an even tone)
+  let grime = sat(contact * 1.9 * (0.45 + 0.7 * cell2 + 0.6 * blot) + select(run * 0.30, 0.0, shelf) + fingers);
+  o.tint *= mix(vec3f(1.0), vec3f(0.60, 0.555, 0.48), grime * 0.75);
+  // Shoes: scuffed grey in patches from the floor up to the knee.
+  if (sort < 0.5 && p.y < SILL_Y) { o.tint *= 1.0 - 0.34 * smoothstep(SILL_Y - 0.16, SILL_Y - 0.50, p.y + (vnoise(q.xy * 1.3 + 77.0) - 0.5) * 0.30) * (0.35 + 0.9 * vnoise(vec2f(p.x * 31.0, p.y * 17.0))); }
   o.rough = (blot * 0.5 + grime * 0.1 - select(hand * 0.10, 0.0, shelf));
   // Scuffs: hairs a millimetre wide and 2 to 4 cm long, bent and never two alike, in patches, most of them below the sill.
   let low = mix(0.30, 1.0, smoothstep(SILL_Y + 0.12, SILL_Y - 0.05, p.y));
@@ -448,7 +487,12 @@ override LOD_FADE: bool = false;
     // Cabin-only material channel: printed faces / pointers at 1, the
     // stationary fittings' local obstruction at 0..0.5 everywhere else.
     // inkOnly: a painted plate, whose lettering counts as printed and whose paint does not.
-    param = select(0.5 * i.ao.y, 1.0, (kind == ${KIND.art} && (m.fx.w < 0.5 || luma(albedo) > 0.10)) || m.fx.z > 0.5);
+    // A print's own share of the light (panelLight) goes in the top quarter of the channel: lighting.js.
+    let share = panelLight(i.local);
+    // The sheet itself: rubbed paler where hands and cloths pass, dull with dust elsewhere.
+    if (gk == ${GRAIN.wrinkle}) { albedo *= (0.42 + 0.95 * share) * (0.72 + 0.62 * vnoise(i.local.zy * 17.0) + 0.28 * vnoise(i.local.zy * 71.0)); }
+    occ *= mix(0.40, 1.0, share);
+    param = select(0.5 * i.ao.y, 0.76 + 0.24 * share, (kind == ${KIND.art} && (m.fx.w < 0.5 || luma(albedo) > 0.10)) || m.fx.z > 0.5);
   }
   if (coat > 0.0) { id = ${MAT.clearcoat}.0; param = coat; }
   if (m.surf.w > 0.0) {
@@ -458,7 +502,9 @@ override LOD_FADE: bool = false;
     // The radio rheostat follows panel lighting. It needs full
     // brightness in daylight and much less at a dark-adapted exposure.
     let dim = select(1.0, mix(1.0, 0.045, F.craft.w), kind == ${KIND.art});
-    param = sqrt(m.surf.w / 4000.0 * lit * dim);
+    // No two segments of an old gas-discharge display glow alike, nor one end of a digit as the other.
+    let uneven = select(1.0, 0.55 + 0.9 * vnoise(i.local.zy * 95.0) * (0.6 + 0.8 * vnoise(i.local.zy * 21.0 + 5.0)), kind == ${KIND.art});
+    param = sqrt(m.surf.w / 4000.0 * lit * dim * uneven);
   }
   var o: GOut;
   // Widen in alpha^2 (alpha = rough^2); the clear coat has a fixed lobe in the lighting pass, so fade it instead.
@@ -472,6 +518,9 @@ override LOD_FADE: bool = false;
 }`;
 const AC_WGSL = acWgsl(null);
 
+// The panel's axes in the body frame (c172/cockpit/panel.js PANEL_FRAME): up its face, and out of it towards the pilot.
+const PANEL_Y = [Math.sin(PANEL.lean), Math.cos(PANEL.lean)], PANEL_Z = [-Math.cos(PANEL.lean), Math.sin(PANEL.lean)];
+const sum3 = (v, [x, y]) => `(${v}.x * ${x.toFixed(5)} + ${v}.y * ${y.toFixed(5)})`;
 const GLASS_WGSL = FRAME_WGSL + ATMOS_WGSL + BRDF_WGSL + PART_WGSL + REFLECTION_WGSL + /* wgsl */`
 @group(0) @binding(0) var<uniform> F: Frame;
 @group(0) @binding(1) var envT: texture_2d<f32>;
@@ -481,7 +530,7 @@ const GLASS_WGSL = FRAME_WGSL + ATMOS_WGSL + BRDF_WGSL + PART_WGSL + REFLECTION_
 @group(0) @binding(5) var irrT: texture_2d<f32>;
 @group(1) @binding(0) var<uniform> P: Part;
 @group(1) @binding(1) var<uniform> M: Materials;
-struct VOut { @builtin(position) pos: vec4f, @location(0) rel: vec3f, @location(1) normal: vec3f, @location(2) local: vec3f, @location(3) @interpolate(flat) ids: vec4u }
+struct VOut { @builtin(position) pos: vec4f, @location(0) rel: vec3f, @location(1) normal: vec3f, @location(2) local: vec3f, @location(3) @interpolate(flat) ids: vec4u, @location(4) uv: vec4f }
 // The packed vertex (32 B: position f32x3, octahedral normal snorm16x2 (Cigolle et al. 2014), chart coordinates f32x2,
 // chart scales f16x2, ids u8x4).
 fn octDecode(e: vec2f) -> vec3f {
@@ -493,7 +542,7 @@ fn octDecode(e: vec2f) -> vec3f {
   var o: VOut;
   let n = octDecode(ne); let uv = vec4f(st, sc);
   o.rel = (P.model * vec4f(p, 1.0)).xyz;
-  o.pos = F.viewProj * vec4f(curve(o.rel), 1.0); o.normal = (P.model * vec4f(n, 0.0)).xyz; o.local = p; o.ids = k;
+  o.pos = F.viewProj * vec4f(curve(o.rel), 1.0); o.normal = (P.model * vec4f(n, 0.0)).xyz; o.local = p; o.ids = k; o.uv = uv;
   return o;
 }
 fn sunAt(rel: vec3f) -> vec3f {
@@ -528,29 +577,40 @@ fn noise3g(p: vec3f) -> f32 { return (vnoise(p.xy + p.z * vec2f(0.37, 0.71)) + v
   var N = normalize(i.normal);
   let V = normalize(-i.rel);
   if (dot(N, V) < 0.0) { N = -N; }
-  let onSheet = vec2f(i.local.z, i.local.x * 0.62 + i.local.y * 0.78);                    // along the windscreen: across, and up it (m)
+  let onSheet = vec2f(i.local.z, 0.63 - i.local.x * 0.77 + i.local.y * 0.64);             // along the windscreen: across, and up it from its foot (m); it slopes 40 degrees
   let sx = dpdx(onSheet); let sy = dpdy(onSheet);
   // Instrument covers are flat, sheltered glass. The forward-scattering
   // film, distortion and tint of a full windscreen do not belong on a dial.
   let toLocal = transpose(mat3x3f(P.model[0].xyz, P.model[1].xyz, P.model[2].xyz));
   if (P.flags.w == 1.0) {
-    // No two covers stand quite alike, and none is quite flat: a degree or two, turning slowly across the panel. So each dial has a sheen of its
-    // own, with a curved edge, as in every photograph of a panel.
-    let u = i.local.zy * 10.0;
-    let r = reflect(-V, normalize(N + (P.model * vec4f(0.0, vnoise(u) - 0.5, vnoise(u + 31.0) - 0.5, 0.0)).xyz * 0.11));
+    // No two covers stand quite alike (panel.js tilts each one's normals its own way), and none is quite flat: a degree, turning slowly across
+    // it. So a few mirror a corner of a door's window, with a curved edge, and the rest the dark of the cabin.
+    let u = i.local.zy * 13.0;
+    let r = reflect(-V, normalize(N + (P.model * vec4f(0.0, vnoise(u) - 0.5, vnoise(u + 31.0) - 0.5, 0.0)).xyz * 0.075));
     let rl = toLocal * r;
-    let open = dialReflection(i.local, rl);
+    let dial = i.uv.z > 1.5;                   // a round cover: uv from its centre in its own radii, the face's depth under it, its sheen's strength
+    let open = dialReflection(i.local, rl) * select(0.6, i.uv.w, dial);
     let fr = 0.039 + 0.961 * pow(1.0 - sat(dot(N, V)), 5.0);
     let both = 2.0 * fr / (1.0 + fr);          // the cover's two faces
-    let env = textureSampleLevel(envT, linWrap, envUv(r), 1.0).rgb * F.sunE.rgb;
+    // (Of the sky at the horizon, where haze and cloud are: with the zenith's blue the glasses looked tinted.)
+    var env = textureSampleLevel(envT, linWrap, envUv(vec3f(r.x, abs(r.y) * 0.5 + 0.06, r.z)), 2.0).rgb * F.sunE.rgb; env = mix(vec3f(luma(env)), env, 0.35) * 1.5;
     // Where no window stands in the glass, the lit cabin does: a pilot's shirt, the seats, the pale trim, by the light that comes in to them
     // (a seventh of the sky's and a thirtieth of the sun's: CHOSEN, a pale shirt at 1,500 cd/m^2 at noon).
     let up = P.model[1].xyz;
     let lit = (textureSampleLevel(irrT, linWrap, envUv(up), 0.0).rgb * 0.15 + sunTrans(transT, lin, 0.2, F.sunDir.y) * sat(F.sunDir.y) * 0.035) * F.sunE.rgb / PI;
     let room = lit * vec3f(1.0, 0.97, 0.92) * mix(0.12, 1.9, smoothstep(0.28, 0.72, vnoise(rl.zy * 2.6 + vec2f(3.1, 7.7)))) * smoothstep(-1.0, 0.1, rl.y + 0.35);
-    // And a breath of dust, more of it low on the glass.
-    let film = lit * 0.014 * (0.5 + vnoise(i.local.zy * 60.0));
-    return vec4f(cabinSheen(mix(room, env * 0.6, open) * both + film, 0.17), both);
+    // And a breath of dust, more of it low on the glass, where a cloth never quite goes.
+    let film = lit * 0.014 * (0.5 + vnoise(i.local.zy * 60.0)) * select(1.0, 1.0 + 2.5 * smoothstep(0.55, 1.0, length(i.uv.xy + vec2f(0.0, 0.12))), dial);
+    // The bezel's shade on the face down its barrel, needles and all: deepest under the upper rim, for the light comes in over the pilot's
+    // shoulders. Taken where this pixel's ray meets the face, so that it lies on the face and not on the glass.
+    var shade = 0.0;
+    if (dial) {
+      let vl = toLocal * V; let vz = max(${sum3("vl", PANEL_Z)}, 0.2);
+      let q = i.uv.xy - vec2f(vl.z, ${sum3("vl", PANEL_Y)}) / vz * (i.uv.z - 2.0);
+      shade = 1.0 - (1.0 - 0.66 * smoothstep(0.80, 1.08, length(q + vec2f(-0.10, 0.62) * (i.uv.z - 2.0)))) * (1.0 - 0.34 * smoothstep(0.72, 1.0, length(q)));
+    }
+    let seen = mix(room, env, open) * both + film;
+    return vec4f(cabinSheen(seen, mix(0.13, 0.46, open)), 1.0 - (1.0 - both) * (1.0 - shade));
   }
   // Blown acrylic is never optically flat: a slow waviness of a few milliradians.
   let pl = i.local;
@@ -589,6 +649,14 @@ fn noise3g(p: vec3f) -> f32 { return (vnoise(p.xy + p.z * vec2f(0.37, 0.71)) + v
     let q = onSheet;
     let arc = length(q - vec2f(-0.35, -0.55));
     film = 0.35 + 0.75 * fbm(q * 5.0 + 3.0) + 0.55 * (vnoise(vec2f(arc * 34.0, atan2(q.y + 0.55, q.x + 0.35) * 3.0)) - 0.5);
+    // Wiped with a sleeve: a few broad bent smears, each of its own length and strength, and a patch of finger marks low on the left.
+    let bent = q + vec2f(0.0, 0.10) * sin(q.x * 5.0 + 1.0) + (vnoise(q * 6.0) - 0.5) * 0.05;
+    film += 0.9 * smoothstep(0.60, 0.92, vnoise(vec2f(bent.x * 2.2 + 5.0, bent.y * 15.0))) * smoothstep(0.35, 0.75, vnoise(q * 2.7 + 31.0));
+    let hand = q - vec2f(-0.30, 0.36);
+    if (dot(hand, hand) < 0.0057) {
+      let tip = fract(hand / 0.024) - 0.5 - (vec2f(hash21(floor(hand / 0.024) + 2.0), hash21(floor(hand / 0.024) + 8.0)) - 0.5) * 0.45;
+      film += 1.3 * step(0.45, hash21(floor(hand / 0.024) + 4.0)) * smoothstep(0.40, 0.16, length(tip * vec2f(1.0, 0.72))) * smoothstep(0.075, 0.03, length(hand)) * sat(1.6 - length(sx) * 260.0);
+    }
     film = max(film + 0.5 * smoothstep(0.55, 0.85, vnoise(q * 9.0 + 17.0)), 0.1);
     haze = 0.007 + 0.021 * film + 0.020 * pow(1.0 - nv, 2.0);
     // Specks of dust and what is left of insects: out of focus each is a disc as the aperture is, round and 6 to 15 pixels wide on a picture 870
@@ -613,19 +681,8 @@ fn noise3g(p: vec3f) -> f32 { return (vnoise(p.xy + p.z * vec2f(0.37, 0.71)) + v
   let vs = dot(-V, F.sunDir.xyz);
   if (vs > 0.0) {
     let sheet = select(0.55 + 0.9 * fbm(pl.zy * 7.0 + pl.x * 3.0), 0.7 + film + 2.0 * bug, inside);
-    let a1 = dot(pl, vec3f(0.31, 0.83, 0.46)); let b1 = dot(pl, vec3f(0.62, -0.52, 0.59));
-    let a2 = dot(pl, vec3f(-0.44, 0.35, 0.83)); let b2 = dot(pl, vec3f(0.55, 0.80, -0.24));
-    let hair = pow(vnoise(vec2f(a1 * 1400.0, b1 * 18.0)), 9.0) + pow(vnoise(vec2f(a2 * 1100.0, b2 * 14.0 + 3.0)), 9.0);
     let lit = sat(abs(dot(N, F.sunDir.xyz)) * 5.0);
-    var veil = 0.0045 * sheet * (phaseHG(vs, 0.82) + 0.25 * phaseHG(vs, 0.45)) + 0.9 * hair * pow(vs, 28.0) * 0.02;
-    if (vs > 0.82) {
-      // Years of polishing leave fine scratches every way; only those square to the line towards the sun send it on, so they show as short arcs
-      // round it. Taken in the sun's own polar coordinates, a scratch 0.5 to 1 mrad wide.
-      let e1 = normalize(cross(F.sunDir.xyz, vec3f(0.13, 0.99, 0.05))); let e2 = cross(F.sunDir.xyz, e1);
-      let d = vec2f(dot(-V, e1), dot(-V, e2)); let rr = length(d);
-      let arcs = pow(vnoise(vec2f(rr * 620.0, atan2(d.y, d.x) * (5.0 + floor(rr * 18.0)))), 7.0);
-      veil += arcs * 0.05 * pow(vs, 22.0);
-    }
+    let veil = 0.0045 * sheet * (phaseHG(vs, 0.82) + 0.25 * phaseHG(vs, 0.45));
     L += Es * lit * veil / max(nv, 0.25) * vec3f(1.0, 0.97, 0.92);
   }
   var alpha = sat(0.02 + max(absorb.r, max(absorb.g, absorb.b)) + Fr + haze + 0.09 * bug);

@@ -256,7 +256,8 @@ function drawPlate(c, w, h, name, b0, w0, b1, w1, kind, T) {
   const bgc = kind === "overlay" ? OVERLAY : kind === "card" ? CARD : "#0b0b0c", ink = kind === "card" ? "#141414" : INK;
   c.fillStyle = bgc; c.fillRect(-w / 2, -h / 2, w, h);
   if (kind !== "overlay") { c.lineWidth = 0.012 * q; c.strokeStyle = kind === "card" ? "#555" : "#5a5953"; c.strokeRect(-w / 2 + 0.02 * q, -h / 2 + 0.02 * q, w - 0.04 * q, h - 0.04 * q); }
-  const label = (s, b, wl, size = 0.15, color = ink, align = "center", weight = 600) => lines(c, s, X(b), Y(wl), size * q, color, align, weight);
+  // Letters under 4 pixels from the seat (0.12 in) are thinner and greyer, as small print is: at full white and bold they read as rows of dashes.
+  const label = (s, b, wl, size = 0.15, color = ink, align = "center", weight = 600) => lines(c, s, X(b), Y(wl), size * q, size < 0.12 && kind !== "card" && color === ink ? "#a8a59b" : color, align, size < 0.12 && weight === 600 ? 500 : weight);
   const mid = [(b0 + b1) / 2, (w0 + w1) / 2];
   switch (name) {
     case "plateSwitch": {
@@ -294,14 +295,14 @@ function drawPlate(c, w, h, name, b0, w0, b1, w1, kind, T) {
     case "plateParkBrake": label("PARKING BRAKE  ·  PULL ON", mid[0], mid[1], 0.095); break;
     case "placardReg": label(T.registration, mid[0], mid[1] - 0.01, 0.27, ink, "center", 700); break;
     case "placardVa": label(`MANEUVER SPEED · 99 KIAS`, mid[0], mid[1], 0.115); break;
-    case "placardManeuver": label("MANEUVERS: NORMAL CATEGORY\nNO ACROBATIC MANEUVERS\nINCLUDING SPINS APPROVED", mid[0], mid[1], 0.105); break;
-    case "placardSmoking": label("NO SMOKING", mid[0], mid[1] + 0.2, 0.15, ink, "center", 700); label("FASTEN SEAT BELTS", mid[0], mid[1] - 0.2, 0.12, ink, "center", 700); break;
+    case "placardManeuver": label("MANEUVERS: NORMAL CATEGORY\nNO ACROBATIC MANEUVERS\nINCLUDING SPINS APPROVED", mid[0], mid[1], 0.15, ink, "center", 500); break;
+    case "placardSmoking": label("NO SMOKING", mid[0], mid[1] + 0.2, 0.19, ink, "center", 700); label("FASTEN SEAT BELTS", mid[0], mid[1] - 0.2, 0.16, ink, "center", 700); break;
     case "placardSpeeds":
-      label("AIRSPEED LIMITATIONS  KIAS", mid[0], w1 - 0.2, 0.095, ink, "center", 700);
-      label(`MANEUVERING  2400 LB   99\nMAX FLAPS EXTENDED   ${C172P.vfe}\nMAX STRUCTURAL CRUISE  ${C172P.vno}\nNEVER EXCEED   ${C172P.vne}`, mid[0], mid[1] - 0.14, 0.092);
+      label("AIRSPEED LIMITATIONS  KIAS", mid[0], w1 - 0.22, 0.135, ink, "center", 700);
+      label(`MANEUVERING  2400 LB   99\nMAX FLAPS EXTENDED   ${C172P.vfe}\nMAX STRUCTURAL CRUISE  ${C172P.vno}\nNEVER EXCEED   ${C172P.vne}`, mid[0], mid[1] - 0.14, 0.15, ink, "center", 500);
       break;
     case "placardLimits":
-      label("THIS AIRPLANE MUST BE OPERATED AS A NORMAL OR UTILITY CATEGORY\nAIRPLANE IN COMPLIANCE WITH THE OPERATING LIMITATIONS STATED IN\nTHE FORM OF PLACARDS, MARKINGS AND MANUALS.\n\nNO ACROBATIC MANEUVERS APPROVED IN THE NORMAL CATEGORY.\nALTITUDE LOSS IN A STALL RECOVERY 180 FT.\nFLIGHT INTO KNOWN ICING CONDITIONS PROHIBITED.\nTHIS AIRPLANE IS CERTIFIED FOR DAY - NIGHT - VFR - IFR FLIGHT.", mid[0], mid[1], 0.118);
+      label("THIS AIRPLANE MUST BE OPERATED AS A NORMAL OR UTILITY CATEGORY\nAIRPLANE IN COMPLIANCE WITH THE OPERATING LIMITATIONS STATED IN\nTHE FORM OF PLACARDS, MARKINGS AND MANUALS.\n\nNO ACROBATIC MANEUVERS APPROVED IN THE NORMAL CATEGORY.\nALTITUDE LOSS IN A STALL RECOVERY 180 FT.\nFLIGHT INTO KNOWN ICING CONDITIONS PROHIBITED.\nTHIS AIRPLANE IS CERTIFIED FOR DAY - NIGHT - VFR - IFR FLIGHT.", mid[0], mid[1], 0.15, ink, "center", 500);
       break;
     case "plateMap": label("MAP", mid[0], mid[1], 0.14); break;
     case "placardCompass": {
@@ -347,6 +348,7 @@ function radioUpdates(make, scale, initial) {
   };
 }
 
+const AGED = { vsi: "#eee2c4", adf: "#f0e6cc", clock: "#e2dcc6", tach: "#dedcd4", tc: "#e9e7e0", cdi: "#e4e4e2", obs: "#ebe6d6", fuel: "#dcd6c2", oil: "#d8d4c6" };
 /** Draw the whole atlas. See the head of this file. */
 export function drawArt(makeCanvas = null, opts = {}) {
   const scale = opts.scale ?? 1, W = Math.round(ATLAS.width * scale), H = Math.round(ATLAS.height * scale), T = { ...DEFAULT_TEXT, ...(opts.text ?? {}) };
@@ -362,6 +364,8 @@ export function drawArt(makeCanvas = null, opts = {}) {
     c.translate((r.x + r.w / 2) * scale, (r.y + r.h / 2) * scale); c.scale(scale, scale);
     c.lineCap = "butt"; c.lineJoin = "miter";
     draw(c, r.w, r.h, T);
+    // Faces fade each in its own way: some whites have gone the colour of old paper, some are only dull.
+    if (AGED[name]) { c.globalCompositeOperation = "multiply"; c.fillStyle = AGED[name]; c.fillRect(-r.w / 2 - 3, -r.h / 2 - 3, r.w + 6, r.h + 6); }
     c.restore();
   }
   return { canvas, width: W, height: H, scale, cells: ATLAS.cells, update: radioUpdates(make, scale, T) };
