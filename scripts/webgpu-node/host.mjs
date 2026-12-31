@@ -3,7 +3,7 @@
 // flight page on a software GPU: shaders compile, pictures come out, work can be counted. Its times say nothing
 // about a real GPU and are not printed.
 //
-// The two packages are not the repo's: install them anywhere (npm i webgpu@0.6.2 @napi-rs/canvas) and name that
+// The two packages are not the site's: npm ci --prefix scripts/webgpu-node, or install them anywhere, and name that
 // directory in GPU_NODE. On Linux without a GPU: apt-get install mesa-vulkan-drivers (llvmpipe).
 import { createRequire } from "node:module";
 import { readFileSync, writeFileSync } from "node:fs";
@@ -94,7 +94,7 @@ function patchQueue() {
 export function installGpu($) {
   patchQueue();
   const set = (name, value) => Object.defineProperty(globalThis, name, { value, writable: true, configurable: true });
-  const gpu = create([]); gpu.getPreferredCanvasFormat ??= () => "bgra8unorm";
+  const gpu = create(process.env.GPU_BACKEND ? ["backend=" + process.env.GPU_BACKEND] : []); gpu.getPreferredCanvasFormat ??= () => "bgra8unorm";
   const ask = gpu.requestAdapter.bind(gpu);
   Object.defineProperty(navigator, "gpu", { configurable: true, value: { getPreferredCanvasFormat: () => "bgra8unorm", wgslLanguageFeatures: gpu.wgslLanguageFeatures,
     
