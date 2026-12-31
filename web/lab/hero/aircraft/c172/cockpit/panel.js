@@ -38,18 +38,18 @@ import { FIT } from "../../../fit.js";
 export const MATERIALS = [
   { name: "panelPaint", baseColor: [0.074, 0.074, 0.076], metallic: 0, roughness: 0.62, coat: 0, kind: "plain", grain: "wrinkle" },
   { name: "panelPlate", baseColor: [0.068, 0.068, 0.070], metallic: 0, roughness: 0.55, coat: 0, kind: "plain", grain: "wrinkle" },
-  { name: "bezelBlack", baseColor: [0.018, 0.018, 0.020], metallic: 0, roughness: 0.58, coat: 0, kind: "plain", f0cut: 0.2 },   // satin moulded plastic (r05: 0.42 glinted gold in every bezel)
+  { name: "bezelBlack", baseColor: [0.021, 0.021, 0.022], metallic: 0, roughness: 0.58, coat: 0, kind: "plain", f0cut: 0.2 },   // satin moulded plastic (r05: 0.42 glinted gold in every bezel)
   // The barrel's wall between the glass and the face: flat black paint (r04: at 0.42 it caught the low sun at grazing
   // incidence as a gold ring in every instrument).
   { name: "barrelMatte", baseColor: [0.012, 0.012, 0.013], metallic: 0, roughness: 0.9, coat: 0, kind: "plain", f0cut: 0.15 },
-  { name: "radioBlack", baseColor: [0.020, 0.020, 0.023], metallic: 0, roughness: 0.5, coat: 0, kind: "plain", grain: "pebble" },
-  { name: "knobBlack", baseColor: [0.016, 0.016, 0.018], metallic: 0, roughness: 0.36, coat: 0, kind: "plain" },
+  { name: "radioBlack", baseColor: [0.034, 0.034, 0.036], metallic: 0, roughness: 0.5, coat: 0, kind: "plain", grain: "pebble" },
+  { name: "knobBlack", baseColor: [0.026, 0.026, 0.028], metallic: 0, roughness: 0.36, coat: 0, kind: "plain" },
   { name: "knobGrey", baseColor: [0.16, 0.16, 0.165], metallic: 0, roughness: 0.45, coat: 0, kind: "plain" },
   { name: "buttonGrey", baseColor: [0.085, 0.085, 0.09], metallic: 0, roughness: 0.5, coat: 0, kind: "plain" },
   { name: "needleWhite", panelLit: true, baseColor: [0.84, 0.83, 0.76], metallic: 0, roughness: 0.55, coat: 0, kind: "plain" },
   { name: "needleCream", panelLit: true, baseColor: [0.78, 0.72, 0.57], metallic: 0, roughness: 0.6, coat: 0, kind: "plain" },   // the same paint thirty summers on
   { name: "needleDull", panelLit: true, baseColor: [0.66, 0.66, 0.62], metallic: 0, roughness: 0.6, coat: 0, kind: "plain" },
-  { name: "bezelWorn", baseColor: [0.085, 0.082, 0.078], metallic: 0, roughness: 0.5, coat: 0, kind: "plain" },   // the black rubbed off its edge
+  { name: "bezelWorn", baseColor: [0.040, 0.039, 0.038], metallic: 0, roughness: 0.5, coat: 0, kind: "plain" },   // the black rubbed off its edge
   { name: "buttonWorn", baseColor: [0.135, 0.13, 0.12], metallic: 0, roughness: 0.38, coat: 0, kind: "plain" },
   { name: "screwDull", baseColor: [0.17, 0.165, 0.155], metallic: 1, roughness: 0.62, coat: 0, kind: "metal" },
   { name: "compassCase", baseColor: [0.024, 0.024, 0.026], metallic: 0, roughness: 0.6, coat: 0, kind: "trim", sort: 2 },

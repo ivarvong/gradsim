@@ -34,8 +34,8 @@ export const MATERIALS = [
   { name: "cabLens", baseColor: [0.78, 0.76, 0.68], metallic: 0, roughness: 0.35, coat: 0, kind: "plain", emissive: 0 },          // dome lamp's lens (the renderer lights it)
   { name: "cabGrille", baseColor: [0.03, 0.03, 0.032], metallic: 0, roughness: 0.7, coat: 0, kind: "plain", grain: "pebble" },
   { name: "cabRed", baseColor: [0.55, 0.03, 0.025], metallic: 0, roughness: 0.4, coat: 0.5, kind: "plain" },
-  { name: "cabChart", baseColor: [0.50, 0.52, 0.40], metallic: 0, roughness: 0.8, coat: 0, kind: "plain" },
-  { name: "cabCard", baseColor: [0.62, 0.50, 0.20], metallic: 0, roughness: 0.55, coat: 0, kind: "plain" },
+  { name: "cabChart", baseColor: [0.56, 0.55, 0.48], metallic: 0, roughness: 0.8, coat: 0, kind: "plain" },
+  { name: "cabCard", baseColor: [0.52, 0.46, 0.30], metallic: 0, roughness: 0.55, coat: 0, kind: "plain" },
   { name: "cabPaper", baseColor: [0.70, 0.69, 0.64], metallic: 0, roughness: 0.8, coat: 0, kind: "plain" },
 ];
 
@@ -69,7 +69,7 @@ function trimScrew(part, o, axis, turn, M) {
   part.lathe([[0.0041, 0.0002], [0.0039, 0.0017], [0.0026, 0.0025], [0.0001, 0.0028]], { origin: o, axis, segs: 12, mat: M(dull) });
   const x0 = unit(cross(axis, Math.abs(axis[1]) < 0.9 ? [0, 1, 0] : [1, 0, 0])), y0 = cross(axis, x0), c = Math.cos(turn), s = Math.sin(turn);
   const x = add(mul(x0, c), mul(y0, s)), y = cross(axis, x), top = mad(o, axis, 0.0028);
-  for (const [a, b] of [[x, y], [y, mul(x, -1)]]) part.polygon([[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([i, j]) => mad(mad(top, a, i * 0.0021), b, j * 0.00042)), axis, M("cavity"));
+  for (const [a, b] of h > 0.52 && h < 0.62 ? [[x, y]] : [[x, y], [y, mul(x, -1)]]) part.polygon([[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([i, j]) => mad(mad(top, a, i * 0.0017), b, j * 0.00036)), axis, M(h > 0.3 ? "cavity" : "steelDark"));
 }
 /** Screws along a trim loop, `gap` metres apart, `a` metres back from its edge and `b` proud; where: which of them stand (B). */
 function screwsAlong(part, loop, gap, a, b, M, where = () => true) {
@@ -287,12 +287,19 @@ export function generate(model) {
     S(gl, fn, linspace(-HB, HB, Math.round((d >= 0.75 ? 230 : 144) * q)), profile, { mat: M("cabGlare"), probe: [0.01, 0.5] }, [0, 1, 0]);
     for (const side of [-1, 1]) {
       // Side bolsters run aft from the panel edges to the door posts.
-      gl.rbox(P(21.7, side * 20.02, 2.65), [6.1 * IN, 9.25 * IN, 0.49 * IN], 0.013, { mat: M("cabWall"), segs: 5 });
+      gl.rbox(P(21.7, side * 20.02, 2.65), [6.1 * IN, 9.25 * IN, 0.49 * IN], 0.0075, { mat: M("cabWall"), segs: 5 });
       // The kick panel's own things: its screws, and a pocket with an elastic top.
       if (d >= 0.75) for (const [fs, wl] of [[17.2, 10.6], [21.6, 10.8], [26.4, 10.7], [26.5, 4.4], [26.4, -1.6], [17.2, -1.4], [17.1, 4.6]]) trimScrew(gl, P(fs, side * 19.53, wl), [0, 0, -side], fs * 3 + wl, M);
       if (d < 0.75) continue;
       const pf = { o: P(21.8, side * 19.05, 0.4), x: [side, 0, 0], y: [0, 1, 0], z: [0, 0, -side] };
       pad(gl, pf, 4.1 * IN, 2.7 * IN, { r: 0.009, depth: 0.5 * IN, corner: 0.022, crown: 0.004, mat: M("cabWall"), seg: [40, 6], back: false });
+      // A chart folded small and the checklist stand in it, and a strip of carpet, bound along its top, covers the panel's foot.
+      for (const [x, y, tilt, hx, hy, z, mat] of [[0.7, 1.75, 0.07, 2.0, 2.5, -0.30, "cabChart"], [1.0, 1.55, 0.16, 1.9, 2.5, -0.38, "cabPaper"], [-1.9, 1.5, -0.10, 1.5, 2.2, -0.24, "cabCard"]]) {
+        const cx = Math.cos(tilt), sx = Math.sin(tilt);
+        gl.rbox([0, 0, 0], [hx * IN, hy * IN, 0.0010], 0.0007, { frame: { o: toFrame(pf, [x * IN, y * IN, z * IN]), x: add(mul(pf.x, cx), mul(pf.y, sx)), y: add(mul(pf.x, -sx), mul(pf.y, cx)), z: pf.z }, mat: M(mat), segs: 1 });
+      }
+      gl.rbox(P(21.7, side * 19.52, -4.9), [5.95 * IN, 1.65 * IN, 0.07 * IN], 0.0016, { mat: M("cabCarpet"), segs: 2 });
+      gl.rbox(P(21.7, side * 19.49, -3.2), [5.95 * IN, 0.11 * IN, 0.09 * IN], 0.002, { mat: M("cabVinyl"), segs: 2 });
       smoothTube(gl, [[-3.9, 2.5, -0.35], [-2, 2.55, 0.02], [2, 2.55, 0.02], [3.9, 2.5, -0.35]].map((a) => toFrame(pf, a.map((v) => v * IN))), 0.0035, M("cabVinyl"), { segs: 8 });
     }
     // Defroster outlets at the windscreen's base.

@@ -48,7 +48,7 @@ export function generate(model) {
     const half = (k, z0, z1, mat, bevel, bevelSegs = 3) => yoke.prism(outline(k), { frame: { ...f, o: L([0, 0.15, 0]) }, z0: z0 * IN, z1: z1 * IN, bevel, bevelSegs, mat: M(mat), smoothOutline: true });
     half(-0.02, out - 1.15, out - 0.33, "ctlHub", 0.004); half(-0.08, out - 0.36, out - 0.20, "cavity", 0.0001, 1); half(0, out - 0.30, out + 0.72, "ctlHub", 0.0085, 4);
     const face = out + 0.72;
-    yoke.lathe([[0.0205, -0.0004], [0.0198, 0.0010], [0.0186, 0.0012], [0.0180, 0.0002], [0.0120, 0.0004], [0.00001, 0.0012]], { origin: L([0, 0.22, face]), axis: PANEL_N, segs: 32, mat: (r) => M(r.a > 0.0184 ? "screwDull" : "ctlYoke") });
+    yoke.lathe([[0.0205, -0.0004], [0.0198, 0.0010], [0.0186, 0.0012], [0.0180, 0.0002], [0.0120, 0.0004], [0.00001, 0.0012]], { origin: L([0, 0.22, face]), axis: PANEL_N, segs: 32, mat: (r) => M(r.a > 0.0184 && r.a < 0.0200 ? "buttonGrey" : "ctlYoke") });
     yoke.rbox(inch([0, -0.56, face + 0.004]), inch([1.75, 0.016, 0.006]), 0.0001, { frame: f, mat: M("cavity"), segs: 1 });
     for (const k of [-1, 1]) yoke.lathe([[0.0036, 0], [0.0034, 0.0005], [0.0014, 0.0007], [0.0011, 0.0002], [0, 0.0002]], { origin: L([1.72 * k, -0.42, face]), axis: PANEL_N, segs: 12, mat: M(k * side > 0 ? "steelDark" : "ctlKnobBlack") });
     // The ram's horns: each arm leaves the hub level, drops a little, and turns up into the grip. Moulded, not bent from tube: oval with flat sides

@@ -335,8 +335,11 @@ fn trimDetail(p: vec3f, nb: vec3f, contact: f32, sort: f32, fw: f32, fg: f32) ->
   let hand = exp(-dot(p.xy - HAND_A, p.xy - HAND_A) * 95.0) + exp(-dot(p.xy - HAND_B, p.xy - HAND_B) * 130.0) + 0.8 * exp(-dot(p.xy - HAND_C, p.xy - HAND_C) * 60.0);
   // Runs and thumb marks: streaks drawn down the sheet by damp, in a few places only.
   let run = smoothstep(0.60, 0.86, vnoise(vec2f((p.x + p.z) * 46.0, p.y * 3.1 + 8.0))) * smoothstep(0.42, 0.72, vnoise(q.xy * 0.9 + 60.0));
-  let grime = sat(contact * 1.9 * (0.45 + 0.7 * cell2 + 0.6 * blot) + select(run * 0.30, 0.0, shelf) + select(hand * (0.55 + blot * 2.2), 0.0, shelf));
-  o.tint *= mix(vec3f(1.0), vec3f(0.66, 0.60, 0.51), grime * 0.55);
+  // (finger marks: smears two to four centimetres long, not an even tone)
+  let grime = sat(contact * 1.9 * (0.45 + 0.7 * cell2 + 0.6 * blot) + select(run * 0.30, 0.0, shelf) + select(sat(hand) * (0.25 + 1.5 * smoothstep(0.46, 0.80, vnoise(vec2f(p.x * 34.0 + p.y * 12.0, p.y * 21.0) + 70.0))), 0.0, shelf));
+  o.tint *= mix(vec3f(1.0), vec3f(0.60, 0.53, 0.43), grime * 0.75);
+  // Shoes: scuffed grey in patches from the floor up to the knee.
+  if (sort < 0.5) { o.tint *= 1.0 - 0.34 * smoothstep(SILL_Y - 0.16, SILL_Y - 0.50, p.y + (vnoise(q.xy * 1.3 + 77.0) - 0.5) * 0.30) * (0.35 + 0.9 * vnoise(vec2f(p.x * 31.0, p.y * 17.0))); }
   o.rough = (blot * 0.5 + grime * 0.1 - select(hand * 0.10, 0.0, shelf));
   // Scuffs: hairs a millimetre wide and 2 to 4 cm long, bent and never two alike, in patches, most of them below the sill.
   let low = mix(0.30, 1.0, smoothstep(SILL_Y + 0.12, SILL_Y - 0.05, p.y));
@@ -484,7 +487,7 @@ override LOD_FADE: bool = false;
     let share = panelLight(i.local);
     // The sheet itself: rubbed paler where hands and cloths pass, dull with dust elsewhere.
     if (gk == ${GRAIN.wrinkle}) { albedo *= (0.42 + 0.95 * share) * (0.72 + 0.62 * vnoise(i.local.zy * 17.0) + 0.28 * vnoise(i.local.zy * 71.0)); }
-    occ *= mix(0.30, 1.0, share);
+    occ *= mix(0.40, 1.0, share);
     param = select(0.5 * i.ao.y, 0.76 + 0.24 * share, (kind == ${KIND.art} && (m.fx.w < 0.5 || luma(albedo) > 0.10)) || m.fx.z > 0.5);
   }
   if (coat > 0.0) { id = ${MAT.clearcoat}.0; param = coat; }

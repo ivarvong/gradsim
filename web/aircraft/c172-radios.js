@@ -57,7 +57,7 @@ export function drawRadio(c, w, hpx, name, h, T) {
   const p = w / (2 * RADIO_HALF), px = (x) => x * p, py = (y) => -y * p;
   c.fillStyle = "#101012"; c.fillRect(-w / 2, -hpx / 2, w, hpx);
   rr(c, -w / 2 + 0.04 * p, -hpx / 2 + 0.04 * p, w - 0.08 * p, hpx - 0.08 * p, 0.08 * p); c.lineWidth = 0.012 * p; c.strokeStyle = "#2a2a2c"; c.stroke();
-  const txt = (s, x, y, size, color = INK, align = "center", weight = 600) => lines(c, s, px(x), py(y), size * p, color, align, weight);
+  const txt = (s, x, y, size, color = INK, align = "center", weight = 600) => lines(c, s, px(x), py(y), size * p * (size < 0.1 ? 1.25 : 1), size < 0.1 ? "#a39f94" : color, align, size < 0.1 ? 500 : weight);   // small print is greyer and thinner
   for (const [x0, y0, x1, y1] of radioWindows(name, h)) { c.fillStyle = "#070302"; c.fillRect(px(x0) - 0.03 * p, py(y1) - 0.03 * p, (x1 - x0 + 0.06) * p, (y1 - y0 + 0.06) * p); }
   const lit = (s, xc, yc, hh) => { if (!s || T.dark) return; const ww = seg7Width(s, hh * p); seg7(c, s, px(xc) - ww / 2, py(yc) + hh * p / 2, hh * p, LIT); };
   const litText = (s, x, y, size) => !T.dark && lines(c, s, px(x), py(y), size * p, LIT, "center", 700);
