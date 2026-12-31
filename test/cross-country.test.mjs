@@ -71,13 +71,13 @@ test("the page flies out of its region: the ground comes ahead, a late tile stop
   // Down again and stopped, the engine off: the truck comes, the clock goes on, and the log has it.
   sim.reset?.(); sim.pause(false); const truck = page.$("fillTanks");
   sim.input.throttle = 0.8; page.keyDown("KeyB"); page.fly(50);
-  assert.ok(truck.hidden, "nobody brings fuel to a running engine");
+  const burning = core.get("fuel_left"); truck.fire("click");
+  assert.equal(core.get("fuel_left"), burning, "nobody brings fuel to a running engine");
   sim.input.throttle = 0; page.hold("KeyX", 6); page.fly(12);
   assert.ok(core.get("engine_rpm") < 1, "the engine is cut: " + core.get("engine_rpm"));
-  assert.ok(!truck.hidden, "the truck can come");
   const tick = core.get("tick"), fuel = core.get("fuel_left") + core.get("fuel_right");
   truck.fire("click");
-  assert.ok(core.get("fuel_left") + core.get("fuel_right") > fuel + 0.05); assert.equal(core.get("tick"), tick); assert.ok(truck.hidden);
+  assert.ok(core.get("fuel_left") + core.get("fuel_right") > fuel + 0.05); assert.equal(core.get("tick"), tick);
   page.fly(2); page.keyUp("KeyB");
   const log = parseLog(sim.log());
   assert.deepEqual(log.sets.map((s) => s.name), ["fuel.left", "fuel.right"]);

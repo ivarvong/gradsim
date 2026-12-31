@@ -28,7 +28,7 @@ country's: a table of 8,000 is more than a program can go through (docs/programs
 
 **A long flight's log** is too long for its link. `web/flight-history.js` keeps it on the device, found again by the state in the link.
 
-**Fuel**: `set fuel.left 215` in the log (docs/systems-state.md); on the page, "Fill the tanks" in the SYS sheet when the propeller has stopped on the ground.
+**Fuel**: `set fuel.left 215` in the log (docs/systems-state.md); on the page, "Fill the tanks" in the SYS sheet, which says what the truck waits for until the propeller has stopped on the ground.
 
     python3 -I bake/country.py tiles <work> --cells cells.json      # made where missing, from USGS 3DEP
     python3 -I bake/country.py index <work> web/world/country       # country-<root>.simland; put its name in web/files.js

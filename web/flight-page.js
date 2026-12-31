@@ -326,19 +326,24 @@ const flapStep = (d) => {
   // No selector on the screen to show it: said once, at the top edge.
   if (hands === "keys") say(cab.flaps ? `FLAPS ${[0, 10, 20, 30][cab.flaps]}` : "FLAPS UP", "info", "flaps");
 };
-/** Standing on the wheels, whole, the propeller stopped, and room in a tank: then the truck can come (the core looks again). */
-function canFuel() {
-  if (!core || VISUAL !== "c172" || mode !== "live" || !core.settable.includes("fuel.left")) return false;
+/** What the fuel truck still waits for, in words, or null when both tanks can be filled (the core looks again). */
+function fuelWaits() {
+  if (!core || mode !== "live" || !core.settable.includes("fuel.left")) return "The tanks can't be filled now.";
   const s = core.snapshot();
-  return s.contacts > 0 && s.status === 0 && s.ground_speed < 0.3 && s.engine_rpm < 1 && Math.min(s.fuel_left, s.fuel_right) < FULL_KG - 0.1;
+  if (s.status !== 0) return "This airplane is past fuelling. Start over to fly again.";
+  if (s.contacts === 0) return "Land first: the truck comes to an airplane standing with its engine off.";
+  if (s.ground_speed >= 0.3) return "Stop first: the truck comes to an airplane standing with its engine off.";
+  if (s.engine_rpm >= 1) return "Stop the engine first: mixture to Cut-off.";
+  return Math.min(s.fuel_left, s.fuel_right) < FULL_KG - 0.1 ? null : "Both tanks are full.";
 }
 const FULL_TENTHS = 215, FULL_KG = 21.5 * 6 * 0.45359237;    // each tank, tenths of a US gallon and kg (core/src/c172/mass.rs)
 /** Both tanks filled, now: the flight's clock and its log go on. */
 function fillTanks() {
-  if (!canFuel()) return;
+  const waits = fuelWaits();
+  if (waits) return void say(waits);
   const tick = core.get("tick");
   for (const tank of ["fuel.left", "fuel.right"]) { core.set(tank, FULL_TENTHS); recorder.noteSet(tick, tank, FULL_TENTHS); }
-  $("fillTanks").hidden = true; noteFlight(); ensureFrame();
+  syncControls(true); noteFlight(); ensureFrame();
   say("Both tanks full, 40 usable gallons. Mixture rich, magnetos both, then start.");
 }
 
@@ -2088,7 +2093,6 @@ function frame(now) {
   } else if (mode === "replay") stepReplay(ticks);
   if (++drawnFrames % 32 === 0) {
     land?.follow(core.get("lat") / DEG, core.get("lon") / DEG);
-    $("fillTanks").hidden = !canFuel();
     // The autopilot's heading is shown magnetic: by the field here (the core's), not by the one the flight left.
     if (land) { const east = core.get("magnetic_variation") / DEG; if (Math.abs(east - (panelCfg.variationEast ?? 1e3)) > 1) panelCfg.variationEast = east; }
     // A long flight's log goes to the device as it fills, so that leaving the page has only the end of it to write.
