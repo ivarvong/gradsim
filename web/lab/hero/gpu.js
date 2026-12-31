@@ -22,10 +22,10 @@ export async function initGPU(canvas = null) {
   const errors = [];
   device.addEventListener("uncapturederror", (e) => { errors.push(e.error.message); console.error("GPU:", e.error.message); });
   device.lost.then((i) => { errors.push("device lost: " + i.message); if (i.reason !== "destroyed") globalThis.dispatchEvent?.(new CustomEvent("sim:gpulost", { detail: i.message })); });
-  const witness = createWitness(device, errors);
+  const flight = createFlight(device), witness = createWitness(device, errors);
   const format = navigator.gpu.getPreferredCanvasFormat();
   const info = adapter.info ?? {};
-  const gpu = { adapter, device, witness, context: null, format, errors, checks: [], features: new Set(requiredFeatures), info: { vendor: info.vendor, architecture: info.architecture, device: info.device, description: info.description },
+  const gpu = { adapter, device, witness, flight, context: null, format, errors, checks: [], features: new Set(requiredFeatures), info: { vendor: info.vendor, architecture: info.architecture, device: info.device, description: info.description },
     attach(cv, composite = false) {
       const context = cv.getContext("webgpu");
       if (!context) throw new Error("the canvas has no WebGPU context (it already has another)");
@@ -37,6 +37,31 @@ export async function initGPU(canvas = null) {
     } };
   if (canvas) gpu.attach(canvas);
   return gpu;
+}
+
+/**
+ * How much the chip still has to do. The page can hand over work far faster than a phone's chip gets through it, and nothing in
+ * WebGPU holds it back: at the start seconds of it lay queued behind each other, the first picture last. A chip that is kept busy for
+ * too long is reset by the system, which ends the page's graphics and silently drops what lay behind (docs/lost-graphics.md).
+ * `n`: submissions not done yet. `idle(most)`: a promise for when no more than `most` are left. One that never comes back
+ * would hold the page for ever, so a wait ends after `LONGEST` ms whatever happens.
+ */
+const LONGEST = 8000;
+export function createFlight(device) {
+  const queue = device.queue, submit = queue.submit.bind(queue), flight = { n: 0, most: 0, idle }, waiting = new Set();
+  const look = () => { for (const w of [...waiting]) if (flight.n <= w.most) { waiting.delete(w); w.go(); } };
+  const done = () => { flight.n--; look(); };
+  queue.submit = (buffers) => {
+    submit(buffers);
+    if (!queue.onSubmittedWorkDone) return;
+    if (++flight.n > flight.most) flight.most = flight.n;
+    queue.onSubmittedWorkDone().then(done, done);
+  };
+  function idle(most = 0) {
+    if (flight.n <= most) return Promise.resolve();
+    return new Promise((r) => { const w = { most, go: () => { clearTimeout(w.t); r(); } }; w.t = setTimeout(() => { waiting.delete(w); r(); }, LONGEST); waiting.add(w); });
+  }
+  return flight;
 }
 
 /**

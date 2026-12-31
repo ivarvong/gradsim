@@ -65,7 +65,9 @@ fn remap(x: f32, a: f32, b: f32, c: f32, d: f32) -> f32 { return c + (x - a) / (
 
 const BASE_CS = NOISE_LIB + /* wgsl */`
 @group(0) @binding(0) var outT: texture_storage_3d<rgba8unorm, write>;
-@compute @workgroup_size(4, 4, 4) fn cs(@builtin(global_invocation_id) id: vec3u) {
+@group(0) @binding(1) var<uniform> slab: vec4u;
+@compute @workgroup_size(4, 4, 4) fn cs(@builtin(global_invocation_id) at: vec3u) {
+  let id = at + slab.xyz;
   let size = textureDimensions(outT);
   if (any(id >= size)) { return; }
   let p = (vec3f(id) + 0.5) / vec3f(size);
@@ -75,7 +77,9 @@ const BASE_CS = NOISE_LIB + /* wgsl */`
 
 const DETAIL_CS = NOISE_LIB + /* wgsl */`
 @group(0) @binding(0) var outT: texture_storage_3d<rgba8unorm, write>;
-@compute @workgroup_size(4, 4, 4) fn cs(@builtin(global_invocation_id) id: vec3u) {
+@group(0) @binding(1) var<uniform> slab: vec4u;
+@compute @workgroup_size(4, 4, 4) fn cs(@builtin(global_invocation_id) at: vec3u) {
+  let id = at + slab.xyz;
   let size = textureDimensions(outT);
   if (any(id >= size)) { return; }
   let p = (vec3f(id) + 0.5) / vec3f(size);
@@ -106,12 +110,21 @@ export async function createCloudNoise(gpu) {
   const base = make("cloud base noise", BASE_N), detail = make("cloud detail noise", DETAIL_N);
   const pipe = async (label, code) => device.createComputePipeline({ label, layout: "auto", compute: { module: await shader(gpu, label, code), entryPoint: "cs" } });
   const pBase = await pipe("cloud noise base", BASE_CS), pDetail = await pipe("cloud noise detail", DETAIL_CS), pMip = await pipe("cloud noise mip", MIP_CS);
-  const enc = device.createCommandEncoder();
+  let enc = device.createCommandEncoder();
   const level = (t, m) => t.createView({ baseMipLevel: m, mipLevelCount: 1 });
-  const fill = (p, t, n) => {
-    const cp = enc.beginComputePass();
-    cp.setPipeline(p); cp.setBindGroup(0, device.createBindGroup({ layout: p.getBindGroupLayout(0), entries: [{ binding: 0, resource: level(t, 0) }] }));
-    cp.dispatchWorkgroups(n / 4, n / 4, n / 4); cp.end();
+  // In slabs, each its own submission and the next one only when the chip is done: whole, this was the longest piece of work of the start
+  // (a second of a slow chip's time in one go, and a system resets a chip that answers nobody for too long: gpu.js createFlight).
+  const SLAB = 16;
+  const fill = async (p, t, n) => {
+    for (let z = 0; z < n; z += SLAB) {
+      const at = device.createBuffer({ label: "cloud noise slab", size: 16, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+      device.queue.writeBuffer(at, 0, new Uint32Array([0, 0, z, 0]));
+      const cp = enc.beginComputePass();
+      cp.setPipeline(p); cp.setBindGroup(0, device.createBindGroup({ layout: p.getBindGroupLayout(0), entries: [{ binding: 0, resource: level(t, 0) }, { binding: 1, resource: { buffer: at } }] }));
+      cp.dispatchWorkgroups(n / 4, n / 4, SLAB / 4); cp.end();
+      device.queue.submit([enc.finish()]); enc = device.createCommandEncoder();
+      await gpu.flight?.idle(1); at.destroy();
+    }
   };
   const mips = (t, n) => {
     for (let m = 1; (n >> m) >= 1; m++) {
@@ -120,8 +133,8 @@ export async function createCloudNoise(gpu) {
       const k = Math.max(1, Math.ceil((n >> m) / 4)); cp.dispatchWorkgroups(k, k, k); cp.end();
     }
   };
-  fill(pBase, base, BASE_N); mips(base, BASE_N);
-  fill(pDetail, detail, DETAIL_N); mips(detail, DETAIL_N);
+  await fill(pBase, base, BASE_N); mips(base, BASE_N);
+  await fill(pDetail, detail, DETAIL_N); mips(detail, DETAIL_N);
   device.queue.submit([enc.finish()]);
   /** Mean of each channel (the 1^3 mip), 0..1: for checking the constants the density function centres the noise on. */
   const means = async () => {

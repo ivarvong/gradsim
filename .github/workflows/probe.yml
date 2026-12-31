@@ -5,10 +5,12 @@ permissions: { contents: read }
 concurrency: { group: probe, cancel-in-progress: true }
 jobs:
   apple:
-    strategy: { fail-fast: false, matrix: { where: [mac] } }
+    strategy: { fail-fast: false, matrix: { where: [mac-fixed, mac-before] } }
     runs-on: macos-26
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false }
+      - if: matrix.where == 'mac-before'
+        run: git fetch -q --depth 1 origin f2e7b02cb024523852c300d68c11aa32dc91f8c4 && git checkout -q FETCH_HEAD -- web
       - run: python3 -I probe/apple.py ${{ matrix.where }}

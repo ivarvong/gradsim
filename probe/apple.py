@@ -44,13 +44,11 @@ def shot():
 which = sys.argv[1]; KEY = "WebKitAllowWebGPUOnVMs"   # WebKit's own switch (HardwareCapabilities.mm): without it a virtual machine gets no adapter
 def allow(*pre):
     for dom in ("-g", "com.apple.WebKit.GPU", "com.apple.Safari", "com.apple.mobilesafari", "com.apple.WebKit.WebContent"): r = sh(*pre, "defaults", "write", dom, KEY, "-bool", "YES"); print("allow", dom, r.returncode, r.stderr[:200])
-if which == "mac":
+if which != "sim":
     print(sh("defaults", "read", "/Applications/Safari.app/Contents/Info", "CFBundleShortVersionString").stdout.strip(), sh("sw_vers").stdout.replace("\n", " "))
-    allow(); threading.Thread(target=watch, daemon=True).start()
-    go("mac-phone", mac, "mode=flight&" + NOON)
-    r = sh("screencapture", "-x", "/tmp/s.png"); print("screencapture", r.returncode, r.stderr[:200]); shot()
-    sh("osascript", "-e", 'quit app "Safari"'); time.sleep(3)
-    go("mac-full", mac, "mode=flight&" + NOON); sh("osascript", "-e", 'quit app "Safari"'); time.sleep(3); go("mac-phone-tall", mac, "mode=flight&dpr=3.6&" + NOON); stop.set()
+    allow(); got = {}
+    for name, q in [("phone-tall-1", "dpr=3.6&"), ("full-1", ""), ("phone-tall-2", "dpr=3.6&"), ("full-2", ""), ("phone-tall-3", "dpr=3.6&")]:
+        go(name, mac, "mode=flight&" + q + NOON); sh("osascript", "-e", 'quit app "Safari"'); time.sleep(3)
     print("reports", sh("bash", "-c", "ls -t ~/Library/Logs/DiagnosticReports /Library/Logs/DiagnosticReports | head -20").stdout)
     print(sh("bash", "-c", "for f in $(ls -t ~/Library/Logs/DiagnosticReports/*WebKit.GPU*.ips 2>/dev/null | head -2); do echo \"ips $f\"; python3 -c 'import json,sys; t=open(sys.argv[1]).read().split(chr(10),1)[1]; d=json.loads(t); print(\"ips\", d.get(\"exception\"), d.get(\"termination\"), d.get(\"asi\")); th=[x for x in d[\"threads\"] if x.get(\"triggered\")][0]; im=d[\"usedImages\"]; print(\"ips\", th.get(\"queue\"), [ (im[f[\"imageIndex\"]].get(\"name\"), f.get(\"symbol\")) for f in th[\"frames\"][:14]])' $f; done").stdout[-6000:])
     for q in ('process CONTAINS "WebKit.GPU" AND (eventMessage CONTAINS[c] "command buffer" OR eventMessage CONTAINS[c] "fatal" OR eventMessage CONTAINS[c] "WebGPU" OR eventMessage CONTAINS "Execution of")', 'eventMessage CONTAINS "GPURestart" OR eventMessage CONTAINS "IOGPU"'):

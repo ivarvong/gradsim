@@ -462,6 +462,8 @@ export async function createWeatherMap(gpu) {
         const cp = enc.beginComputePass({ label: "cloud tops", timestampWrites: w && { querySet: w.querySet, endOfPassWriteIndex: w.endOfPassWriteIndex } });
         topsPipes.forEach((p, m) => { cp.setPipeline(p); cp.setBindGroup(0, topsGroups[m][k]); const g = Math.ceil(N / 16 / 8 ** m / 8); cp.dispatchWorkgroups(g, g); });
         cp.end();
+        // A whole map is the work of many frames: each goes to the chip on its own, so that others get their turn between them.
+        if (!move) { device.queue.submit([enc.finish()]); enc = null; }
       }
       if (enc) device.queue.submit([enc.finish()]);
     },
