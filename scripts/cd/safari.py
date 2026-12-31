@@ -54,7 +54,10 @@ def serve(root, said):
             body = self.rfile.read(int(self.headers["content-length"])); self.send_response(204); self.send_header("content-length", "0"); self.end_headers()
             if self.path == "/look": r = json.loads(body); said.setdefault(r["name"], []).append(r)
 
-    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    class Server(http.server.ThreadingHTTPServer):
+        def handle_error(self, *a): pass   # Safari hangs up on what it no longer needs
+
+    server = Server(("127.0.0.1", 0), Handler)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     return server.server_address[1]
 
