@@ -30,7 +30,7 @@ export const MATERIALS = [
   { name: "cabGlare", baseColor: [0.018, 0.018, 0.019], metallic: 0, roughness: 0.62, coat: 0, kind: "trim", sort: 2, f0cut: 0.15 },
   { name: "cabScrew", baseColor: [0.30, 0.29, 0.27], metallic: 1, roughness: 0.58, coat: 0, kind: "metal" },   // a head thirty years dull
   { name: "cabGrime", baseColor: [0.215, 0.195, 0.160], metallic: 0, roughness: 0.8, coat: 0, kind: "plain" },      // what gathers round a washer
-  { name: "cabBare", baseColor: [0.27, 0.265, 0.25], metallic: 0, roughness: 0.5, coat: 0, kind: "plain" },           // primer and metal where paint cracked off
+  { name: "cabBare", baseColor: [0.175, 0.17, 0.158], metallic: 0, roughness: 0.5, coat: 0, kind: "plain" },           // primer and metal where paint cracked off
   { name: "cabWebbing", baseColor: [0.045, 0.047, 0.052], metallic: 0, roughness: 0.85, coat: 0, kind: "plain", grain: "fabric" },
   { name: "cabBlanket", baseColor: [0.10, 0.10, 0.105], metallic: 0, roughness: 0.9, coat: 0, kind: "plain", grain: "fabric" },   // firewall insulation
   { name: "cabLens", baseColor: [0.78, 0.76, 0.68], metallic: 0, roughness: 0.35, coat: 0, kind: "plain", emissive: 0 },          // dome lamp's lens (the renderer lights it)
@@ -103,6 +103,10 @@ function screwsAlong(part, loop, gap, a, b, M, where = () => true) {
     s += step[i];
   }
 }
+/** The pilot's door's decal: FS, WL and turn. CHOSEN: clear of the window, the seal, the screws and the pull. */
+const DECAL = { fs: 31.2, wl: 17.6, turn: 0.035 };
+/** A point of the cabin's side wall, taken along z to the liner itself (the wall is curved, a decal follows it). */
+const skinWall = (p, side) => liner(p[0], gAtY(p[0], p[1], side));
 /** Where sleeves, belts and seal tools pass, the paint is off the frame's edge in small flakes, in runs with sound paint between (CHOSEN: 1 to 4 mm, 25 a metre). */
 function chipsAlong(part, loop, M, where) {
   const { pts, closed } = loop, n = pts.length, h = (k) => Math.abs(Math.sin(k * 91.7 + n) * 43758.5453) % 1, id = [M("cabBare"), M("cabGrime")];
@@ -112,11 +116,11 @@ function chipsAlong(part, loop, M, where) {
     for (s += l; s > 0.04 * (0.4 + 1.2 * h(k)); k++) {
       s -= 0.04 * (0.4 + 1.2 * h(k));
       if (Math.sin(k * 0.21 + n) < -0.1) continue;
-      const c = mad(mad(lerp(a.p, b.p, h(k + 0.3)), a.out, -0.0008 - 0.0016 * h(k + 0.7)), a.n, 0.0029), r = 0.0005 + 0.0016 * h(k + 0.9) ** 2, m = 6;
+      const c = mad(mad(lerp(a.p, b.p, h(k + 0.3)), a.out, -0.0021 - 0.0012 * h(k + 0.7)), a.n, 0.0029), r = 0.0005 + 0.0016 * h(k + 0.9) ** 2, m = 6;
       if (!where(c)) continue;
       const v = Array.from({ length: m }, (_, j) => { const t = 2 * Math.PI * j / m, q = r * (0.5 + h(k + j * 1.7)); return part.v(mad(mad(c, a.t, q * 1.9 * Math.cos(t)), a.out, Math.min(0.0010, q * Math.sin(t))), a.n, id[h(k + 0.1) < 0.8 ? 0 : 1]); });
-      const flip = dot(cross(sub(part.pos.slice(3 * v[2], 3 * v[2] + 3), part.pos.slice(3 * v[0], 3 * v[0] + 3)), sub(part.pos.slice(3 * v[4], 3 * v[4] + 3), part.pos.slice(3 * v[0], 3 * v[0] + 3))), a.n) < 0;
-      for (let j = 1; j + 1 < m; j++) if (flip) part.tri(v[0], v[j + 1], v[j]); else part.tri(v[0], v[j], v[j + 1]);
+      const at = (q) => part.pos.slice(3 * q, 3 * q + 3);
+      for (let j = 1; j + 1 < m; j++) { const [p, q, r2] = [v[0], v[j], v[j + 1]], t = dot(cross(sub(at(q), at(p)), sub(at(r2), at(p))), a.n); if (t > 0) part.tri(p, q, r2); else if (t < 0) part.tri(p, r2, q); }
     }
   }
 }
@@ -243,6 +247,13 @@ export function generate(model) {
     // Forward and inward are fixed in the wall frame, so its local Y points
     // down on the right. Heights on the drawing run up on both doors.
     const W = (fs, wl) => wallFrame(fs, wl, s), L = (f, a) => toFrame(f, [a[0] * IN, -s * a[1] * IN, a[2] * IN]);
+    // On the pilot's side a decal on the frame ahead of the window, its lower forward corner off the sheet and curling (one door only: no two sides of a cabin are alike).
+    if (s < 0 && d >= 0.75) {
+      const w = W(DECAL.fs, DECAL.wl), up = w.y[1] < 0 ? mul(w.y, -1) : w.y, right = cross(up, w.z), c = Math.cos(DECAL.turn), n = Math.sin(DECAL.turn), hw = 0.56 * IN, hh = 0.38 * IN;
+      const X1 = add(mul(right, c), mul(up, n)), Y1 = cross(w.z, X1), high = (x, y) => 0.0004 + 0.0042 * Math.max(0, x / hw * 0.6 - y / hh * 0.6 - 0.62) ** 1.5;
+      const at = (x, y) => { const q = add(w.o, add(mul(X1, x), mul(Y1, y))); return mad(skinWall(q, s), w.z, high(x, y)); };
+      S(trim, (x, y) => at(x, y), linspace(-hw, hw, 9), linspace(-hh, hh, 7), { mat: M("artCard"), uv: (x, y) => [...cellUV("decal", 0.5 + x / (2 * hw), 0.5 - y / (2 * hh)), 1, 1] }, w.z);
+    }
     // Armrest: a padded rail with the pull moulded over it.
     let f = W(47.5, 2.2);
     pad(trim, { o: L(f, [0, 0.9, 1.25]), x: f.x, y: mul(f.z, -1), z: mul(f.y, -s) }, 7.6 * IN, 1.25 * IN, { r: 0.012, depth: 1.7 * IN, corner: 0.028, crown: 0.004, mat: M("cabVinyl"), seg: [56, 8] });
@@ -447,13 +458,15 @@ export function generate(model) {
     }
     for (const s of [-1, 1]) ventilator(t, s);
     // The right seat's headset is on the hook behind it: its two plugs stand in the jacks under the panel, their leads hanging to the floor.
+    // (In the belts' part: the cabin's fixed trim is baked for nearness, geom/contact.js, and the leads left a cloudy shade of themselves on the pocket behind.)
+    const leads = model.part("belts", I);
     if (d >= 0.75) JACKS.forEach(([, b, w], k) => {
       const j = onPanel(b, w, 0.05), fr = (x, y, z) => add(j, add(mul(PANEL_R, x * IN), add(mul(PANEL_U, y * IN), mul(PANEL_N, z * IN))));
-      t.lathe([[0.0035, 0], [0.0062, 0.002], [0.0066, 0.020], [0.0048, 0.026], [0.0030, 0.034]], { origin: j, axis: PANEL_N, segs: 14, mat: M("plasticBlack") });
+      leads.lathe([[0.0035, 0], [0.0062, 0.002], [0.0066, 0.020], [0.0048, 0.026], [0.0030, 0.034]], { origin: j, axis: PANEL_N, segs: 14, mat: M("plasticBlack") });
 // (Both leads leave the plugs stiff, were tied together once and coiled for years: they keep the set of it, in shallow bends that do not match.)
       const set = (i, amp) => amp * Math.sin(i * 1.9 + k * 2.3), tie = 1.1 - 2 * b + (JACKS[0][1] + JACKS.at(-1)[1]) / 2 - 1.6;
-      smoothTube(t, [fr(0, 0, 1.2), fr(0.05, -0.4, 2.2), fr((tie + b) * 0.35 + 0.2 * k, -2.2, 3.0 + 0.2 * k), fr(tie + b + (k ? 0.08 : -0.08), -4.1, 3.0), fr(-0.4 - 0.9 * k + set(1, 0.35), -6.0, 3.3 + k), fr(-0.7 - 0.8 * k + set(2, 0.40), -7.6, 3.9 + k), fr(-1.3 - 0.4 * k + set(3, 0.30), -9.6, 5.2), fr(-2.4 + k * 0.4, -12, 7), fr(-3.2, -14.3, 14)], 0.0022, M("rubber"), { segs: 6, n: 72 });
-      if (!k) t.tube([fr(tie + b, -3.98, 3.0), fr(tie + b, -4.22, 3.0)], 0.0050, { segs: 8, mat: M("knobGrey"), caps: "flat", lod: false });
+      smoothTube(leads, [fr(0, 0, 1.2), fr(0.05, -0.4, 2.2), fr((tie + b) * 0.35 + 0.2 * k, -2.2, 3.0 + 0.2 * k), fr(tie + b + (k ? 0.08 : -0.08), -4.1, 3.0), fr(-0.4 - 0.9 * k + set(1, 0.35), -6.0, 3.3 + k), fr(-0.7 - 0.8 * k + set(2, 0.40), -7.6, 3.9 + k), fr(-1.3 - 0.4 * k + set(3, 0.30), -9.6, 5.2), fr(-2.4 + k * 0.4, -12, 7), fr(-3.2, -14.3, 14)], 0.0022, M("rubber"), { segs: 6, n: 72 });
+      if (!k) leads.tube([fr(tie + b, -3.98, 3.0), fr(tie + b, -4.22, 3.0)], 0.0050, { segs: 8, mat: M("knobGrey"), caps: "flat", lod: false });
     });
     // Fire extinguisher on the floor between the front seats.
     {

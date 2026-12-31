@@ -44,6 +44,8 @@ function dial(c, w) {
 /** The instruments' names, in dial radii. CHOSEN, larger than the real dials' (0.07 to 0.10): on a 6.9-inch phone held at 32 cm the
  *  dial is 11 mm across, and at the real size its name is 3 arc minutes tall; 20/20 reads 5 (tools/picture/judge.py). */
 const NAME = 0.12;
+/** A film or a sheet of paper toned down as a whole. */
+const aged = (c, w, h, color) => { c.globalCompositeOperation = "multiply"; c.fillStyle = color; c.fillRect(-w / 2 - 3, -h / 2 - 3, w + 6, h + 6); c.globalCompositeOperation = "source-over"; };
 // ---- The cells' drawings: each (c, w, h, text) with the origin at the cell's centre ---------------------------------
 const DRAW = {
   asi(c, w) {
@@ -255,12 +257,21 @@ const DRAW = {
     c.strokeStyle = "#8d3a30"; c.lineWidth = h * 0.012; c.strokeRect(-w * 0.45, h * 0.26, w * 0.88, h * 0.18);
     c.strokeStyle = "rgba(120,86,48,0.35)"; c.lineWidth = h * 0.02; c.beginPath(); c.arc(w * 0.28, h * 0.10, h * 0.24, 0.4, 5.1); c.stroke();
     c.strokeStyle = "rgba(255,255,255,0.4)"; c.lineWidth = h * 0.01; c.beginPath(); c.moveTo(w * 0.05, -h / 2); c.lineTo(w * 0.052, h / 2); c.stroke();   // its fold
+    aged(c, w, h, "#d2cbbb");
   },
   tape(c, w, h, T) {
     // Embossed label tape: the letters are the tape itself, stretched white, each struck a little differently; the feed's teeth mark the edges.
     c.fillStyle = "#5c1311"; c.fillRect(-w / 2, -h / 2, w, h); c.fillStyle = "#7a231e"; c.fillRect(-w / 2, -h / 2, w, h * 0.07); c.fillStyle = "#3c0a09"; c.fillRect(-w / 2, h * 0.42, w, h * 0.08);
     const t = [...T.registration]; t.forEach((ch, k) => { const x = (k - (t.length - 1) / 2) * w * 0.135, y = h * (0.03 + 0.03 * Math.sin(k * 2.7)); lines(c, ch, x + h * 0.02, y + h * 0.03, h * 0.66, "#4a0b09", "center", 700); lines(c, ch, x, y, h * 0.66, ["#ddd3c8", "#c9b4a9", "#e2dad0"][k % 3], "center", 500); });
     c.strokeStyle = "rgba(220,205,195,0.35)"; c.lineWidth = h * 0.03; c.beginPath(); c.moveTo(w * 0.40, -h * 0.4); c.lineTo(w * 0.47, h * 0.42); c.stroke();
+  },
+  decal(c, w, h) {
+    // A printed film on the door's frame, thirty summers on: brown towards its edges, cracked across, one corner gone. (The panel's own words.)
+    c.fillStyle = "#a58d57"; c.fillRect(-w / 2, -h / 2, w, h); c.fillStyle = "#c2b27f"; c.fillRect(-w * 0.47, -h * 0.455, w * 0.94, h * 0.91); c.fillStyle = "#cfc398"; c.beginPath(); c.moveTo(-w * 0.42, -h * 0.38); c.lineTo(w * 0.38, -h * 0.41); c.lineTo(w * 0.43, h * 0.25); c.lineTo(w * 0.1, h * 0.40); c.lineTo(-w * 0.43, h * 0.33); c.closePath(); c.fill();
+    c.strokeStyle = "#7c2a20"; c.lineWidth = h * 0.022; c.strokeRect(-w * 0.44, -h * 0.40, w * 0.88, h * 0.80); c.fillStyle = "#7c2a20"; c.fillRect(-w * 0.44, -h * 0.40, w * 0.88, h * 0.26);
+    lines(c, "NO SMOKING", 0, -h * 0.26, h * 0.17, "#d9cfa9", "center", 700); lines(c, "FASTEN\nSEAT BELTS", 0, h * 0.13, h * 0.17, "#4a3d2a", "center", 700);
+    c.strokeStyle = "rgba(70,55,30,0.55)"; c.lineWidth = h * 0.010; for (const [a, b, e] of [[-0.31, -0.24, 0.05], [0.18, 0.12, -0.07], [0.36, 0.33, 0.04]]) { c.beginPath(); c.moveTo(a * w, -h / 2); c.lineTo((a + e) * w, -h * 0.1); c.lineTo(b * w, h / 2); c.stroke(); }
+    aged(c, w, h, "#c4b79c");
   },
   notice(c, w, h) {
     // An owner's notice, typed, under clear film that has gone brown from its edges inward. (The words and the speed are the placard's: c172 POH section 2.)
@@ -291,15 +302,18 @@ function wearStrip(c, name, X, Y, q) {
   const chip = (b, w, r, k, color = "#77746b", long = 1.5) => { c.fillStyle = color; c.beginPath(); for (let j = 0; j < 7; j++) { const a = j / 7 * TAU, z = r * (0.45 + 0.55 * h(k * 9 + j)); c.lineTo(X(b + z * long * Math.cos(a)), Y(w + z * Math.sin(a))); } c.closePath(); c.fill(); };
   const line = (pts, wd, color) => { c.strokeStyle = color; c.lineWidth = wd * q; c.lineJoin = "round"; c.beginPath(); pts.forEach(([b, w], j) => (j ? c.lineTo(X(b), Y(w)) : c.moveTo(X(b), Y(w)))); c.stroke(); };
   const round = (b, w, r0, r1, n, k) => { for (let j = 0; j < n; j++) { const r = r0 + (r1 - r0) * h(k + j), a = TAU * h(k + j * 3 + 1), l = 0.3 + 0.9 * h(k + j * 5); c.strokeStyle = h(k + j * 7) > 0.6 ? "rgba(150,146,134,0.40)" : "rgba(110,107,99,0.32)"; c.lineWidth = (0.010 + 0.014 * h(k + j * 11)) * q; c.beginPath(); c.arc(X(b + 0.05 * h(j)), Y(w), r * q, a, a + l); c.stroke(); } };
+  // A crack: it wanders, thins to nothing, and one lip of it catches the light.
+  const crack = (b0, w0, b1, w1, k) => { const n = 14, at = (j, o) => { const t = j / n, e = (0.05 * Math.sin(k + t * 9) + 0.05 * (h(k + j) - 0.5)) * Math.sin(Math.PI * Math.min(1, t * 1.2)); return [b0 + (b1 - b0) * t + e + o, w0 + (w1 - w0) * t - e + o]; };
+    for (let j = 0; j < n; j++) { line([at(j, 0), at(j + 1, 0)], 0.017 * (1 - 0.75 * j / n), "#080808"); if (h(k + j * 3) > 0.35) line([at(j, 0.013), at(j + 1, 0.013)], 0.007, "rgba(150,146,134,0.5)"); } };
   if (name === "plateSwitch") {
     round(IGNITION.bl, IGNITION.wl, 0.58, 1.25, 26, 3); round(PRIMER.bl, PRIMER.wl, 0.34, 0.5, 8, 90);
     [[IGNITION.bl + 0.42, IGNITION.wl - 0.62, 0.07], [IGNITION.bl - 0.7, IGNITION.wl - 0.2, 0.045], [-19.45, 8.1, 0.10], [-2.95, 4.75, 0.12], [-11.9, 8.22, 0.06], [-6.1, 8.24, 0.07], [-3.4, 7.2, 0.05]].forEach(([b, w, r], k) => chip(b, w, r, k + 5));
-    line([[-19.3, 7.75], [-18.9, 7.42], [-18.84, 7.1], [-18.5, 6.82]], 0.018, "#080808"); line([[-19.29, 7.77], [-18.89, 7.44], [-18.83, 7.12]], 0.008, "rgba(150,146,134,0.6)");
+    crack(-19.3, 7.75, -18.45, 6.9, 5);
   } else if (name === "plateEngine") {
     for (const [k, r] of [["throttle", 0.5], ["mixture", 0.5], ["carbHeat", 0.45]]) round(KNOBS[k][0], KNOBS[k][1], r, r + 0.28, 12, 30 + 7 * r + KNOBS[k][0]);
     round(DIMMER.bl, DIMMER.wl, 0.38, 0.5, 8, 71);
     [[8.45, 8.12, 0.09], [1.9, 8.23, 0.06], [4.9, 8.22, 0.05], [KNOBS.mixture[0] + 0.62, KNOBS.mixture[1] - 0.4, 0.06], [KNOBS.throttle[0] - 0.55, KNOBS.throttle[1] + 0.35, 0.05], [8.5, 5.0, 0.08], [-2.6, 6.2, 0.05]].forEach(([b, w, r], k) => chip(b, w, r, k + 25));
-    line([[8.35, 7.85], [7.95, 7.6], [7.88, 7.25], [7.5, 6.98], [7.46, 6.7]], 0.020, "#070707"); line([[8.33, 7.88], [7.93, 7.63], [7.86, 7.28]], 0.009, "rgba(160,156,142,0.6)");
+    crack(8.35, 7.85, 7.35, 7.05, 17);
     line([[2.9, 7.3], [3.6, 7.42], [4.5, 7.40]], 0.010, "rgba(140,136,125,0.5)");
   } else {
     for (const [, b, w] of CABIN_KNOBS) round(b, w, 0.42, 0.56, 9, b);
@@ -379,7 +393,7 @@ function drawPlate(c, w, h, name, b0, w0, b1, w1, kind, T) {
 /** Every cell's drawing by name: (c, w, h, text) with the origin at the cell's centre, clipped to the cell. */
 export function cellDrawings() {
   const out = {};
-  for (const n of ["paper", "tape", "notice", "asi", "alt", "kollsman", "tc", "card", "obs", "vsi", "tach", "fuel", "oil", "amm", "suction", "clock", "cdi", "flags", "adf", "aiRing", "aiBall", "compassStrip", "compassFace", "amps", "hub", "hourMeter"]) out[n] = DRAW[n];
+  for (const n of ["paper", "tape", "decal", "notice", "asi", "alt", "kollsman", "tc", "card", "obs", "vsi", "tach", "fuel", "oil", "amm", "suction", "clock", "cdi", "flags", "adf", "aiRing", "aiBall", "compassStrip", "compassFace", "amps", "hub", "hourMeter"]) out[n] = DRAW[n];
   for (const [n, , h] of RADIOS) out[n] = (c, w, hp, T) => drawRadio(c, w, hp, n, h, T);
   for (const [n, b0, w0, b1, w1, kind] of PLATES) out[n] = (c, w, h, T) => drawPlate(c, w, h, n, b0, w0, b1, w1, kind, T);
   return out;

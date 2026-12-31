@@ -357,21 +357,23 @@ fn trimDetail(p: vec3f, nb: vec3f, contact: f32, sort: f32, fw: f32, fg: f32, cu
   o.tint *= mix(vec3f(1.0), vec3f(0.56, 0.51, 0.43), sat(grime * 0.8 + hand * 0.20));
   o.rough = grime * 0.1 - hand * 0.14;
   // Hairs a millimetre wide and 2 to 4 cm long, bent and never two alike, in patches, most of them below the sill where shoes and buckles go.
-  let low = mix(0.30, 1.0, smoothstep(SILL_Y + 0.12, SILL_Y - 0.05, p.y));
-  let patches = smoothstep(0.55, 0.66, vnoise(q.xy * 1.9 + 41.0)) * low * sat(1.7 - fw * 420.0) * select(1.0, 0.0, shelf);
+  // (on the plane the surface faces, moved on with depth, so that no hair runs on across a gap to the sheet behind)
+  let on = select(select(p.xy + p.z * vec2f(1.7, -1.3), p.zy + p.x * vec2f(0.9, 0.7), abs(nb.x) > 0.75), p.xz, abs(nb.y) > 0.75);
+  let low = mix(0.45, 1.0, smoothstep(SILL_Y + 0.12, SILL_Y - 0.05, p.y));
+  let patches = smoothstep(0.55, 0.66, vnoise(on * 12.35 + 41.0)) * low * sat(1.7 - fw * 420.0) * select(1.0, 0.0, shelf);
   if (patches > 0.0) {
-    let turn = 0.3 + 1.0 * floor(3.0 * vnoise(q.xy * 0.45 + 9.0)) + 0.35 * vnoise(q.xy * 1.3); let c = cos(turn); let s = sin(turn);
-    let bend = (vnoise(p.xy * 23.0) - 0.5) * 0.012;
-    let a = p.x * c + p.y * s; let b = p.y * c - p.x * s + bend;
+    let turn = 0.3 + 1.0 * floor(3.0 * vnoise(on * 2.9 + 9.0)) + 0.35 * vnoise(on * 8.5); let c = cos(turn); let s = sin(turn);
+    let bend = (vnoise(on * 23.0) - 0.5) * 0.012;
+    let a = on.x * c + on.y * s; let b = on.y * c - on.x * s + bend;
     let line = smoothstep(0.88, 0.95, vnoise(vec2f(b * 780.0, a * 30.0))) + 0.6 * smoothstep(0.93, 0.98, vnoise(vec2f((a + bend) * 700.0 + 7.0, b * 38.0)));
     k *= 1.0 - select(0.30, -0.9, dark > 0.5) * sat(line) * patches;
   }
   // Nicks: one place in nine of a 26 mm grid, 0.5 to 2 mm, cornered as flaked paint is, a dark rim on one side of some.
   {
-    let g = select(p.xy, p.xz, abs(nb.y) > 0.7) / 0.026; let id = floor(g); let h = hash21(id + 5.0);
+    let g = on / 0.026; let id = floor(g); let h = hash21(id + 5.0);
     if (h > select(0.89, 0.95, shelf)) {
       let c = vec2f(hash21(id + 19.0), hash21(id + 37.0)) * 0.7 + 0.15; let r = mix(0.0006, 0.0024, pow(fract(h * 37.0), 2.5));
-      let e = (fract(g) - c) * 0.026; let t = h * 900.0; let v = abs(vec2f(e.x * cos(t) + e.y * sin(t), (e.y * cos(t) - e.x * sin(t)) * (0.7 + 1.4 * fract(h * 113.0))));
+      let e = (fract(g) - c) * 0.026; let t = h * 900.0; let v = abs(vec2f(e.x * cos(t) + e.y * sin(t), (e.y * cos(t) - e.x * sin(t)) * (0.7 + 2.6 * fract(h * 113.0))));
       let flake = smoothstep(r + fw * 0.5, r - fw * 0.5, max(max(v.x, v.y), (v.x + v.y) * 0.78)) * sat(r * 2.4 / fw);
       if (shelf) { k *= 1.0 + 0.8 * flake; } else if (fract(h * 53.0) > 0.45) { o.bare = flake; } else { k *= 1.0 - 0.55 * flake; }
     }
@@ -492,7 +494,7 @@ override LOD_FADE: bool = false;
     let t = trimDetail(i.local, nb, i.ao.y, m.fx.w, max(fw, 1e-5), fg, curve, black);
     albedo = albedo * t.tint + vec3f(0.017, 0.0165, 0.0155) * t.dust; gB += t.n; rough = sat(rough + t.rough);
     // (what shows where it is rubbed through: dull metal and primer under the cream paint, the grey of the plastic itself in the black)
-    albedo = mix(albedo, mix(vec3f(0.20, 0.195, 0.18), vec3f(0.085, 0.084, 0.082), black), t.bare * mix(0.85, 0.8, black));
+    albedo = mix(albedo, mix(vec3f(0.155, 0.150, 0.138), vec3f(0.085, 0.084, 0.082), black), t.bare * mix(0.85, 0.8, black));
   } else if (kind == ${KIND.art} && P.flags.x > 0.5) {
     albedo *= 1.0 - 0.6 * i.ao.y;      // the bezel's shade on a recessed face (panel.js artDisc)
   }
