@@ -567,13 +567,15 @@ struct VOut {
       // bright tan or olive to the horizon with a hard edge. Dark, as Blue Marble is over the
       // Northeast (0.09 to 0.15 in December, less in June) and is not over desert (0.25 and more) or snow, it is taken for woods, broken by the
       // clearings, fields and towns of a mixed country. CHOSEN.
-      let l = luma(farS.albedo); let wood = (1.0 - smoothstep(0.15, 0.21, l)) * (1.0 - farS.water);
+      // (In the dormant season the gain that brings June's colour to the photograph's leaves a wood at up to 0.3, and all of the country past the
+      // region passed for open ground: a level band of sand under the horizon.)
+      let l = luma(farS.albedo); let wood = (1.0 - smoothstep(mix(0.15, 0.30, T.seas.y), mix(0.21, 0.38, T.seas.y), l)) * (1.0 - farS.water);
       if (wood > 0.0) {
         let ga = max(length(gx), 1e-3); let gb = max(length(gy), 1e-3); let fp = pow(min(ga, gb), 0.7) * pow(max(ga, gb), 0.3); var m = 0.0; var s = 60.0;
         for (var k = 0; k < 5; k++) { m += (1.0 - smoothstep(0.35, 1.3, fp / s)) * (vnoise(xz / s + f32(k) * 17.3) - 0.5); s *= 2.7; }
         let open = smoothstep(0.30, 0.62, m);
         let trees = mix(farS.albedo, vec3f(l) * mix(vec3f(0.62, 1.08, 1.05), vec3f(0.98, 1.00, 1.02), T.seas.y), 0.75) * 0.33 * exp2(0.9 * m);
-        farS.albedo = mix(farS.albedo, mix(trees, farS.albedo * 0.9, open), wood);
+        farS.albedo = mix(farS.albedo, mix(trees, mix(farS.albedo, vec3f(l), 0.35 * T.seas.y) * mix(0.9, 0.62, T.seas.y), open), wood);
       }
     }
   }
