@@ -21,7 +21,7 @@ the browser reported the graphics chip lost 43 seconds after the page was opened
 3. **Starting again** is a reload with the flight in the address: paused at the same instant, and all of the phone's memory given back. The second start (on a phone the first, if the chip was lost) takes sizes one down,
    826 MB in place of 940. After two in ten minutes the page says that it stops. Lost or refused in the background: started again when it is looked at, the same size, and not counted. `again.js`, `lab/hero/fit.js SMALLER`
 
-Cost: one tiny compute pass in each command buffer, 16 bytes, one 8-byte reading every half second, and two table drawings every two seconds. Its time on a phone has not been measured.
+Cost: one tiny compute pass in each command buffer, 24 bytes, one 12-byte reading every half second, and two table drawings every two seconds. Its time on a phone has not been measured.
 
 What it can't see: a texture upload that is lost while every command buffer beside it is done.
 

@@ -48,23 +48,25 @@ export async function initGPU(canvas = null) {
  * So every command buffer also adds one to a number on the chip: one number for frames, one for work that is done once (any
  * command buffer not labelled "frame"). `look` (every 30 frames, renderer.js) compares them with how many were sent. A frame that went missing
  * is drawn again anyway. Work done once is not, nor is a texture that was being written when a frame went missing:
- * "sim:gpudropped" then says so, and the page starts its graphics again (again.js).
+ * "sim:gpudropped" then says so, and the page starts its graphics again (again.js). A look can go missing too, and would then read the old
+ * numbers: looks have a number of their own, and one that has not moved says nothing.
  */
 export function createWitness(device, errors = []) {
   const { STORAGE, COPY_SRC, COPY_DST, MAP_READ } = GPUBufferUsage, queue = device.queue, frames = new WeakSet();
-  const count = device.createBuffer({ label: "witness", size: 8, usage: STORAGE | COPY_SRC }), out = device.createBuffer({ label: "witness", size: 8, usage: COPY_DST | MAP_READ });
-  const module = device.createShaderModule({ label: "witness", code: ["frame", "once"].map((name, k) => `${k ? "" : "@group(0) @binding(0) var<storage, read_write> n: array<atomic<u32>, 2>;\n"}@compute @workgroup_size(1) fn ${name}() { atomicAdd(&n[${k}], 1u); }`).join("\n") });
-  const kinds = ["frame", "once"].map((entryPoint) => {
+  const count = device.createBuffer({ label: "witness", size: 12, usage: STORAGE | COPY_SRC }), out = device.createBuffer({ label: "witness", size: 12, usage: COPY_DST | MAP_READ });
+  const module = device.createShaderModule({ label: "witness", code: ["frame", "once", "look"].map((name, k) => `${k ? "" : "@group(0) @binding(0) var<storage, read_write> n: array<atomic<u32>, 3>;\n"}@compute @workgroup_size(1) fn ${name}() { atomicAdd(&n[${k}], 1u); }`).join("\n") });
+  const kinds = ["frame", "once", "look"].map((entryPoint) => {
     const pipe = device.createComputePipeline({ label: "witness", layout: "auto", compute: { module, entryPoint } });
     return { pipe, group: device.createBindGroup({ layout: pipe.getBindGroupLayout(0), entries: [{ binding: 0, resource: { buffer: count } }] }) };
   });
+  const add = (enc, { pipe, group }) => { const p = enc.beginComputePass(); p.setPipeline(pipe); p.setBindGroup(0, group); p.dispatchWorkgroups(1); p.end(); };
   const encoder = device.createCommandEncoder.bind(device), submit = queue.submit.bind(queue), write = queue.writeTexture.bind(queue), copy = queue.copyExternalImageToTexture.bind(queue);
   const sent = [0, 0], gone = [0, 0];
-  let seen = false, busy = false, written = false;   // written: a texture, since the last look that found everything done
+  let looks = 0, seen = false, busy = false, written = false;   // written: a texture, since the last look that found everything done
   device.createCommandEncoder = (desc) => {
-    const enc = encoder(desc), finish = enc.finish.bind(enc), frame = desc?.label === "frame", { pipe, group } = kinds[frame ? 0 : 1];
+    const enc = encoder(desc), finish = enc.finish.bind(enc), frame = desc?.label === "frame";
     enc.finish = (d) => {
-      const p = enc.beginComputePass(); p.setPipeline(pipe); p.setBindGroup(0, group); p.dispatchWorkgroups(1); p.end();
+      add(enc, kinds[frame ? 0 : 1]);
       const buffer = finish(d); if (frame) frames.add(buffer); return buffer;
     };
     return enc;
@@ -79,10 +81,11 @@ export function createWitness(device, errors = []) {
       busy = true;
       try {
         const enc = encoder(), upTo = [...sent], wrote = written; written = false;
-        enc.copyBufferToBuffer(count, 0, out, 0, 8); submit([enc.finish()]);
+        add(enc, kinds[2]); enc.copyBufferToBuffer(count, 0, out, 0, 12); submit([enc.finish()]);
         await out.mapAsync(MAP_READ); const n = [...new Uint32Array(out.getMappedRange())]; out.unmap();
-        seen ||= n[0] + n[1] > 0;
-        // A device that never counts (a test's) can't be held to it, and a command buffer refused for an error of ours is told by that error.
+        if (n[2] === looks) { written ||= wrote; return null; }   // this look went missing, or the device never counts (a test's)
+        looks = n[2]; seen ||= n[0] + n[1] > 0;
+        // Nothing counted yet: nothing to hold it to. And a command buffer refused for an error of ours is told by that error.
         if (!seen || errors.length) return null;
         const missing = upTo.map((v, k) => Math.max(0, v - n[k] - gone[k]));
         if (!missing[0] && !missing[1]) return null;
