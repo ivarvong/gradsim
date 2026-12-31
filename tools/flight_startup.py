@@ -61,7 +61,7 @@ def visitor(browser, url):
     page = browser.new_page(viewport={"width": 1440, "height": 900})
     errors = []
     page.on("pageerror", lambda error: errors.append(str(error)))
-    # A page a script drives gets no briefing and waits for the whole world (flight-page.js): this one is to be a visitor's.
+    # A page a script drives does not wait for Fly, and waits for the whole world (flight-page.js): this one is to be a visitor's.
     page.add_init_script("""
         Object.defineProperty(Navigator.prototype, "webdriver", {get: () => false});
         window.frames_ = []; window.stalls = [];
@@ -72,7 +72,7 @@ def visitor(browser, url):
           scripts: e.scripts.map(s => [s.sourceFunctionName || s.invoker, s.sourceURL.split("/").slice(-2).join("/"), Math.round(s.duration)]).sort((a, b) => b[2] - a[2]).slice(0, 4)}); }).observe({type: "long-animation-frame"});
         const mark = performance.mark.bind(performance);
         performance.mark = (name, o) => {
-          if (name === "sim:frame1") setTimeout(() => document.getElementById("briefGo").click(), 0);
+          if (name === "sim:frame1") setTimeout(() => document.getElementById("fly").click(), 0);
           if (name === "sim:fly") { let last = performance.now(); const tick = now => { frames_.push([now, now - last]); last = now; if (!performance.getEntriesByName("sim:ready").length) requestAnimationFrame(tick); }; requestAnimationFrame(tick); }
           return mark(name, o);
         };

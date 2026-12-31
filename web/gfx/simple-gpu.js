@@ -1,5 +1,5 @@
-// WebGPU for the pages that draw little: the launcher's cards (web/launcher.js) and orbit (web/orbit-page.js). One device
-// between them all; the flights' renderer (web/lab/hero/) makes its own.
+// WebGPU for the pages that draw little: orbit (web/orbit-page.js). One device
+// for the page; the flights' renderer (web/lab/hero/) makes its own.
 let device = null;
 
 /** The page's device, asked for once. Rejects where there is none: index.html has turned that browser away already. */
@@ -24,8 +24,3 @@ export function fit(canvas) {
   if (canvas.width !== size[0] || canvas.height !== size[1]) { canvas.width = size[0]; canvas.height = size[1]; }
   return size;
 }
-
-export const smoothstep = /* wgsl */`
-// GLSL's, which these pictures were drawn with, takes its edges either way round; WGSL's does not.
-fn ramp(a: f32, b: f32, x: f32) -> f32 { let t = clamp((x - a) / (b - a), 0.0, 1.0); return t * t * (3.0 - 2.0 * t); }
-`;

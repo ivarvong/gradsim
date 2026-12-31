@@ -186,7 +186,7 @@ no person has heard the sound.
 - The audit's bad keyboard take-off is not core `a21aadbe`: it is the same on `d427253a` (first lift-off 58.6 and
   58.4 KIAS at 952 and 947 ft, then a porpoise to 90 KIAS, or a wingtip). The sprung key yoke cannot hold an attitude.
 - `web/pilot.js` `stepKeyHold`: the Cessna's arrow keys command a roll rate and a pitch rate and hold the attitude
-  when let go (on unless switched off: Shift+\ or the menu; `gradsim.keyhold.v1`). 1 degree of bank in 150 ms (was
+  when let go (on unless switched off: Shift+\; `gradsim.keyhold.v1`). 1 degree of bank in 150 ms (was
   375), under a degree of run-on (was 6 to 8), no spiral hands off, take-off at 59.8 KIAS in 982 ft. The sprung yoke
   (`stepYoke`) is unchanged and is what the switch turns back on; `test/keypilot.mjs` still flies it directly.
 - `web/sound.js` rewritten (all synthesised in code, no samples), `web/feel.js` new (head motion, chase camera in
@@ -302,7 +302,7 @@ The 29 November handoff below still describes the flight core, the fingerprints 
 
 ## Modes
 
-The empty URL is a launcher (`web/launcher.js`) with three cards: Airplane, Sky, Orbit. A scene URL skips it. `?quality=`, `?count=` and the other tool flags still open the airplane, so the budget and observer checks that load those URLs did not move. `browser_check.py` and `cockpit_check.py` open `?mode=flight`. The sky's Fly link and the flight menu's Cessna link do too. A bare `?` is the launcher.
+The empty URL is the Cessna on the default runway, from the seat, under the Flight sheet (`web/flight-page.js`, `web/flight-sheet.js`). There is no launcher (removed 31 December 2026; it is in the history before that). An address the page can't read gets `web/refused.js`. The sky (`?mode=observe`) and orbit (`?mode=orbit`) keep their pages and addresses, and no screen links to them for now.
 
 Orbit (`core/src/orbit.rs`, exports on the flight wasm, a separate session) is the kernel test's planet and tug: coast at 400 km, and a Hohmann burn toward 800 km. The page replays the logged burns and compares the fingerprint. `web/orbit-host.js` is the wasm boundary. The Rust tests print the coast drift and the far-side altitude. `smoke.mjs` checks a short wasm replay after the gate rebuilds `web/sim.wasm`. That wasm is committed because the page needs the new exports. The gate still rebuilds it; do not commit a casual rebuild that only moves panic paths.
 
@@ -371,7 +371,7 @@ content-hashed at deploy time by `scripts/build.mjs`) plus one small Worker, `wo
 URL parameters (the whole contract is `docs/deeplinks.md`): `?vehicle=sr71[&start=final]`, `?place=conus|kbab|nyc`, `?mode=flight|observe|orbit`,
 `?scenario=gusty`, `?hide=clouds`, `?paused=1` (sky), `#s=` (an instant of a flight),
 `?preset=wtc-moonrise-2026-11-24`, `?preset=wtc-moonrise-2026-12-23`, `?fps=1`, `?report=1`, `?bench=1`,
-`?tier=low|medium|high`. Everything is also reachable from the Menu.
+`?tier=low|medium|high`. The developer's flags are only addresses; the page's sheets are Flight, Programs, Systems, Settings and Controls.
 
 ## 3. What exists
 
@@ -573,7 +573,7 @@ owner's to decide.
 
 The page paints a loading state in the first HTML, before any module runs: the name, the place, and a progress line
 for the bytes that are actually in flight (modules, physics on a flight, terrain, ephemeris, then buildings and
-imagery, which keep streaming after the first picture). An observer URL, the launcher and orbit do not download the
+imagery, which keep streaming after the first picture). An observer URL and orbit do not download the
 aircraft. The flight page is `web/flight-page.js`; `index.html` chooses the mode. Buildings and the city objects wait
 until the first frame asks for them, so the sky and the terrain are not queued behind a 15 MB skyline.
 

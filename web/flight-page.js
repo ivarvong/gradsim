@@ -121,7 +121,7 @@ function paintFeel() {
   $("motion").value = String(feel.motion >= 1 ? 1 : feel.motion > 0 ? 0.5 : 0);
 }
 function setMotion(m) { feel.motion = m; keep(SETTING_KEYS.motion, m); paintFeel(); ensureFrame(); }
-/** The pilot's height and seat-to-eye height, cm, as typed in the menu and kept on this device; null: not said, today's design
+/** The pilot's height and seat-to-eye height, cm, as typed in Settings and kept on this device; null: not said, today's design
  * eye. They move the Cessna's seat and the eye with it (camera.js pilotFraming). The SR-71's seat is taken to be raised or
  * lowered until the eye is at the cockpit's design point, whoever sits in it. */
 const pilotSet = { height: parseHeight(readText(SETTING_KEYS.pilotHeight)), sitting: parseSitting(readText(SETTING_KEYS.pilotSitting)) };
@@ -193,7 +193,7 @@ function feelFrame(s) {
     if (mode === "live") {
       $("msg").style.display = "none"; feel.crashAt = now + 1100;
       feel.crash = { title: core.statusLabel(s.status), level: "poor", big: `${Math.round(s.ground_speed / KT)} kt  ·  ${Math.round(Math.abs(feel.vs) / FT * 60)} ft/min down`,
-        lines: [hands === "touch" ? "Reset in the menu flies again; Replay watches it back" : "R: fly again  ·  P: watch it back"] };
+        lines: [hands === "touch" ? "Flight, then Start over flies again; Replay watches it back" : "R: fly again  ·  P: watch it back"] };
     }
   }
   feel.status = s.status;
@@ -207,7 +207,7 @@ function feelFrame(s) {
   else { view.chase = null; feel.chase.heading = null; }
 }
 // Controllers (gamepad.js): every connected device is read each frame through its bindings, which are loaded when a
-// device is plugged in or pulled out and changed on the binding screen in the menu.
+// device is plugged in or pulled out and changed on the Controls sheet.
 const getPads = () => { try { return navigator.getGamepads?.() ?? []; } catch { return []; } };
 let padBindings = {}, padPrev = null, padNow = null, padAt = 0, pausePoll = 0;
 function refreshPads() { padBindings = bindingsFor(store, getPads()); bindScreen?.refresh(); armPausePoll(); }
@@ -216,7 +216,7 @@ addEventListener("gamepadconnected", (e) => {
   say((e.gamepad.mapping === "standard" ? "GAMEPAD" : "CONTROLLER") + " CONNECTED: BINDINGS IN THE MENU");
 });
 addEventListener("gamepaddisconnected", () => refreshPads());
-/** One sample of the controllers (gamepad.js readPads); a button's press does what its key does. Not while the menu is open: a press there is for the binding screen. */
+/** One sample of the controllers (gamepad.js readPads); a button's press does what its key does. Not while a sheet is open: a press there is for the binding screen. */
 function pollPads() {
   padAt = performance.now();
   padNow = readPads(getPads(), padBindings, padPrev);
@@ -612,7 +612,7 @@ press("menuBtn", () => KEY_ACTIONS.menu());
 press("programsBtn", () => showSheet(sheet === "programs" ? null : "programs"));
 // A sheet's items act on release (click), so a scroll of it does not press them.
 const tap = (id, f) => $(id).addEventListener("click", (e) => { e.preventDefault(); f($(id)); });
-// Copy link (the menu, or O): the URL of this instant. The query is the scene; the fragment is the flight (state-url.js).
+// Copy link (the Flight sheet, or O): the URL of this instant. The query is the scene; the fragment is the flight (state-url.js).
 async function copyLink() {
   noteFlight(!briefShown);   // before the first tick it is the flight as chosen; after it, this instant, which opens paused
   try { await navigator.clipboard.writeText(location.href); say("LINK COPIED", "info", "link"); $("share").textContent = "Link copied"; setTimeout(() => { $("share").textContent = "Copy link"; }, 2500); }

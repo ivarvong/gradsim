@@ -6,7 +6,7 @@ What each feature may cost, how we know what it does cost, and what happens when
 | Question | Where |
 |---|---|
 | What may each feature cost? | `web/gfx/frame-budget.data.js` (the only copy) |
-| What does it cost now, in this tab? | Menu, Graphics, "Frame budget", or `?budget=1` |
+| What does it cost now, in this tab? | `?budget=1` |
 | 60 or 120 on this Mac, and what is over? | `.venv/bin/python tools/baseline.py` |
 | What does each feature allocate, without a GPU? | `node --expose-gc tools/webgpu/check.mjs` |
 | Is this build worse than that one? | `tools/baseline.py --against out/baseline/<old>.json` |
