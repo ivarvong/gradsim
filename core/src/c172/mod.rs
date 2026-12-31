@@ -1456,16 +1456,34 @@ fn judge<E: Env>(veh: &C172, env: &E, t: Time, m: &Motion, cg: V<Body>) -> Statu
 }
 
 /// What a `set` can name: a panel item (`panel::ITEMS`, by index), or a failure (index `panel::COUNT` plus the
-/// failure's code: an instructor's failure, 1 to fail it, 0 to repair it).
+/// failure's code: an instructor's failure, 1 to fail it, 0 to repair it), or after those a tank filled from a truck
+/// (`FUELLING`: tenths of a US gallon in the tank afterwards).
 pub fn settable(name: &str) -> Option<usize> {
-    panel::index(name).or_else(|| name.strip_prefix("fail.").and_then(System::parse).map(|s| panel::COUNT + s.code() as usize))
+    panel::index(name)
+        .or_else(|| name.strip_prefix("fail.").and_then(System::parse).map(|s| panel::COUNT + s.code() as usize))
+        .or_else(|| FUELLING.iter().position(|f| *f == name).map(|t| FIRST_TANK + t))
+}
+
+/// The left and right tanks as `set` names them. A tank only takes fuel, standing on the wheels with the propeller
+/// stopped (`Session::set` looks).
+const FUELLING: [&str; 2] = ["fuel.left", "fuel.right"];
+const FIRST_TANK: usize = panel::COUNT + System::ALL.len();
+/// How many names `set` knows.
+pub const SETTABLE: usize = FIRST_TANK + FUELLING.len();
+
+/// The tank that settable index `i` fills (0 left, 1 right), if it fills one.
+pub fn tank(i: usize) -> Option<usize> {
+    i.checked_sub(FIRST_TANK).filter(|t| *t < FUELLING.len())
 }
 
 /// The name of settable index `i`.
 pub fn settable_name(i: usize) -> Option<String> {
     match panel::ITEMS.get(i) {
         Some(item) => Some(item.name.to_string()),
-        None => System::ALL.get(i - panel::COUNT).map(|s| format!("fail.{}", s.name())),
+        None => match tank(i) {
+            Some(t) => Some(FUELLING[t].to_string()),
+            None => System::ALL.get(i - panel::COUNT).map(|s| format!("fail.{}", s.name())),
+        },
     }
 }
 
@@ -1475,6 +1493,16 @@ pub fn settable_name(i: usize) -> Option<String> {
 /// heading indicator's knob turns its card by the change; a sump drain takes a sample. On an error the state is
 /// unchanged.
 pub fn set(s: &mut State, i: usize, value: i32, fuel_on: bool) -> Result<(), panel::PanelError> {
+    if let Some(t) = tank(i) {
+        let (kg, held) = (value as f64 / 10.0 * mass::GALLON_KG, &mut s.body.stores[FUEL_LEFT + t]);
+        if !(*held..=mass::full_tank()).contains(&kg) {
+            return Err(panel::PanelError::Value);
+        }
+        *held = kg;
+        // The cap has been off: a tank that a blocked vent had stopped feeds again until as much has been drawn.
+        s.discrete.fuel.drawn[t] = 0.0;
+        return Ok(());
+    }
     if i >= panel::COUNT {
         let system = System::ALL.get(i - panel::COUNT).ok_or(panel::PanelError::Unknown)?;
         let y = &mut s.discrete.systems;

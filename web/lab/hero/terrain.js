@@ -585,7 +585,7 @@ struct VOut {
       // clearings, fields and towns of a mixed country. CHOSEN.
       // (In the dormant season the gain that brings June's colour to the photograph's leaves a wood at up to twice as light, and all of the country past the
       // region passed for open ground: a level band of sand under the horizon.)
-      let l = luma(farS.albedo); let wood = (1.0 - smoothstep(mix(0.15, 0.45, T.seas.y), mix(0.21, 0.60, T.seas.y), l)) * (1.0 - farS.water);
+      let l = luma(farS.albedo); let wood = (1.0 - smoothstep(mix(0.15, 0.45, T.seas.y), mix(0.21, 0.60, T.seas.y), l)) * (1.0 - farS.water) * (1.0 - farS.near);
       if (wood > 0.0) {
         let ga = max(length(gx), 1e-3); let gb = max(length(gy), 1e-3); let fp = pow(min(ga, gb), 0.7) * pow(max(ga, gb), 0.3); var m = 0.0; var s = 60.0;
         for (var k = 0; k < 5; k++) { m += (1.0 - smoothstep(0.35, 1.3, fp / s)) * (vnoise(xz / s + f32(k) * 17.3) - 0.5); s *= 2.7; }
@@ -999,7 +999,7 @@ export async function createTerrain(gpu, frameBuffer, shadowFrameBuffers, world,
   const { device } = gpu;
   const { terrain: R, fine: Fi, canopy: C, water: W, imagery: I } = world;
   if (!world.farfield) throw new Error("terrain: the far field (web/world/farfield.json, bake/hero_far.py) did not load");
-  const far = await createFarField(gpu, mipper, world.farfield, world.frame, { travel: !!opts.travel });
+  const far = await createFarField(gpu, mipper, world.farfield, world.frame, { travel: !!opts.travel, near: opts.near ?? null });
   const up = (label, format, w, h, data, bpp, mips = 1) => {
     const t = tex(gpu, label, format, w, h, mips > 1 ? "scr" : "sc", { mips });
     device.queue.writeTexture({ texture: t }, data, { bytesPerRow: w * bpp }, [w, h]);
@@ -1235,10 +1235,13 @@ export async function createTerrain(gpu, frameBuffer, shadowFrameBuffers, world,
       if (far.update) {
         const { lat0, lon0, mNorth, mEast } = world.frame;
         if (far.update(lat0 - cam[2] / mNorth, lon0 + cam[0] / mEast, Math.max(60e3, horizon + 40e3))) far.uniforms.forEach((u, k) => set(U.clip + 12 + k, u));
+        // A near box is the country's own ground: what stands on it is placed in W as at home (world/country-airport.js).
+        if (far.travels) {
         // Away from the region nothing stands on W's flat chart, whose metres are the airport's: the true ellipsoid from
         // under the eye on, not from 20 km out.
         const out = Math.hypot(Math.max(bounds[0] - cam[0], 0, cam[0] - bounds[2]), Math.max(bounds[1] - cam[2], 0, cam[2] - bounds[3])), t = Math.min(1, Math.max(0, (out - 30e3) / 90e3));
         geoStart = GEO_BLEND[0] * (1 - t); TU[(U.clip + 12 + 2) * 4 + 3] = geoStart; TU[(U.clip + 12 + 4) * 4 + 2] = Math.max(1, GEO_BLEND[1] * (1 - t));
+        }
       }
       for (let k = 0; k < CLIP_LEVELS; k++) {
         const s = CLIP_S0 * 2 ** (k + skipped), snap = 2 * s;

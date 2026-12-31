@@ -447,7 +447,7 @@
   <div class="row"><button id="usageBtn" aria-describedby="usageNote">Usage data</button></div>
   <p id="usageNote" aria-live="polite"></p>
   <h2>About</h2>
-  <p id="about">Terrain: USGS 3DEP. Aerial photographs: USDA NAIP. Airport: FAA NASR. Land cover: MRLC NLCD. Roads: US Census TIGER/Line. Sky: JPL DE440 ephemeris. Continental ground: NOAA ETOPO 2022; Blue Marble imagery by NASA Earth Observatory; Black Marble and MODIS through NASA GIBS. Buildings: FEMA/ORNL USA Structures. Not affiliated with Textron Aviation (Cessna), Lockheed Martin, Lycoming or NASA. Clouds, night lights and fine ground detail are illustrative. The aircraft's registration (N0172) cannot belong to a real aircraft.</p>
+  <p id="about">Terrain: USGS 3DEP. Aerial photographs: USDA NAIP. Airport: FAA NASR. Land cover: MRLC NLCD. Roads: US Census TIGER/Line. Sky: JPL DE440 ephemeris. Continental ground: NOAA ETOPO 2022; Blue Marble imagery by NASA Earth Observatory; Black Marble and MODIS through NASA GIBS. Ground between the airports: contains modified Copernicus Sentinel data 2024; runways there: USGS National Transportation Dataset. Buildings: FEMA/ORNL USA Structures. Not affiliated with Textron Aviation (Cessna), Lockheed Martin, Lycoming or NASA. Clouds, night lights and fine ground detail are illustrative. The aircraft's registration (N0172) cannot belong to a real aircraft.</p>
   <div id="keys">Press ? or F1 for the list of every key.</div>
 </div>
 <div id="help" class="sheet" role="dialog" aria-label="Keys">
@@ -488,6 +488,7 @@
     <div>GS needle <b id="gsSignal"></b></div>
   </section>
 </aside>
+<button hidden id="fillTanks" aria-label="Fill both fuel tanks" style="position:fixed;bottom:calc(env(safe-area-inset-bottom, 0px) + 150px);left:50%;transform:translateX(-50%);z-index:11">Fill the tanks</button>
 <button hidden id="pilotSeat" style="position:fixed;top:calc(env(safe-area-inset-top, 0px) + 8px);left:50%;transform:translateX(-50%);z-index:11;font-size:13px;color:var(--cyan)">Dual controls</button>
 <div id="result" role="status" aria-live="polite"></div>
 <div id="impact" aria-hidden="true"></div>

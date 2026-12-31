@@ -314,6 +314,7 @@ impl Setup {
             TerrainRef::Layered { tiles: prints, outside } => {
                 Terrain::Layered { tiles: prints.iter().map(|p| find(*p)).collect::<Result<Vec<_>, _>>()?, outside: *outside }
             }
+            TerrainRef::Country { root, .. } => return Err(ReplayError::TerrainNeeded { fingerprint: *root }),
         };
         let (scenario, fuel, power) = match &log.flight {
             Flight::C172 { scenario, .. } => (scenario.text.clone(), [0.0; sr71::fuel::TANKS], 0.0),
@@ -340,6 +341,7 @@ impl Setup {
             Terrain::Layered { tiles, outside } => {
                 TerrainRef::Layered { tiles: tiles.iter().map(|t| t.fingerprint()).collect(), outside: *outside }
             }
+            Terrain::Country(c) => TerrainRef::Country { root: c.root(), coarse: c.coarse_fingerprint() },
         }
     }
 
@@ -375,6 +377,9 @@ impl Setup {
             TerrainRef::Tile { fingerprint } => format!("tile {}", hex(fingerprint)),
             TerrainRef::Layered { tiles, outside } => {
                 format!("layered {} {outside}", tiles.iter().map(|t| hex(*t)).collect::<Vec<_>>().join(","))
+            }
+            TerrainRef::Country { root, coarse } => {
+                format!("country {}{}", hex(root), coarse.map_or(String::new(), |f| format!(" {}", hex(f))))
             }
         };
         let spawn = match self.spawn {
@@ -1343,6 +1348,10 @@ pub fn manifest(d: &Dataset) -> String {
         TerrainRef::Tile { fingerprint } => format!("{{\"kind\":\"tile\",\"tiles\":[{}]}}", hex(fingerprint)),
         TerrainRef::Layered { tiles, outside } => {
             format!("{{\"kind\":\"layered\",\"tiles\":[{}],\"outside_m\":{outside}}}", tiles.iter().map(hex).collect::<Vec<_>>().join(","))
+        }
+        TerrainRef::Country { root, coarse } => {
+            let names: Vec<_> = [Some(root), coarse.as_ref()].into_iter().flatten().map(hex).collect();
+            format!("{{\"kind\":\"country\",\"tiles\":[{}]}}", names.join(","))
         }
     };
     let source = match source {

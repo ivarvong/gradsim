@@ -17,12 +17,12 @@ function ask(url, priority) {
   return asked.get(k);
 }
 // The large files have one reader each: handed over, they are not kept (a phone's page has 350 MB in all, lab/hero/fit.js).
-const ONCE = /\.(webp|png|wasm)$|simobj|simbld|canopy-/;
-/** The file's bytes: the download under way, or one started here. */
-export function bytes(url) {
-  const k = key(url), p = asked.get(k);
+const ONCE = /\.(webp|png|wasm)$|simobj|simbld|canopy-|\.land\.gz$/;
+/** The file's bytes: the download under way, or one started here (`priority`: "low" for what a picture does not wait for). */
+export function bytes(url, priority = null) {
+  const k = key(url), p = asked.get(k), o = priority ? { priority } : undefined;
   if (p && ONCE.test(k)) asked.delete(k);
-  return p ? p.catch(() => read(url)) : read(url);
+  return p ? p.catch(() => read(url, o)) : read(url, o);
 }
 export const json = async (url) => JSON.parse(new TextDecoder().decode(await bytes(url)));
 /** A JSON file asked for now and kept for whoever wants it next (index.html: the manifest that names the rest). */
@@ -35,6 +35,14 @@ const flights = new Map();
 export const FIRST = ["terrain", "ephemeris", "fine_terrain", "landcover", "canopy", "water", "roads", "imagery", "airport_surfaces"];
 /** What finish() (lab/hero/renderer.js) brings in behind it. */
 export const THEN = ["objects", "buildings", "streets"];
+/**
+ * The ground of the whole country (web/country.js, bake/country.py `publish`, which names these): the index of its tiles,
+ * the continent's coarse tile under what has not been made, and the tile under each world's own start. `base` may be
+ * another host: every file is named by what is in it. An index is kept for as long as a flight flown over it should replay.
+ */
+export const COUNTRY = { base: "world/country/", index: "country-096cfe579dc04142.simland", coarse: "world/conus/conus-180s-229b9c4d414e.simtile.bin",
+  picture: "picture-0e2647da75e2.json", airports: "airports-e324f66b6c70.json",   // what is drawn of it (lab/hero/data/near.js, world/country-airport.js)
+  under: { "world/": "164_-295-e9d6638704eb4b0a.land.gz" } };
 const BAKED = "lab/hero/world/baked/";   // of Westchester's own photograph: only a surveyed airport reads them
 
 /** The directory of the world a flight is in: { base, start } (regions.json; Westchester without a place). */
@@ -46,9 +54,10 @@ export function flightWorld(place, regions) {
 }
 
 /** Ask for a flight's files (`base`: flightWorld's), once. A file that fails is left to the loader that needs it. */
-export function askForFlight(base) { if (!flights.has(base)) flights.set(base, askAll(base)); return flights.get(base); }
-async function askAll(base) {
+export function askForFlight(base, vehicle = "c172") { if (!flights.has(base)) flights.set(base, askAll(base, vehicle)); return flights.get(base); }
+async function askAll(base, vehicle) {
   const first = [ask("sim.wasm"), ask("ext/autopilot.wasm")], baked = [];
+  if (vehicle === "c172" && COUNTRY.under[base]) first.push(...[COUNTRY.base + COUNTRY.index, COUNTRY.coarse, COUNTRY.base + COUNTRY.under[base]].map((f) => ask(f)));
   const far = askJson(base + "farfield.json").then((f) => Promise.all([f.tiers.inner.heights, f.tiers.outer.heights, f.tiers.inner.colour, f.tiers.outer.colour, f.detail.file].map((n) => ask(`${base}${f.dir}/${n}`))));
   const world = await askJson(base + "world.json");
   for (const k of FIRST) if (world[k]) first.push(ask(base + world[k].file));

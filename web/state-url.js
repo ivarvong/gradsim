@@ -254,7 +254,9 @@ export function logText(hash) {
 }
 
 /** `rows`: [{ tick, controls: [integers] }] in tick order, the first at the spawn. Returns the text. */
-export function encodeLog(rows) {
+export const encodeLog = (rows) => toBase64Url(encodeRows(rows));
+/** The same as bytes: about five to a row, where the rows themselves take a page a hundred and fifty (sim-host.js Recorder). */
+export function encodeRows(rows) {
   const n = rows[0]?.controls.length ?? 0, maskBytes = Math.ceil(n / 8), out = [0x47, 0x4c, 1, n];
   const varint = (v) => { while (v >= 0x80) { out.push((v % 0x80) | 0x80); v = Math.floor(v / 0x80); } out.push(v); };
   let tick = 0, held = new Array(n).fill(0);
@@ -270,13 +272,16 @@ export function encodeLog(rows) {
   const b = new Uint8Array(out.length + 4);
   b.set(out);
   new DataView(b.buffer).setUint32(out.length, fnv32(b, out.length), true);
-  return toBase64Url(b);
+  return b;
 }
 
 /** The reverse: the rows, or null when the text is not a log (cut, altered, another version). */
 export function decodeLog(text) {
   const raw = String(text ?? ""), b = fromBase64Url(raw);
-  if (!b || toBase64Url(b) !== raw || b.length < 8 || b[0] !== 0x47 || b[1] !== 0x4c || b[2] !== 1) return null;
+  return b && toBase64Url(b) === raw ? decodeRows(b) : null;
+}
+export function decodeRows(b) {
+  if (b.length < 8 || b[0] !== 0x47 || b[1] !== 0x4c || b[2] !== 1) return null;
   const end = b.length - 4;
   if (new DataView(b.buffer, b.byteOffset, b.byteLength).getUint32(end, true) !== fnv32(b, end)) return null;
   const n = b[3], maskBytes = Math.ceil(n / 8), rows = [];

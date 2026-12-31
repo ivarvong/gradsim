@@ -49,6 +49,11 @@ The items, in index order (new items are appended, never reordered):
 The breaker amperages and the loads behind them are estimates for the 172P (README, "Systems"), not the type
 certificate's wiring diagram.
 
+## Fuel from a truck (schema `settable`, `fuel.left` and `fuel.right`)
+
+Set one to what the tank holds afterwards, in tenths of a US gallon (215 is full). Only standing on the wheels, whole, with
+the propeller stopped, and only upwards. The flight's clock and log go on: a replay fills the same tank at the same tick.
+
 ## Failures (schema `settable`, `fail.<name>`)
 
 `settable` lists every panel item, then every failure as `fail.<name>`: set 1 to fail it, 0 to repair it (an

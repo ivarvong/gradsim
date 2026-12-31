@@ -29,6 +29,8 @@
 //               and trees. Until it resolves unsettled() names "objects". The finished picture is the same.
 //   prepared    prepareAircraft(aircraft)'s promise, when the page has started it already.
 //   aircraft    the airframe built at start: "c172" (default) or "sr71"; null for a page that flies nothing (observer-page.js).
+//   country     files.js COUNTRY, its base a whole URL, for a flight that leaves the region low: the ground about the aircraft
+//               (data/near.js) and the airports it comes to (world/country-airport.js). Without it, the far field alone.
 //   observer    { hide: { lat, lon } }: the eye stands inside a building there, which is not drawn (world/city.js).
 //   page        { world, anchor, controlGlass? } for the flight page's side (draw and the rest of B below): `world` is web/world.js
 //               loadWorld's answer (its tile is the core's ground), `anchor` { lat, lon, elevation } the scene frame's
@@ -280,7 +282,7 @@ export async function createHeroRenderer(canvas, opts = {}) {
   // ?sv=0: no large-scale sky visibility or bounce (skyvis.js), for A/B against the reference.
   const SKYVIS_ON = (typeof location !== "undefined" ? new URLSearchParams(location.search).get("sv") : null) !== "0";
   const SKYVIS_BOUNCE = (typeof location !== "undefined" ? new URLSearchParams(location.search).get("svb") : null) === "1";
-  const terrain = await createTerrain(own("terrain"), frameBuffer, shadowFrames, world, objects, mipper, GB, status, { vegetation: !!opts.vegetationModule, prof, maps, travel: firstType === "sr71" });
+  const terrain = await createTerrain(own("terrain"), frameBuffer, shadowFrames, world, objects, mipper, GB, status, { vegetation: !!opts.vegetationModule, prof, maps, travel: firstType === "sr71", near: opts.country ?? null });
   if (late) { objects.airport = (await airport).airport; mark("objects"); }
   const skyVis = await createSkyVis(own("terrain"), terrain, { bounce: SKYVIS_BOUNCE, prof });
   const buildScenery = () => createScenery(own("scenery"), frameBuffer, shadowFrames, objects, GB, world.imagery.albedoScale, { trees: !opts.vegetationModule });
@@ -318,7 +320,7 @@ export async function createHeroRenderer(canvas, opts = {}) {
   const MODULE_METHODS = ["update", "encodeCull", "encodeBeforeGeometry", "drawShadow", "drawGBuffer", "encodeAfterLighting", "drawForward", "encodeAfterClouds"];
   const recordModule = (m, feature) => m && spans(m, m.feature ?? feature ?? (m.name === "veg" ? "vegetation" : "surface"), ...MODULE_METHODS);
   let turnNow = NEVER;   // finish()'s: long work of a part that arrives while frames are drawn asks it when to stop for one
-  const sceneryCtx = { wind: opts.page?.wind, turn: () => turnNow(), own, night: N, hidden: HIDDEN, spans, prof, hiz, worldData: opts.worldData ?? null, gpu: own("surface"), frameBuffer, shadowFrames, shadowBuffer, shadowT, mipper, terrain, scenery, lights, SKIP, base, GB, atmo, world, objects, groundAt, frame, Q, canvas, observer: opts.observer ?? null };
+  const sceneryCtx = { wind: opts.page?.wind, turn: () => turnNow(), own, night: N, hidden: HIDDEN, spans, prof, hiz, worldData: opts.worldData ?? null, gpu: own("surface"), frameBuffer, shadowFrames, shadowBuffer, shadowT, mipper, terrain, scenery, lights, SKIP, base, GB, atmo, world, objects, groundAt, frame, Q, canvas, observer: opts.observer ?? null, country: opts.country ?? null };
   async function startScenery(job) {
     try {
       const m = recordModule(await job.create({ ...sceneryCtx, gpu: own(job.name), late }, late && job.name === "surface" ? null : await job.data), job.name);   // the surface's is for its rest()

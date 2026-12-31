@@ -32,6 +32,8 @@ pub struct State {
 pub enum SimError {
     /// The integration produced a non-finite value at this tick.
     Diverged { tick: Tick },
+    /// The step from this tick needs ground that is not loaded (`country`): nothing was flown. Load it and step again.
+    GroundWanted { tick: Tick, cell: crate::country::Cell },
 }
 
 fn judge<E: Env>(veh: &Vehicle, env: &E, t: Time, m: &Motion) -> Status {

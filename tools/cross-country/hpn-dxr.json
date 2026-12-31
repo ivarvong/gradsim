@@ -1,0 +1,36 @@
+[
+ {
+  "from": "HPN",
+  "to": "DXR",
+  "distance_nm": 28.8,
+  "cruise_ft": 2500,
+  "climb_in_turns_ft": 0,
+  "highest_ground_ft": 943,
+  "departure": {
+   "id": "16",
+   "lat": 41.07555729,
+   "lon": -73.71329927,
+   "heading": 150.019,
+   "length_ft": 6544,
+   "elevation_ft": 437.6
+  },
+  "arrival": {
+   "id": "08",
+   "lat": 41.36870856,
+   "lon": -73.49077408,
+   "heading": 69.7023,
+   "length_ft": 4425,
+   "elevation_ft": 455.5
+  },
+  "via": [
+   [
+    41.01673,
+    -73.66831
+   ],
+   [
+    41.33977,
+    -73.5948
+   ]
+  ]
+ }
+]

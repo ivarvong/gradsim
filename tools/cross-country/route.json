@@ -1,0 +1,346 @@
+[
+ {
+  "from": "HPN",
+  "to": "BKL",
+  "distance_nm": 366.7,
+  "cruise_ft": 4500,
+  "climb_in_turns_ft": 0,
+  "highest_ground_ft": 2240,
+  "departure": {
+   "id": "34",
+   "lat": 41.06001317,
+   "lon": -73.7014068,
+   "heading": 330.0268,
+   "length_ft": 6544,
+   "elevation_ft": 378.5
+  },
+  "arrival": {
+   "id": "24R",
+   "lat": 41.52377126,
+   "lon": -81.67164418,
+   "heading": 237.7604,
+   "length_ft": 6601,
+   "elevation_ft": 582.4
+  },
+  "via": [
+   [
+    41.11884,
+    -73.74644
+   ],
+   [
+    41.21,
+    -80.31
+   ],
+   [
+    41.56816,
+    -81.5775
+   ]
+  ]
+ },
+ {
+  "from": "BKL",
+  "to": "SQI",
+  "distance_nm": 360.4,
+  "cruise_ft": 4500,
+  "climb_in_turns_ft": 0,
+  "highest_ground_ft": 1090,
+  "departure": {
+   "id": "24R",
+   "lat": 41.52377126,
+   "lon": -81.67164418,
+   "heading": 237.7604,
+   "length_ft": 6601,
+   "elevation_ft": 582.4
+  },
+  "arrival": {
+   "id": "25",
+   "lat": 41.74523885,
+   "lon": -89.66232345,
+   "heading": 250.0613,
+   "length_ft": 6499,
+   "elevation_ft": 646.3
+  },
+  "via": [
+   [
+    41.48746,
+    -81.74847
+   ],
+   [
+    41.73,
+    -89.43
+   ],
+   [
+    41.77359,
+    -89.55735
+   ]
+  ]
+ },
+ {
+  "from": "SQI",
+  "to": "CBF",
+  "distance_nm": 281.2,
+  "cruise_ft": 4500,
+  "climb_in_turns_ft": 0,
+  "highest_ground_ft": 1472,
+  "departure": {
+   "id": "25",
+   "lat": 41.74523885,
+   "lon": -89.66232345,
+   "heading": 250.0613,
+   "length_ft": 6499,
+   "elevation_ft": 646.3
+  },
+  "arrival": {
+   "id": "18",
+   "lat": 41.26861475,
+   "lon": -95.75744688,
+   "heading": 181.5567,
+   "length_ft": 5499,
+   "elevation_ft": 1231.6
+  },
+  "via": [
+   [
+    41.72212,
+    -89.74765
+   ],
+   [
+    41.47,
+    -95.49
+   ],
+   [
+    41.35186,
+    -95.75443
+   ]
+  ]
+ },
+ {
+  "from": "CBF",
+  "to": "SNY",
+  "distance_nm": 331.9,
+  "cruise_ft": 6500,
+  "climb_in_turns_ft": 0,
+  "highest_ground_ft": 4308,
+  "departure": {
+   "id": "18",
+   "lat": 41.26861475,
+   "lon": -95.75744688,
+   "heading": 181.5567,
+   "length_ft": 5499,
+   "elevation_ft": 1231.6
+  },
+  "arrival": {
+   "id": "31",
+   "lat": 41.09492571,
+   "lon": -102.9768216,
+   "heading": 315.0422,
+   "length_ft": 6597,
+   "elevation_ft": 4281.8
+  },
+  "via": [
+   [
+    41.20358,
+    -95.7598
+   ],
+   [
+    41.03597,
+    -102.89881
+   ]
+  ]
+ },
+ {
+  "from": "SNY",
+  "to": "RKS",
+  "distance_nm": 279.4,
+  "cruise_ft": 10500,
+  "climb_in_turns_ft": 0,
+  "highest_ground_ft": 10273,
+  "departure": {
+   "id": "31",
+   "lat": 41.09492571,
+   "lon": -102.9768216,
+   "heading": 315.0422,
+   "length_ft": 6597,
+   "elevation_ft": 4281.8
+  },
+  "arrival": {
+   "id": "27",
+   "lat": 41.59140428,
+   "lon": -109.04664835,
+   "heading": 283.2795,
+   "length_ft": 9998,
+   "elevation_ft": 6764.1
+  },
+  "via": [
+   [
+    41.14306,
+    -103.04065
+   ],
+   [
+    41.53,
+    -104.25
+   ],
+   [
+    41.59,
+    -106.49
+   ],
+   [
+    41.57,
+    -106.53
+   ],
+   [
+    41.57222,
+    -108.93831
+   ]
+  ]
+ },
+ {
+  "from": "RKS",
+  "to": "ENV",
+  "distance_nm": 230.9,
+  "cruise_ft": 10500,
+  "climb_in_turns_ft": 0,
+  "highest_ground_ft": 9237,
+  "departure": {
+   "id": "27",
+   "lat": 41.59140428,
+   "lon": -109.04664835,
+   "heading": 283.2795,
+   "length_ft": 9998,
+   "elevation_ft": 6764.1
+  },
+  "arrival": {
+   "id": "26",
+   "lat": 40.71896169,
+   "lon": -114.00742248,
+   "heading": 269.9843,
+   "length_ft": 9969,
+   "elevation_ft": 4224.8
+  },
+  "via": [
+   [
+    41.60914,
+    -109.14727
+   ],
+   [
+    40.85,
+    -113.41
+   ],
+   [
+    40.71893,
+    -113.89755
+   ]
+  ]
+ },
+ {
+  "from": "ENV",
+  "to": "RNO",
+  "distance_nm": 280.9,
+  "cruise_ft": 10500,
+  "climb_in_turns_ft": 0,
+  "highest_ground_ft": 9299,
+  "departure": {
+   "id": "26",
+   "lat": 40.71896169,
+   "lon": -114.00742248,
+   "heading": 269.9843,
+   "length_ft": 9969,
+   "elevation_ft": 4224.8
+  },
+  "arrival": {
+   "id": "17R",
+   "lat": 39.51384643,
+   "lon": -119.76922874,
+   "heading": 180.1243,
+   "length_ft": 11002,
+   "elevation_ft": 4413.8
+  },
+  "via": [
+   [
+    40.71892,
+    -114.10931
+   ],
+   [
+    40.63,
+    -114.15
+   ],
+   [
+    40.61,
+    -114.27
+   ],
+   [
+    40.59,
+    -114.31
+   ],
+   [
+    40.47,
+    -114.85
+   ],
+   [
+    40.33,
+    -115.53
+   ],
+   [
+    39.59712,
+    -119.76899
+   ]
+  ]
+ },
+ {
+  "from": "RNO",
+  "to": "HAF",
+  "distance_nm": 189.5,
+  "cruise_ft": 10500,
+  "climb_in_turns_ft": 0,
+  "highest_ground_ft": 8944,
+  "departure": {
+   "id": "17R",
+   "lat": 39.51384643,
+   "lon": -119.76922874,
+   "heading": 180.1243,
+   "length_ft": 11002,
+   "elevation_ft": 4413.8
+  },
+  "arrival": {
+   "id": "12",
+   "lat": 37.51845426,
+   "lon": -122.50704406,
+   "heading": 137.0282,
+   "length_ft": 4996,
+   "elevation_ft": 66.6
+  },
+  "via": [
+   [
+    39.43368,
+    -119.76945
+   ],
+   [
+    39.47,
+    -119.79
+   ],
+   [
+    39.49,
+    -119.83
+   ],
+   [
+    39.51,
+    -119.87
+   ],
+   [
+    39.51,
+    -119.93
+   ],
+   [
+    39.49,
+    -119.97
+   ],
+   [
+    39.39,
+    -120.07
+   ],
+   [
+    37.57937,
+    -122.57867
+   ]
+  ]
+ }
+]

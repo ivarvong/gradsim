@@ -9,7 +9,7 @@ export const KINDS = {
     ]);
     const { wasm, tileBytes, scenario, path } = input;
     const core = await loadCore(wasm), tile = parseTile(tileBytes);
-    core.setTerrainTile(tileBytes);
+    if (input.country) (await import("../country.js")).overCountry(core, input.country); else core.setTerrainTile(tileBytes);
     core.setScenario?.(trimAir(scenario ?? ""));
     if (input.downwind) {
       const { establishDownwind } = await import("../practice.js");
@@ -28,6 +28,9 @@ export const KINDS = {
   },
   /** The far field where the aircraft is going (lab/hero/data/fartravel.js). */
   farbox: async (input) => (await import("../lab/hero/data/fartravel.js")).buildBox(input),
+  /** The ground about an aircraft between the airports (lab/hero/data/near.js). */
+  nearbox: async (input) => (await import("../lab/hero/data/near.js")).buildNear(input),
+  countryairport: async (input) => (await import("../lab/hero/world/country-airport-made.js")).airportOf(input),
   water: async (world) => { const m = await import("../lab/hero/world/water-data.js"); const field = m.packWater(m.waterData(world)); if (world.windFrom !== undefined) { field.wind = m.windField(m.attachWater(field), world, world.windFrom); field.sea0 = (await import("../lab/hero/world/water-waves.js")).seaFor(world.windSpeed); } return field; },
   sea: async (speed) => (await import("../lab/hero/world/water-waves.js")).seaFor(speed),
   buildings: async (input) => (await import("../lab/hero/world/buildings-made.js")).makeBuildings(input),

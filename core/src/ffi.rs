@@ -3,11 +3,13 @@
 #![allow(unsafe_code)] // `#[no_mangle]` exports only; there is no unsafe block in this crate.
 use crate::c172::scenario::Scenario;
 use crate::controls::Controls;
+use crate::country::Country;
 use crate::env::Geodetic;
 use crate::nav;
 use crate::num::Angle;
 use crate::orbit::{self, OrbitError};
-use crate::session::{AdvanceError, Kind, Session, Sr71Start, TICK_HZ};
+use crate::session::{AdvanceError, Kind, Session, SessionError, Sr71Start, TICK_HZ};
+use crate::sim::SimError;
 use crate::snapshot::{schema_json, to_wire, Provenance};
 use crate::sr71::FuelLoad;
 use crate::terrain::{Terrain, Tile};
@@ -30,9 +32,10 @@ enum Code {
     BadScenario,
     BadState,
     BadSet,
+    GroundWanted,
 }
 
-const CODES: [(Code, &str); 14] = [
+const CODES: [(Code, &str); 15] = [
     (Code::Ok, "ok"),
     (Code::NotInitialised, "sim_init has not been called"),
     (Code::BadPlace, "spawn coordinates rejected"),
@@ -47,6 +50,7 @@ const CODES: [(Code, &str); 14] = [
     (Code::BadScenario, "scenario rejected"),
     (Code::BadState, "saved state rejected (another vehicle, core build, terrain, scenario, anchor or tick rate, or not a saved state)"),
     (Code::BadSet, "panel item or failure unknown, its value out of range, or the vehicle has no such panel"),
+    (Code::GroundWanted, "the ground here is not loaded: load what sim_terrain_wanted lists and step again"),
 ];
 
 fn code(c: Code) -> u32 {
@@ -156,6 +160,55 @@ pub extern "C" fn sim_terrain_level(elevation_m: f64) -> u32 {
     code(Code::Ok)
 }
 
+/// Use the whole country's ground, by the index the host wrote into the inbox (`country`), for every later `sim_init`.
+/// Its tiles come one at a time through `sim_terrain_country_tile`, before a flight or during it; a tile given to
+/// `sim_terrain_coarse_tile` is the ground of the cells that have not been made.
+#[no_mangle]
+pub extern "C" fn sim_terrain_country() -> u32 {
+    let parsed = INBOX.with(|b| Country::parse(&core::mem::take(&mut *b.borrow_mut())));
+    match parsed {
+        Ok(country) => {
+            TERRAIN.with(|t| *t.borrow_mut() = Terrain::Country(country));
+            code(Code::Ok)
+        }
+        Err(_) => code(Code::BadTerrain),
+    }
+}
+
+/// Take in the country's tile the host wrote into the inbox, for the flight under way and for later ones. Refused unless
+/// the index names it, at its place and with its contents.
+#[no_mangle]
+pub extern "C" fn sim_terrain_country_tile() -> u32 {
+    let bytes = INBOX.with(|b| core::mem::take(&mut *b.borrow_mut()));
+    TERRAIN.with(|t| match &*t.borrow() {
+        Terrain::Country(c) if c.load(&bytes).is_ok() => code(Code::Ok),
+        _ => code(Code::BadTerrain),
+    })
+}
+
+/// The cells of the country the flight has asked for and has not got, into the outbox: `[[row,column],...]`.
+#[no_mangle]
+pub extern "C" fn sim_terrain_wanted() -> u32 {
+    let list = TERRAIN.with(|t| match &*t.borrow() {
+        Terrain::Country(c) => c.wanted(),
+        _ => Vec::new(),
+    });
+    let text = list.iter().map(|c| format!("[{},{}]", c.row, c.column)).collect::<Vec<_>>().join(",");
+    OUTBOX.with(|o| *o.borrow_mut() = format!("[{text}]").into_bytes());
+    code(Code::Ok)
+}
+
+/// Let go of the country's tiles more than `cells` cells from a point. It frees memory and changes no flight.
+#[no_mangle]
+pub extern "C" fn sim_terrain_keep(lat_deg: f64, lon_deg: f64, cells: u32) -> u32 {
+    TERRAIN.with(|t| {
+        if let Terrain::Country(c) = &*t.borrow() {
+            c.keep_near(lat_deg, lon_deg, cells.min(i16::MAX as u32) as i16);
+        }
+    });
+    code(Code::Ok)
+}
+
 fn init(lat_deg: f64, lon_deg: f64, heading_deg: f64, how: Spawn, provenance: u32) -> u32 {
     let Ok(at) = Geodetic::parse(lat_deg, lon_deg) else {
         return code(Code::BadPlace);
@@ -168,6 +221,10 @@ fn init(lat_deg: f64, lon_deg: f64, heading_deg: f64, how: Spawn, provenance: u3
     };
     let base = TERRAIN.with(|t| t.borrow().clone());
     let terrain = match (OUTSIDE.with(|o| *o.borrow()), base) {
+        (_, Terrain::Country(country)) => match COARSE.with(|c| c.borrow().first().cloned()) {
+            Some(tile) => Terrain::Country(country.with_coarse(tile)),
+            None => Terrain::Country(country),
+        },
         (None, base) => base,
         (Some(outside), Terrain::Tile(tile)) => {
             Terrain::Layered { tiles: [tile].into_iter().chain(COARSE.with(|c| c.borrow().clone())).collect(), outside }
@@ -180,11 +237,17 @@ fn init(lat_deg: f64, lon_deg: f64, heading_deg: f64, how: Spawn, provenance: u3
     let session = match VEHICLE.with(|v| *v.borrow()) {
         Kind::C172 => {
             let scenario = SCENARIO.with(|s| s.borrow().clone()).unwrap_or_default();
-            Session::c172(terrain, at, heading, how, &scenario, TICK_HZ, provenance).map_err(|_| Code::Diverged)
+            Session::c172(terrain, at, heading, how, &scenario, TICK_HZ, provenance).map_err(|e| match e {
+                SessionError::GroundWanted(_) => Code::GroundWanted,
+                _ => Code::Diverged,
+            })
         }
         Kind::Sr71 => {
             let start = START.with(|s| *s.borrow()).unwrap_or(Sr71Start { fuel: FuelLoad::full(), power: 0.0 });
-            Session::sr71(terrain, at, heading, how, start, TICK_HZ, provenance).map_err(|_| Code::BadVehicle)
+            Session::sr71(terrain, at, heading, how, start, TICK_HZ, provenance).map_err(|e| match e {
+                SessionError::GroundWanted(_) => Code::GroundWanted,
+                _ => Code::BadVehicle,
+            })
         }
     };
     let mut session = match session {
@@ -331,7 +394,8 @@ pub extern "C" fn sim_step_controls(ticks: i32) -> u32 {
         match outcome {
             Ok(()) => code(Code::Ok),
             Err(AdvanceError::Controls(_) | AdvanceError::WrongCount { .. }) => code(Code::BadControls),
-            Err(AdvanceError::Sim(_)) => code(Code::Diverged),
+            Err(AdvanceError::Sim(SimError::GroundWanted { .. })) => code(Code::GroundWanted),
+            Err(AdvanceError::Sim(SimError::Diverged { .. })) => code(Code::Diverged),
         }
     })
 }
@@ -373,7 +437,8 @@ pub extern "C" fn sim_step(ticks: i32, pitch: i32, roll: i32, yaw: i32, trim: i3
         publish(session);
         match outcome {
             Ok(()) => code(Code::Ok),
-            Err(_) => code(Code::Diverged),
+            Err(SimError::GroundWanted { .. }) => code(Code::GroundWanted),
+            Err(SimError::Diverged { .. }) => code(Code::Diverged),
         }
     })
 }
@@ -682,6 +747,9 @@ pub extern "C" fn sim_coach(ticks: u32, shapes: u32, derivatives: u32) -> u32 {
         } else {
             coach::rollout(veh, env, session.anchor(), state, &controls, &sh, &coeffs, session.dt())
         };
+        if env.terrain.missing().is_some() {
+            return code(Code::GroundWanted);
+        }
         match flown {
             Ok(track) => {
                 let mut out = Vec::with_capacity(ticks * (11 + coach::OUT * (coach::K + 1)) * 8);

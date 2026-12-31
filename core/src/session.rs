@@ -59,6 +59,8 @@ pub enum SessionError {
     Data(sr71::BuildError),
     /// The C172's data files did not parse (a build defect; the tests catch it).
     C172Data(c172::data::DataError),
+    /// The start stands on ground that is not loaded (`country`).
+    GroundWanted(crate::country::Cell),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -81,6 +83,8 @@ pub enum SetError {
     Value,
     /// This vehicle has no such panel.
     Vehicle,
+    /// A tank is filled standing on the wheels, whole, with the propeller stopped.
+    NotStanding,
 }
 
 // One session per process: the variants' sizes do not matter.
@@ -131,6 +135,9 @@ impl Session {
         provenance: Provenance,
     ) -> Result<Session, SessionError> {
         let dt = Dt::from_hz(hz).map_err(SessionError::Timestep)?;
+        if let Terrain::Country(c) = &terrain {
+            c.forget_wanted();
+        }
         let vehicle = C172::build().map_err(SessionError::C172Data)?;
         let env = Earth::over(terrain).on_day(scenario.day).with_wind(scenario.wind.clone());
         // The day's real air when the scenario gives it (`wx` directives), centred on the flight's start.
@@ -146,6 +153,9 @@ impl Session {
         let spawned = c172::spawn(&vehicle, &env, &anchor, how, scenario);
         // An airborne start the scenario trims begins in steady flight, the session holding the controls that keep it.
         let (state, controls, trim) = c172::trim::at_spawn(&vehicle, &env, spawned, how, scenario, dt);
+        if let Some(cell) = env.terrain.missing() {
+            return Err(SessionError::GroundWanted(cell));
+        }
         let craft = Craft::C172 { vehicle: Box::new(vehicle), state, controls };
         Ok(Session {
             craft,
@@ -170,6 +180,9 @@ impl Session {
         provenance: Provenance,
     ) -> Result<Session, SessionError> {
         let dt = Dt::from_hz(hz).map_err(SessionError::Timestep)?;
+        if let Terrain::Country(c) = &terrain {
+            c.forget_wanted();
+        }
         let vehicle = Sr71::build().map_err(SessionError::Data)?;
         let env = Earth::level(0.0).with_us1976();
         let env = Earth { terrain, ..env };
@@ -183,6 +196,9 @@ impl Session {
         }
         // Airborne starts trimmed: pitch for the lift, and the trim the session's controls (and snapshot) carry.
         let (state, controls) = sr71::trimmed(&vehicle, &env, &sr71::spawn(&env, &anchor, how, &start.fuel, start.power), &controls);
+        if let Some(cell) = env.terrain.missing() {
+            return Err(SessionError::GroundWanted(cell));
+        }
         let craft = Craft::Sr71 { vehicle: Box::new(vehicle), state, controls };
         Ok(Session { craft, env, anchor, dt, provenance, scenario: 0, build: crate::fork::core_build(), trim: None })
     }
@@ -200,7 +216,11 @@ impl Session {
             Craft::C172 { vehicle, state, controls: held } => {
                 *held = *controls;
                 for _ in 0..ticks {
-                    *state = c172::step(vehicle, &self.env, state, controls, self.dt)?;
+                    let next = c172::step(vehicle, &self.env, state, controls, self.dt);
+                    if let Some(cell) = self.env.terrain.missing() {
+                        return Err(SimError::GroundWanted { tick: state.tick(), cell });
+                    }
+                    *state = next?;
                 }
                 Ok(())
             }
@@ -211,6 +231,9 @@ impl Session {
     /// Set a C172's panel item or failure `i` (`c172::settable`) to `value`, now, between ticks. A host records it as a
     /// log's `set` line at the current tick, so a replay sets it at the same point.
     pub fn set(&mut self, i: usize, value: i32) -> Result<(), SetError> {
+        if c172::tank(i).is_some() && !self.stands() {
+            return Err(SetError::NotStanding);
+        }
         match &mut self.craft {
             Craft::C172 { state, controls, .. } => {
                 let fuel_on = !matches!(controls.fuel_selector, crate::controls::FuelSelector::Off);
@@ -221,6 +244,15 @@ impl Session {
             }
             Craft::Sr71 { .. } => Err(SetError::Vehicle),
         }
+    }
+
+    /// On the wheels, whole, not moving, the propeller stopped: a fuel truck can come.
+    fn stands(&self) -> bool {
+        let s = self.snapshot();
+        s.contacts > 0
+            && s.status == crate::sim::Status::Flying
+            && s.ground_speed < 0.3
+            && self.c172_state().is_some_and(|s| s.body.stores[0].abs() < 0.5)
     }
 
     /// The C172's panel, when this session flies one.
@@ -234,7 +266,11 @@ impl Session {
             Craft::Sr71 { vehicle, state, controls: held } => {
                 *held = *controls;
                 for _ in 0..ticks {
-                    *state = sr71::step(vehicle, &self.env, state, controls, self.dt)?;
+                    let next = sr71::step(vehicle, &self.env, state, controls, self.dt);
+                    if let Some(cell) = self.env.terrain.missing() {
+                        return Err(SimError::GroundWanted { tick: state.tick(), cell });
+                    }
+                    *state = next?;
                 }
                 Ok(())
             }
@@ -292,6 +328,11 @@ impl Session {
             Craft::C172 { vehicle, state, controls } => Some((vehicle, &self.env, state, controls)),
             Craft::Sr71 { .. } => None,
         }
+    }
+
+    /// The ground flown over.
+    pub fn terrain(&self) -> &Terrain {
+        &self.env.terrain
     }
 
     pub fn dt(&self) -> Dt {

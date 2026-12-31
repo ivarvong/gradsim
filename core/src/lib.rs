@@ -10,6 +10,7 @@ pub mod air;
 pub mod atmos;
 pub mod c172;
 pub mod controls;
+pub mod country;
 pub mod earth;
 pub mod ffi;
 pub mod fork;

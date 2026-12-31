@@ -127,6 +127,49 @@ fn a_set_out_of_range_or_unknown_is_refused_and_changes_nothing() {
     assert_eq!(bad("set 0 fail.vacuum 1").err(), None);
 }
 
+/// The fuel truck: a tank is filled standing with the propeller stopped, the flight goes on from the same tick, and its
+/// log replays with the fuel in it. Running, rolling or in the air nothing is filled, and nothing changes.
+#[test]
+fn a_tank_is_filled_on_the_ground_with_the_propeller_stopped_and_the_log_has_it() {
+    let start = "simlog 5\ncore x\nhz 120\nvehicle c172\nterrain level 3.54\nspawn parked 36 -75 15\nscenario fuel 5 4\n";
+    let log = |body: &str, end: u64| Log::parse(&format!("{start}{body}end {end} 0\n")).unwrap();
+    let mut on = analog(0.0, 0.0, 0.0, 0.0);
+    let running = on.wire().map(|x| x.to_string()).join(" ");
+    on.magnetos = simcore::controls::Magnetos::Off;
+    let off = on.wire().map(|x| x.to_string()).join(" ");
+    let full = format!("row 0 {running}\nrow 600 {off}\nset 3000 fuel.left 215\nset 3000 fuel.right 100\n");
+    let gallons = |s: &Session| s.c172_state().unwrap().body.stores;
+    let (ended, _) = replay(&log(&full, 3600), &[]).unwrap();
+    assert_eq!(ended.tick, 3600, "the flight's clock goes on");
+    let (left, right) = (item("fuel.left"), item("fuel.right"));
+    let (_, anchor) = kffa();
+    let scenario = Scenario::parse("fuel 5 4").unwrap();
+    let mut s =
+        Session::c172(Terrain::Level { elevation: 3.54 }, anchor.at, anchor.heading, Spawn::Parked, &scenario, HZ, Provenance::Integrated)
+            .unwrap();
+    let before = s.fingerprint();
+    assert_eq!(s.set(left, 215), Err(SetError::NotStanding), "the propeller turns");
+    assert_eq!(s.fingerprint(), before);
+    for _ in 0..3000 {
+        s.advance(&on, 1).unwrap();
+    }
+    let stores = gallons(&s);
+    assert_eq!(s.set(left, 1), Err(SetError::Value), "a truck brings fuel, it takes none away");
+    assert_eq!(s.set(left, 216), Err(SetError::Value), "a tank holds 21.5 gallons");
+    assert_eq!(gallons(&s), stores);
+    s.set(left, 215).unwrap();
+    s.set(right, 215).unwrap();
+    assert_eq!(gallons(&s)[1], c172::mass::full_tank());
+    let replayed = |text: &str, end| {
+        let mut l = log(text, end);
+        l.end_fingerprint = replay(&l, &[]).unwrap().0.fingerprint;
+        replay(&l, &[]).unwrap().1
+    };
+    assert_eq!(replayed(&full, 3600), Verdict::Match);
+    // Filled with the engine running: refused, not flown on without it.
+    assert!(replay(&log(&format!("row 0 {running}\nset 300 fuel.left 215\n"), 600), &[]).is_err());
+}
+
 /// A breaker pulled stops its load; a breaker pushed in while still hot from a trip pops out again.
 #[test]
 fn a_shorted_landing_light_trips_its_breaker_and_it_will_not_reset_hot() {

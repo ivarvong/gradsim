@@ -682,7 +682,7 @@ pub fn schema_json(tick_hz: u32, errors: &[&str]) -> String {
             })
             .collect::<Vec<_>>()
             .join(","),
-        list(&mut (0..c172::panel::COUNT + c172::systems::System::ALL.len()).filter_map(c172::settable_name).collect::<Vec<_>>().iter().map(|s| s.as_str())),
+        list(&mut (0..c172::SETTABLE).filter_map(c172::settable_name).collect::<Vec<_>>().iter().map(|s| s.as_str())),
         crate::nav::stations().map(|(ident, kind)| format!("{{\"ident\":\"{ident}\",\"kind\":\"{kind}\"}}")).collect::<Vec<_>>().join(","),
     )
 }

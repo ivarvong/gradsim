@@ -1,6 +1,7 @@
 //! Terrain as baked data: a regular latitude/longitude grid of heights above the ellipsoid,
 //! plus a coarse lattice of geoid heights so displays can report altitude above mean sea level.
 //! The file format is written by `bake/bake.py`; this module is its only reader in the core.
+use crate::country::{Cell, Country};
 use crate::num::Scalar;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -52,7 +53,7 @@ pub struct Ground<T = f64> {
 const MAGIC: &[u8; 8] = b"SIMTILE1";
 const HEADER: usize = 8 + 4 + 4 + 8 * 5 + 4 + 4;
 
-fn fnv1a(bytes: &[u8]) -> u64 {
+pub(crate) fn fnv1a(bytes: &[u8]) -> u64 {
     fnv1a_from(0xcbf2_9ce4_8422_2325_u64, bytes)
 }
 
@@ -61,21 +62,24 @@ fn fnv1a_from(start: u64, bytes: &[u8]) -> u64 {
 }
 
 /// A little-endian cursor over bytes whose length has already been checked.
-struct Reader<'a>(&'a [u8]);
+pub(crate) struct Reader<'a>(pub(crate) &'a [u8]);
 
 impl Reader<'_> {
-    fn take<const N: usize>(&mut self) -> [u8; N] {
+    pub(crate) fn take<const N: usize>(&mut self) -> [u8; N] {
         let (head, rest) = self.0.split_at(N);
         self.0 = rest;
         let mut out = [0u8; N];
         out.copy_from_slice(head);
         out
     }
-    fn u32(&mut self) -> usize {
+    pub(crate) fn u32(&mut self) -> usize {
         u32::from_le_bytes(self.take()) as usize
     }
-    fn f64(&mut self) -> f64 {
+    pub(crate) fn f64(&mut self) -> f64 {
         f64::from_le_bytes(self.take())
+    }
+    pub(crate) fn u64(&mut self) -> u64 {
+        u64::from_le_bytes(self.take())
     }
 }
 
@@ -84,6 +88,13 @@ fn cell<T: Scalar>(position: T, n: usize) -> (usize, T) {
     let clamped = position.clamp(0.0, (n - 1) as f64);
     let i = (clamped.value().floor() as usize).min(n - 2);
     (i, clamped - i as f64)
+}
+
+/// A lattice's value at a fractional row and column, held level past its edges.
+pub(crate) fn bilinear<T: Scalar>(y: T, x: T, rows: usize, cols: usize, at: impl Fn(usize, usize) -> f64) -> T {
+    let ((i, ty), (j, tx)) = (cell(y, rows), cell(x, cols));
+    let one = T::ONE;
+    ((one - tx) * at(i, j) + tx * at(i, j + 1)) * (one - ty) + ((one - tx) * at(i + 1, j) + tx * at(i + 1, j + 1)) * ty
 }
 
 impl Tile {
@@ -143,6 +154,11 @@ impl Tile {
         self.fingerprint
     }
 
+    /// The latitude and longitude of its south-west corner, degrees.
+    pub fn corner(&self) -> (f64, f64) {
+        (self.south, self.west)
+    }
+
     fn height(&self, row: usize, col: usize) -> f64 {
         self.heights[row * self.cols + col] as f64 * self.scale + self.offset
     }
@@ -189,6 +205,8 @@ pub enum Terrain {
     /// level ground `outside` metres above the ellipsoid with no geoid. Where a finer tile ends the ground
     /// steps to the coarser tile's value: the bake is expected to make them agree at the seam.
     Layered { tiles: Vec<Tile>, outside: f64 },
+    /// The whole country, its tiles loaded as the flight needs them (`country`).
+    Country(Country),
 }
 
 /// Which link of a `Terrain::Layered` chain answered.
@@ -198,6 +216,8 @@ pub enum Source {
     /// Index into the chain's tiles (0 is the finest).
     Tile(usize),
     Outside,
+    /// A cell of the country.
+    Country(Cell),
 }
 
 impl Terrain {
@@ -210,11 +230,21 @@ impl Terrain {
             Terrain::Level { elevation } => mix(mix(start, 0), elevation.to_bits()),
             Terrain::Tile(tile) => mix(mix(start, 1), tile.fingerprint()),
             Terrain::Layered { tiles, outside } => mix(tiles.iter().fold(mix(start, 2), |h, t| mix(h, t.fingerprint())), outside.to_bits()),
+            Terrain::Country(c) => c.coarse_fingerprint().into_iter().fold(mix(mix(start, 3), c.root()), mix),
         }
     }
 
     pub fn ground<T: Scalar>(&self, lat_deg: T, lon_deg: T) -> Ground<T> {
         self.ground_from(lat_deg, lon_deg).0
+    }
+
+    /// A cell that was asked for and is not loaded, if any: what was computed from it is not to be believed. Always
+    /// `None` for ground that is all here.
+    pub fn missing(&self) -> Option<Cell> {
+        match self {
+            Terrain::Country(c) => c.wanted().first().copied(),
+            Terrain::Level { .. } | Terrain::Tile(_) | Terrain::Layered { .. } => None,
+        }
     }
 
     /// The ground and which data it came from.
@@ -229,6 +259,7 @@ impl Terrain {
                     None => (level(*outside), Source::Outside),
                 }
             }
+            Terrain::Country(c) => (c.ground(lat_deg, lon_deg), Source::Country(c.cell_at(lat_deg.value(), lon_deg.value()))),
         }
     }
 }

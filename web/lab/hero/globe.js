@@ -20,6 +20,7 @@
 import { tex, mipCount } from "./gpu.js";
 import { FIT } from "./fit.js";
 import { boxAbout, covers, fewerPosts, HOME_FADE } from "./data/fartravel.js";
+import { nearBox, outgrown } from "./data/near.js";
 import { job } from "../../gfx/jobs.js";
 import { SPECIES, BIOMES, SPECIES_INDEX, seasonDay } from "./veg/species.js";
 
@@ -97,7 +98,10 @@ export const GLOBE_UNIFORM_FIELDS = /* wgsl */`
   gSeasC: vec4f,      // the same at lateness +24 d
   gMove: vec4f,       // the outer tier's next box (fartravel.js), a rectangle as gOut
   gMoveP: vec4f,      // its share in the picture (0: none; 0..1 while it takes over), the layers of gOut and of gMove, 1: gOut + 2: gMove is a travelled box
-  gMoveQ: vec4f,      // gMove's texel (m); HOME_FADE (m)`;
+  gMoveQ: vec4f,      // gMove's texel (m); HOME_FADE (m); the near boxes' texel (m)
+  gNearA: vec4f,      // the ground about the aircraft between airports (data/near.js), two boxes as gIn: the one there, and
+  gNearB: vec4f,      // the one taking over from it, drawn above it
+  gNearP: vec4f,      // their shares (0: none) and layers: A's, A's layer, B's, B's layer`;
 
 /** Height side (vertex stage and the height-field passes): tiers, their mips, and the far height at a W point. */
 export const farHeightWGSL = (clipN) => /* wgsl */`
@@ -107,6 +111,12 @@ fn innerW(xz: vec2f) -> f32 {
   let uv = tierUv(xz, T.gIn);
   let e = min(min(uv.x, 1.0 - uv.x) / T.gIn.z, min(uv.y, 1.0 - uv.y) / T.gIn.w);
   return smoothstep(2000.0, 25000.0, e);
+}
+/** A near box's weight: its share, 0 at its edge, a 6 km blend. */
+fn nearW(xz: vec2f, g: vec4f, share: f32) -> f32 {
+  if (share <= 0.0) { return 0.0; }
+  let uv = tierUv(xz, g);
+  return share * smoothstep(300.0, 6000.0, min(min(uv.x, 1.0 - uv.x) / g.z, min(uv.y, 1.0 - uv.y) / g.w));
 }
 /** log2 of the clipmap's vertex spacing about xz (m), from its distance to the clip centre: the same at a shared
  *  edge of two levels, so they sample the same heights there. */
@@ -122,6 +132,9 @@ fn farH(xz: vec2f, ls: f32) -> f32 {
     if (T.gMoveP.x > 0.0) { h = mix(h, textureSampleLevel(farT, linC, tierUv(xz, T.gMove), i32(T.gMoveP.z), max(ls - log2(T.gMoveQ.x), 0.0)).r, T.gMoveP.x); }
   }
   if (wi > 0.0) { h = mix(h, textureSampleLevel(farT, linC, tierUv(xz, T.gIn), 0, max(ls - log2(T.gMisc.x), 0.0)).r, wi); }
+  let na = nearW(xz, T.gNearA, T.gNearP.x); let nb = nearW(xz, T.gNearB, T.gNearP.z);
+  if (na > 0.0) { h = mix(h, textureSampleLevel(farT, linC, tierUv(xz, T.gNearA), i32(T.gNearP.y), max(ls - log2(T.gMoveQ.w), 0.0)).r, na); }
+  if (nb > 0.0) { h = mix(h, textureSampleLevel(farT, linC, tierUv(xz, T.gNearB), i32(T.gNearP.w), max(ls - log2(T.gMoveQ.w), 0.0)).r, nb); }
   return h;
 }
 `;
@@ -181,7 +194,7 @@ fn geoFrame(p: vec3f, c: vec3f) -> mat2x3f {
 /** Fragment side: far albedo (Blue Marble x gain x the photo's detail), water fraction and slope. Needs the terrain
  *  fragment bindings derFarT (2d-array rg16float), farColorT (2d-array rgba8 sRGB), detailT, aniso, wrapS. */
 export const FAR_FRAG_WGSL = /* wgsl */`
-struct FarS { albedo: vec3f, water: f32, slope: vec2f }
+struct FarS { albedo: vec3f, water: f32, slope: vec2f, near: f32 }   // near: how much of it is a near box's (its own woods and towns, as they were seen)
 /** The detail's log2 ratio at xz: a hex-tiled sampling of the photo's high-pass, each lattice vertex taking its own
  *  random offset and rotation, blended so the variance is kept (the sum of weights squared is normalised). */
 fn farDetail(xz: vec2f, gx: vec2f, gy: vec2f) -> vec3f {
@@ -235,7 +248,11 @@ fn farSurface(xz: vec2f, gx: vec2f, gy: vec2f, hgt: f32) -> FarS {
     var si = vec2f(0.0); let n = farTier(xz, T.gIn, 0, gx, gy, &si);
     c = mix(c, vec4f(n.rgb * T.gGain.rgb, n.a), wi); sl = mix(sl, si, wi); home = mix(home, 1.0, wi);
   }
+  let na = nearW(xz, T.gNearA, T.gNearP.x); let nb = nearW(xz, T.gNearB, T.gNearP.z);
+  if (na > 0.0) { var sn = vec2f(0.0); let n = farTier(xz, T.gNearA, i32(T.gNearP.y), gx, gy, &sn); c = mix(c, n, na); sl = mix(sl, sn, na); }
+  if (nb > 0.0) { var sn = vec2f(0.0); let n = farTier(xz, T.gNearB, i32(T.gNearP.w), gx, gy, &sn); c = mix(c, n, nb); sl = mix(sl, sn, nb); }
   var o: FarS;
+  o.near = 1.0 - (1.0 - na) * (1.0 - nb); home *= 1.0 - o.near;
   o.water = smoothstep(0.35, 0.65, c.a);
   // The contrast is raised in luminance only: the photo's chroma detail (red roofs, a purple cast in shade) is kept
   // at its own strength, or it speckles.
@@ -265,9 +282,11 @@ fn farSurface(xz: vec2f, gx: vec2f, gy: vec2f, hgt: f32) -> FarS {
  * and outer, with mips; the detail rgba8 with mips) and the uniform fields (GLOBE_UNIFORM_FIELDS).
  * travel: for an aircraft that leaves the outer tier (the SR-71 does in ten minutes): a third layer and update(),
  * which has the next box built in a worker (data/fartravel.js) before the horizon reaches this one's edge, writes it to the
- * layer not in use a few rows a frame, and cross-fades to it. Without it the textures and the picture are as they were. fit.js farTravel: what a phone keeps of the three.
+ * layer not in use a few rows a frame, and cross-fades to it.
+ * near: files.js COUNTRY, the country's files (web/world/country/), for an aircraft that flies low from one airport to another:
+ * two layers more, for the box about it (data/near.js) and the next. Without it the textures and the picture are as they were. fit.js farTravel: what a phone keeps of the three.
  */
-export async function createFarField(gpu, mipper, far, frame, { travel = false } = {}) {
+export async function createFarField(gpu, mipper, far, frame, { travel = false, near: country = null } = {}) {
   const { device } = gpu;
   // W rectangle of a lat-lon box as [west x, south z, 1/width, 1/height] (the world's frame: README "World interface").
   const { lat0, lon0, mNorth, mEast } = frame;
@@ -275,7 +294,7 @@ export async function createFarField(gpu, mipper, far, frame, { travel = false }
   const { inner, outer } = far.tiers, F = travel ? FIT.farTravel : { heights: FIT.far, slopes: FIT.far, colour: FIT.far }, S = inner.size / F.heights, SS = inner.size / F.slopes, C = { width: inner.colour.width / F.colour, height: inner.colour.height / F.colour };
   const f16 = (src) => { const o = new Float16Array(src.length); o.set(src); return o; };
   const arr = (label, format, w, h, layers, bpp) => {
-    const t = tex(gpu, label, format, w, h, "scr", { layers: travel ? 3 : 2, mips: mipCount(w, h) });   // travel: one more, for the outer tier's next box
+    const t = tex(gpu, label, format, w, h, "scr", { layers: (travel ? 3 : 2) + (country ? 2 : 0), mips: mipCount(w, h) });   // travel: one more, for the outer tier's next box
     layers.forEach((data, z) => device.queue.writeTexture({ texture: t, origin: [0, 0, z] }, data, { bytesPerRow: w * bpp }, [w, h, 1]));
     return t;
   };
@@ -302,7 +321,8 @@ export async function createFarField(gpu, mipper, far, frame, { travel = false }
     [...gain, D.mpp * D.size],
     [texel(inner), texel(outer), GEO_BLEND[1], strength],
     ...farSeason(seasonDayOf(Q), far.month ?? 10),
-    [0, 0, 0, 0], [0, 1, 1, 0], [1, ...HOME_FADE, 0],
+    [0, 0, 0, 0], [0, 1, 1, 0], [1, ...HOME_FADE, 1],
+    [0, 0, 1, 1], [0, 0, 1, 1], [0, 0, 0, 0],
   ];
   const home = { lat: lat0, lon: lon0 };
   const FADE_MS = 3000, ROWS = 128;
@@ -341,9 +361,42 @@ export async function createFarField(gpu, mipper, far, frame, { travel = false }
     }
     return changed;
   };
+  // ---- the near boxes: the same way of moving, on two layers of their own
+  const NL = travel ? 3 : 2, near2 = { a: null, b: null, t0: 0, writing: null, asking: false, none: new Set(), again: 0 };
+  const nearUpdate = (lat, lon, now = performance.now()) => {
+    const S2 = near2, top = S2.b ?? S2.a;
+    let changed = false;
+    if (S2.b && !S2.writing) {
+      const f = Math.min(1, (now - S2.t0) / FADE_MS); changed = true;
+      if (f >= 1) { S2.a = S2.b; S2.b = null; uniforms[11] = tierW(S2.a.box); uniforms[13] = [1, S2.a.layer, 0, S2.a.layer]; }
+      else { uniforms[12] = tierW(S2.b.box); uniforms[13] = [S2.a ? 1 : 0, S2.a?.layer ?? 0, f, S2.b.layer]; }
+    }
+    if (!S2.b && !S2.asking && !S2.writing && now > S2.again && (!top || outgrown(top.box, lat, lon))) {
+      const box = nearBox(lat, lon), key = box.south + "," + box.west;
+      if (!S2.none.has(key) && !(top && top.key === key)) {
+        S2.asking = true;
+        job("nearbox", [{ country, box, every: F }]).then((d) => { S2.asking = false; if (d) S2.writing = { d, key, layer: NL + (S2.a ? 1 - (S2.a.layer - NL) : 0), part: 0, row: 0 }; else S2.none.add(key); },
+          (e) => { S2.asking = false; S2.again = performance.now() + 5000; console.warn("near ground:", e.message); });
+      }
+    }
+    if (S2.writing) {
+      const w = S2.writing, d = w.d, maps = [[heights, d.heights, S, S, 1, 2], [slopes, d.slopes, SS, SS, 2, 4], [colour, d.colour.data, C.width, C.height, 4, 4]], first = !S2.a;
+      do {
+        const [t, src, W, H, items, bpp] = maps[w.part], n = first ? H - w.row : Math.min(ROWS, H - w.row);
+        device.queue.writeTexture({ texture: t, origin: [0, w.row, w.layer] }, src.subarray(w.row * W * items, (w.row + n) * W * items), { bytesPerRow: W * bpp }, [W, n, 1]);
+        w.row += n;
+        if (w.row >= H) { mipper.generate(t, w.layer); w.row = 0; w.part++; }
+      } while (first && w.part < 3);
+      if (w.part === 3) { S2.b = { box: d.box, key: w.key, layer: w.layer }; S2.writing = null; S2.t0 = first ? now - FADE_MS : now; uniforms[10][3] = texelOf(d.box); }
+    }
+    return changed;
+  };
   const texelOf = (b) => (b.north - b.south) * mNorth / S;
   const wrapS = device.createSampler({ minFilter: "linear", magFilter: "linear", mipmapFilter: "linear", maxAnisotropy: 16, addressModeU: "repeat", addressModeV: "repeat" });
-  return { heights, slopes, colour, detail, wrapS, uniforms, boxes: { inner: inner.box, outer: outer.box }, update: travel ? update : null,
+  return { heights, slopes, colour, detail, wrapS, uniforms, boxes: { inner: inner.box, outer: outer.box }, travels: travel,
+    update: travel || country ? (lat, lon, reach) => { const a = travel ? update(lat, lon, reach) : false, b = country ? nearUpdate(lat, lon) : false; return a || b; } : null,
+    /** The box about the aircraft that is in the picture ({ south, west, north, east }), or null; whether another is on its way. */
+    near: () => (near2.b ?? near2.a)?.box ?? null, nearComing: () => near2.asking || !!near2.writing || !!near2.b,
     /** Whether the drawn boxes cover the view (a still waits for it). */
-    settled: () => !next && !asked, box: () => cur.box };
+    settled: () => !next && !asked && !near2.asking && !near2.writing && !near2.b, box: () => cur.box };
 }

@@ -1,5 +1,7 @@
-import { askForFlight, bytes, flightWorld, forget, json } from "./files.js";
-import { loadCore, quantise, Recorder, Replay, parseLog, c172Wire } from "./sim-host.js";
+import { askForFlight, bytes, COUNTRY, flightWorld, forget, json } from "./files.js";
+import { loadCore, quantise, Recorder, Replay, parseLog, c172Wire, GroundWanted } from "./sim-host.js";
+import { openCountry } from "./country.js";
+import { createHistory, database } from "./flight-history.js";
 import { loadWorld, runwayEnd, localFrame, relate, finalApproach, approachPlacement, runwayTerms, bearingAndDistance } from "./world.js";
 import { createSky } from "./sky.js";
 import { createAutopilot } from "./autopilot.js";
@@ -62,6 +64,8 @@ let where = "runway";      // which of PLACES the next reset uses
 let PLACE = null;          // the place the current flight started from
 let readEnergy, readPattern;
 let flownFrom = 0;         // the tick at which the pilot's own flying began (after an established start's settle)
+let land = null;           // the country's ground under a Cessna's flight (country.js GroundStream), where there is one
+let drawnFrames = 0, landWait = false;      // the flight stands still: the ground ahead has not come yet
 let toScene = null;        // relates the core's anchor frame to the scene frame
 let landing = null;        // the start runway's landing threshold and bearing: { threshold: { lat, lon }, bearing }
 let toRunway = null;       // a touchdown along and across the core's anchor, as past that threshold and right of the centreline
@@ -107,6 +111,7 @@ function sawInput(kind) {
 addEventListener("pointerdown", (e) => sawInput(e.pointerType === "touch" || e.pointerType === "pen" ? "touch" : "mouse"), true);
 // Settings kept on this device and never in a link (fly.js SETTING_KEYS, gamepad.js STORAGE_KEY). A browser may refuse storage.
 const store = (() => { try { return window.localStorage; } catch { return null; } })();
+const history_ = createHistory(store, database());      // how a flight too long for its link got here (flight-history.js)
 // ---- What the pilot feels (feel.js, sound.js): the head's motion, the chase camera's, the sound's events and the
 // landing's verdict. All of it reads the flight and none of it is read by it. The settings are kept on this device:
 // the volume (0..1), mute, and the camera's motion (1 full, 0.5 reduced, 0 off; reduced when the system asks for less).
@@ -329,6 +334,21 @@ const flapStep = (d) => {
   if (hands === "keys") say(cab.flaps ? `FLAPS ${[0, 10, 20, 30][cab.flaps]}` : "FLAPS UP", "info", "flaps");
 };
 const cycleMix = () => { cab.mixture = cab.mixture > 0.95 ? 0.85 : cab.mixture > 0.8 ? 0.7 : 1; paintCockpit(); };
+/** Standing on the wheels, whole, the propeller stopped, and room in a tank: then the truck can come (the core looks again). */
+function canFuel() {
+  if (!core || VISUAL !== "c172" || mode !== "live" || !core.settable.includes("fuel.left")) return false;
+  const s = core.snapshot();
+  return s.contacts > 0 && s.status === 0 && s.ground_speed < 0.3 && s.engine_rpm < 1 && Math.min(s.fuel_left, s.fuel_right) < FULL_KG - 0.1;
+}
+const FULL_TENTHS = 215, FULL_KG = 21.5 * 6 * 0.45359237;    // each tank, tenths of a US gallon and kg (core/src/c172/mass.rs)
+/** Both tanks filled, now: the flight's clock and its log go on. */
+function fillTanks() {
+  if (!canFuel()) return;
+  const tick = core.get("tick");
+  for (const tank of ["fuel.left", "fuel.right"]) { core.set(tank, FULL_TENTHS); recorder.noteSet(tick, tank, FULL_TENTHS); }
+  $("fillTanks").hidden = true; noteFlight(); ensureFrame();
+  say("Both tanks full, 40 usable gallons. Mixture rich, magnetos both, then start.");
+}
 function paintCockpit() {
   $("flapUp").textContent = "Flap↑"; $("flapDn").textContent = "Flap↓"; $("flapDn").title = `lever at ${[0, 10, 20, 30][cab.flaps]} deg`;
   $("heat").classList.toggle("on", cab.heat > 0); $("mix").textContent = cab.mixture >= 0.995 ? "Rich" : cab.mixture < 0.05 ? "Cut" : `Mix ${Math.round(cab.mixture * 100)}`;
@@ -622,6 +642,7 @@ const tap = (id, f) => $(id).addEventListener("click", (e) => { e.preventDefault
 tap("resume", () => openMenu(false));
 tap("reset", () => { reset(); noteFlight(); openMenu(false); });
 tap("replay", () => { startReplay(); openMenu(false); });
+tap("fillTanks", fillTanks);
 tap("log", () => { openMenu(false); showLog(); });
 tap("time", () => advanceTime());
 // Copy link (the menu, or O): the URL of this instant. The query is the scene; the fragment is the flight (state-url.js).
@@ -1182,6 +1203,7 @@ function reset(old = null) {
   if (briefShown && core) closeBrief();
   renderer?.jumped?.();
   if (!core) return;
+  land?.home(); landWait = false;
   PLACE = PLACES[where];
   const mission = sr71 ? null : checkride?.start() ?? null;
   if (mission) PLACE = mission.place;
@@ -1232,7 +1254,7 @@ function reset(old = null) {
   if (!sr71) wxFlight?.started(core);
   useCoreAnchor(PLACE);
   epoch = sky.within(new Date());
-  recorder = new Recorder(core, PLACE, epoch); replay = null; mode = "live"; acc = 0; forked = false;
+  recorder = new Recorder(core, PLACE, epoch); replay = null; mode = "live"; acc = 0; forked = false; history_.begin();
   // The pilot inherits a flying panel. Feed the actual lead-in through the
   // same pressure lag and gyro models so the VSI already shows the descent.
   panelNow = null;
@@ -1295,7 +1317,8 @@ function noteFlight(withState = paused) {
     try { state = { ok: true, text: encodeState(core.saveState(), pageState(ms)) }; timeTouched = true; }
     catch (err) { console.warn("no flight state for the link: " + err); }
     // How the flight got here, when the whole link still fits: a reader can then replay it from the spawn.
-    if (state && !forked && mode === "live" && recorder.rows.length) { try { state.log = encodeLog(recorder.rows); } catch { /* the link goes without */ } }
+    // (A link's log has the controls alone: a flight with a tank filled, or anything else set, is kept on the device.)
+    if (state && !forked && mode === "live" && recorder.rows.length && !recorder.parts.length && !recorder.sets.length) { try { state.log = encodeLog(recorder.rows); } catch { /* the link goes without */ } }
   }
   const url = (st) => buildUrl({
     kind: "flight", vehicle: flightScene.vehicle, installation: flightScene.installation, place: flightScene.place, wx: flightScene.wx, wxs: flightScene.wxs,
@@ -1310,6 +1333,7 @@ function noteFlight(withState = paused) {
   let next = url(state);
   linkLog = !!state?.log;
   if (state?.log && (location.origin + location.pathname + next).length >= URL_LIMIT) { next = url({ ...state, log: null }); linkLog = false; }
+  if (state && !linkLog && !forked && mode === "live" && history_.save(recorder, core.get("tick"), core.fingerprint())) history_.pack().catch(() => {});
   if (location.search + location.hash !== next) history.replaceState(null, "", next);
 }
 /** What the page keeps outside the core, for a state link: the light, the look, the panel's gyros, the SR-71's SAS memory. */
@@ -1464,8 +1488,10 @@ function sealed() {
 }
 function startReplay() {
   if (forked) return showMsg(NO_LOG);
-  if (!core || mode === "replay" || recorder.rows.length === 0) return;
-  const log = parseLog(sealed());
+  if (!core || mode === "replay" || recorder.count === 0) return;
+  if (mode === "live") recorder.seal(core.get("tick"), core.fingerprint());
+  const log = recorder.flight();
+  land?.home(); landWait = false;
   replay = new Replay(core, log); mode = "replay"; acc = 0; showMsg("");
   // An established start's settle is flown again at once, as it was the first time: the replay shows the pilot's flight.
   if (flownFrom && !forked) replay.advance(flownFrom);
@@ -1532,7 +1558,7 @@ function flown(analog, dt) {
  */
 function beginLive(ticks, dt, from, to) {
   if (modelSeat && !turn) return null;
-  if (paused || waiting || core.get("status") !== 0) {
+  if (paused || waiting || landWait || core.get("status") !== 0) {
     // Nothing is flown. The controls still follow the hands (the levers can be set under a pause), a frame at a time.
     const ta = performance.now();
     settleKeys(keyline);
@@ -1544,6 +1570,18 @@ function beginLive(ticks, dt, from, to) {
   work.autopilot = 0;
   if (!markedFlown && ticks > 0) { markedFlown = true; performance.mark("sim:fly"); }
   return { k: 0, ticks, from, to, analog: null, controls: null, recorder };
+}
+/**
+ * The core refused a step because the ground there has not come (GroundWanted): nothing was flown. The flight stands
+ * still, as in a pause, until it has, and goes on from the same tick; what was flown is the same flight either way. False: another error.
+ */
+function waitForGround(err) {
+  if (!(err instanceof GroundWanted) || !land) return false;
+  if (landWait) return true;
+  landWait = true;
+  const of = land, told = setTimeout(() => say("Waiting for the ground ahead", "info", "ground"), 400);
+  of.wanted().then(() => { clearTimeout(told); if (land === of) landWait = false; }, () => { clearTimeout(told); say("The ground ahead did not load. Trying again.", "info", "ground"); setTimeout(() => { landWait = false; ensureFrame(); }, 3000); });
+  return true;
 }
 const autopilotOff = (why) => setAutopilot(false, why);
 /** Fly the rest of a run. `wait`: stop (false) at a tick whose law has been asked and has not answered yet. */
@@ -1569,7 +1607,7 @@ function flyRun(run, wait) {
     flownControls = controls;
     core.pose(posePrev);
     try { core.step(1, controls); }
-    catch (err) { mode = "stopped"; showMsg("Simulation stopped: " + err.message + "\nTap Reset."); break; }
+    catch (err) { if (waitForGround(err)) return true; mode = "stopped"; showMsg("Simulation stopped: " + err.message + "\nTap Reset."); break; }
     // Advance the mechanical instruments on the physics clock. paint()
     // samples the last tick. Missing the intermediate samples otherwise
     // changes the gyro and VSI indications a feedback pilot steers by.
@@ -1585,14 +1623,18 @@ function flyRun(run, wait) {
 }
 function stepReplay(ticks) {
   // All but the last tick, the eye before it (the frame is drawn between the two), then the last.
-  let verdict = replay.advance(Math.max(0, ticks - 1));
-  if (ticks > 0) { core.pose(posePrev); verdict = replay.advance(1); }
+  if (landWait) return;
+  let verdict;
+  try {
+    verdict = replay.advance(Math.max(0, ticks - 1));
+    if (ticks > 0) { core.pose(posePrev); verdict = replay.advance(1); }
+  } catch (err) { if (waitForGround(err)) return; throw err; }
   flownControls = sr71 ? replay.controls : c172Wire(core.schema, replay.controls);
   input.throttle = replay.controls[4] / core.schema.control_scale;
   if (verdict === null) return;
   mode = "stopped";
   const headline = verdict === "match" ? "Replay matched bit-for-bit" : replay.sameBuild ? "Replay DIVERGED" : "Replay diverged: the log is from a different build";
-  showMsg(`${headline}\n${replay.log.rows.length} input changes, ${replay.log.end.tick} ticks\nstate ${core.fingerprint()}\nReset to fly again.`);
+  showMsg(`${headline}\n${replay.log.count ?? replay.log.rows.length} input changes, ${replay.log.end.tick} ticks\nstate ${core.fingerprint()}\nReset to fly again.`);
 }
 
 // ---- Display: the 3D scene (lab/hero/renderer.js), the instruments (panel.js), and this canvas for the HUD and touch ----
@@ -2048,6 +2090,12 @@ function frame(now) {
       return void sr71.answering().then(resume);
     }
   } else if (mode === "replay") stepReplay(ticks);
+  if (++drawnFrames % 32 === 0) {
+    land?.follow(core.get("lat") / DEG, core.get("lon") / DEG);
+    $("fillTanks").hidden = !canFuel();
+    // A long flight's log goes to the device as it fills, so that leaving the page has only the end of it to write.
+    if (mode === "live" && !forked && recorder.parts.length > history_.parts && history_.save(recorder, core.get("tick"), core.fingerprint(), false)) history_.pack().catch(() => {});
+  }
   endFrame(now, t0);
 }
 function endFrame(now, t0) {
@@ -2146,7 +2194,7 @@ export async function bootFlight(scene, catalog = null) {
     // without a place, Westchester exactly as before.
     const { base: worldBase, start: from } = flightWorld(scene.place, scene.place ? await json("world/regions.json") : null);
     if (from) { START.airport = from.airport; START.runway = from.runway; }
-    askForFlight(worldBase).catch(() => {});   // index.html has asked already; a file that fails is told by the loader that needs it
+    askForFlight(worldBase, runtime.vehicle).catch(() => {});   // index.html has asked already; a file that fails is told by the loader that needs it
     // The renderer's hundred modules and the autopilot are asked for now, beside the core and the terrain, not after them.
     const drawing = drawModules(), pilotBytes = bytes("ext/autopilot.wasm");
     const prepared = drawing.then(([hero]) => hero.prepareAircraft?.(VISUAL, { late: params.get("late") !== "0" }));   // the first picture waits longest for its meshes
@@ -2168,7 +2216,17 @@ export async function bootFlight(scene, catalog = null) {
     sound.stations(core.schema.stations ?? []);
     // The autopilot is optional: without it the page still flies, and the AP button is hidden.
     try { autopilot = createAutopilot(await pilotBytes); } catch (err) { console.warn("no autopilot: " + err); $("ap").hidden = true; }
-    core.setTerrainTile(world.tileBytes);
+    // The Cessna's ground is the whole country's where that has been made (country.js). A checkride's is the airport's own
+    // tile, and so is that of a flight whose link was saved over it. A start on the runway waits for the tile it stands on.
+    const task = scene.tools?.mission || /[#&]c=/.test(location.hash), begin = runwayEnd(world.manifest, START.airport, START.runway).end;
+    const flown = scene.state?.ok ? decodeState(scene.state.text) : null, overTile = flown?.ok && (() => {
+      core.setTerrainTile(world.tileBytes); core.init({ lat: begin.lat, lon: begin.lon, heading: begin.true_heading });
+      return readHeader(core.saveState()).header.terrain === flown.state.header.terrain;
+    })();
+    land = runtime.vehicle === "c172" && !task && !overTile
+      ? await openCountry(core, { country: COUNTRY, lat: begin.lat, lon: begin.lon, fetchBytes: bytes, ...(scene.start === "runway" && scene.lat == null ? { metres: 300 } : {}) })
+        .catch((err) => { console.warn("the country's ground did not load, the airport's alone is flown: " + err); return null; }) : null;
+    if (!land) core.setTerrainTile(world.tileBytes);
     runways = runwayList(world.manifest);
     refreshPads();
     const { airport, end, other } = runwayEnd(world.manifest, START.airport, START.runway);
@@ -2243,7 +2301,7 @@ export async function bootFlight(scene, catalog = null) {
     const initialScenario = scenarioId;
     const initialPlace = PLACES[scene.start];
     const solve = (initialPlace?.approach || initialPlace?.downwind) && practice
-      ? prepareAsset("approach", { wasm, tileBytes: world.tileBytes, scenario: scenarioText(initialScenario),
+      ? prepareAsset("approach", { wasm, tileBytes: world.tileBytes, country: land?.same, scenario: scenarioText(initialScenario),
         path: initialPlace.approach?.path ?? path, downwind: initialPlace.downwind ? landing : null }) : null;
     const anchor = { lat: end.lat, lon: end.lon, elevation: ground(end.lat, end.lon) };
     window.gradsimBoot?.working("cockpit");
@@ -2258,6 +2316,7 @@ export async function bootFlight(scene, catalog = null) {
     renderer = await hero.createHeroRenderer(sceneCanvas, {
       base: new URL(worldBase, location.href).href, root: new URL("world/", location.href).href, strict: true, aircraft: VISUAL, prepared,
       page: { world, anchor, wind: sceneryWind(sr71 ? "" : scenarioText(initialScenario)).surface, controlGlass: device === "desktop" ? () => !capturing && hands === "keys" : null },
+      country: land ? { ...COUNTRY, base: new URL(COUNTRY.base, location.href).href } : null,
       sceneryModules, vegetationModule, recorder: meter, late: params.get("late") !== "0",   // ?late=0: no picture until all of it is ready
       clouds: { weather: "scattered", quality: { tier: "high" } },
       status: phase => {
@@ -2355,6 +2414,12 @@ export async function bootFlight(scene, catalog = null) {
     if (scene.view) setView(scene.view);
     // A link to an instant (`#s=`): continue from it, paused, or say why not and stay on the query's start.
     const restored = scene.state ? restoreState(scene.state) : false;
+    if (restored && land) await land.around(core.get("lat") / DEG, core.get("lon") / DEG).catch(() => {});   // the flight stands anywhere in the country
+    // Too long for the link: this device may have how the flight got here. Then it is the whole flight again, Replay and Log too.
+    if (restored && forked && !stateNote) {
+      const kept = await history_.find(core.get("tick"), core.fingerprint()).catch(() => null);
+      if (kept) { Object.assign(recorder, kept); forked = false; }
+    }
     noteFlight();
     if (sr71) setInstruments(false);
     // The briefing sheet (the data's credits are in the menu, About). A state link shows its instant, or its refusal, instead.
@@ -2399,9 +2464,9 @@ export async function bootFlight(scene, catalog = null) {
       autopilot: () => toggleAutopilot(), ap: () => ({ loaded: autopilot !== null, on: ap.on, calls: ap.calls, micros: ap.micros, heading: ap.heading, stick: ap.stick }),
       sr71: () => sr71?.state() ?? null,
       /** The address of this instant, written now (Copy link without the clipboard), and what became of the state this page was opened with. */
-      link: () => { noteFlight(true); return location.href; }, linkLog: () => ({ carried: linkLog, rows: recorder.rows.length }),
+      link: () => { noteFlight(true); return location.href; }, linkLog: () => ({ carried: linkLog, rows: recorder.count }),
       state: () => ({ carried: !!scene.state, restored, forked, refused: restored ? null : stateNote, note: stateNote, core: { how: coreChoice.how, build: core.build, wanted: coreChoice.wanted, why: coreChoice.why } }),
-      core, input, capture, log: () => sealed(), mode: () => mode, replay: () => startReplay(), message: () => $("msg").textContent,
+      core, input, capture, ground: () => land, log: () => sealed(), mode: () => mode, replay: () => startReplay(), message: () => $("msg").textContent,
       /**
        * The pilot's controls for the last frame: the keyboard's virtual yoke; what was flown (the wire's values: -1..1
        * and 0..1, flaps in degrees); the auto-rudder (on, its own rudder, whether it has a runway's centreline); the

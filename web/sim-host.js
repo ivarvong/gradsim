@@ -1,5 +1,6 @@
 // Host side of the physics core. Works in a browser and in Node; knows nothing about rendering.
 // Everything about the core's layout comes from the schema it exports, never from constants here.
+import { encodeRows, decodeRows } from "./state-url.js";
 
 /** The coach's shape kinds (core/src/c172/coach.rs Kind), by their number on the wire. */
 const KINDS = ["hat", "hold", "lead"];
@@ -29,6 +30,9 @@ export function buildId(bytes) {
   return h.toString(16).padStart(8, "0");
 }
 
+/** The country's ground at this step is not loaded: nothing was flown (loadCore `setCountry`). */
+export class GroundWanted extends Error {}
+
 export async function loadCore(bytes) {
   const { instance } = await WebAssembly.instantiate(bytes, {});
   const x = instance.exports;
@@ -38,7 +42,11 @@ export async function loadCore(bytes) {
   const field = Object.fromEntries(schema.fields.map((name, i) => [name, i]));
   const provenance = Object.fromEntries(schema.provenance.map((name, i) => [name, i]));
   const POSE = ["eye_north", "eye_east", "eye_down", "view_w", "view_x", "view_y", "view_z", "tick"].map((name) => field[name]);
-  const check = (code) => { if (code !== 0) throw new Error(schema.errors[code] ?? "core error " + code); };
+  const check = (code) => {
+    if (code === 0) return;
+    const why = schema.errors[code] ?? "core error " + code;
+    throw /sim_terrain_wanted/.test(why) ? new GroundWanted(why) : new Error(why);
+  };
   // The snapshot's view is kept between calls (one per `get`, many per tick: a new typed array each time was the page's
   // steadiest source of garbage) and made again when the memory grew (the old buffer is detached) or the snapshot moved.
   let wired = null;
@@ -57,7 +65,8 @@ export async function loadCore(bytes) {
   // The core cannot hash its own binary: the host names the build, and every saved state carries it (core/src/fork.rs).
   const build = buildId(bytes);
   if (x.sim_build) check(x.sim_build(parseInt(build, 16)));
-  const named = () => outside === null ? terrain : `layered ${[mainTile, ...coarse].filter(Boolean).join(",")} ${outside}`;
+  let country = false;
+  const named = () => country ? [terrain, ...coarse.slice(0, 1)].join(" ") : outside === null ? terrain : `layered ${[mainTile, ...coarse].filter(Boolean).join(",")} ${outside}`;
   return {
     schema,
     build,
@@ -71,10 +80,25 @@ export async function loadCore(bytes) {
       check(x.sim_terrain_tile());
       // The tile ends with its own fingerprint, a little-endian u64.
       mainTile = tileName(src);
-      terrain = "tile " + mainTile;
+      terrain = "tile " + mainTile; country = false;
     },
     /** Use level ground at `elevation` metres above the ellipsoid for every later init. */
-    setTerrainLevel(elevation) { check(x.sim_terrain_level(elevation)); terrain = "level " + elevation; mainTile = null; },
+    setTerrainLevel(elevation) { check(x.sim_terrain_level(elevation)); terrain = "level " + elevation; mainTile = null; country = false; },
+    /** Whether this core knows the country's ground (core/src/country.rs). */
+    hasCountry: !!x.sim_terrain_country,
+    /**
+     * Use the whole country's ground for every later init, by its index file (bake/country.py; world/country.js reads the
+     * same file for the host). Its tiles come through `countryTile`, before a flight or during it. A step or an init that
+     * needs one that is not here throws GroundWanted and changes nothing: load what `wantedGround` lists and ask again.
+     * With setCoarseTile, that tile is the ground of the land whose tiles have not been made.
+     */
+    setCountry(index) { const src = inbox(index); check(x.sim_terrain_country()); country = true; mainTile = null; terrain = "country " + tileName(src); },
+    /** Take in one of the country's tiles. Throws on one the index does not name, or whose contents are not the ones it names. */
+    countryTile(tile) { inbox(tile); check(x.sim_terrain_country_tile()); },
+    /** The cells the flight has asked for and has not got: [[row, column], ...]. */
+    wantedGround() { check(x.sim_terrain_wanted()); return JSON.parse(new TextDecoder().decode(view(Uint8Array, x.sim_outbox_ptr(), x.sim_outbox_len()))); },
+    /** Let go of the country's tiles more than `cells` cells from a point (degrees). Frees memory; changes no flight. */
+    keepGround(lat, lon, cells) { check(x.sim_terrain_keep(lat, lon, cells)); },
     /** Add a coarser tile, consulted where the main tile does not reach (takes effect with setTerrainOutside). */
     setCoarseTile(tile) { const src = inbox(tile); check(x.sim_terrain_coarse_tile()); coarse.push(tileName(src)); },
     /** Outside every tile, level ground `elevation` metres above the ellipsoid: switches later inits to the chain tile, coarse, level. */
@@ -247,24 +271,42 @@ export function quantise(core, analog) {
   return analog.map((v, i) => i < 4 ? lever(v, -1) : levers.includes(i) ? lever(v, 0) : Math.round(v));
 }
 
-/** Records a flight as control changes, and writes the self-describing log text the core's tools read. */
+/** How many rows a Recorder keeps open before it packs them. */
+export const PART = 4000;
+
+/**
+ * Records a flight as control changes, and writes the self-describing log text the core's tools read. `rows` are the
+ * newest; what came before lies in `parts`, PART rows each as bytes (state-url.js encodeRows): a hand moves the yoke at
+ * every frame, and an hour of that as objects is 40 MB.
+ */
 export class Recorder {
   /** `epoch` is the UTC Date of tick zero, or null when the flight has no place in real time. */
   constructor(core, place, epoch = null) {
-    this.core = core; this.place = place; this.rows = []; this.sets = []; this.end = null; this.scenario = core.scenario ?? "";
+    this.core = core; this.place = place; this.rows = []; this.parts = []; this.sets = []; this.end = null; this.scenario = core.scenario ?? "";
     this.epoch = epoch ? epoch.toISOString().slice(0, 19) + "Z" : null;
   }
   /** Call before stepping from `tick` with `controls`; stores a row only when the controls changed. */
   note(tick, controls) {
     if ((this.core.vehicle ?? "c172") === "c172") controls = c172Wire(this.core.schema, controls);
     const last = this.rows[this.rows.length - 1];
+    // The same tick again: the step was refused (GroundWanted) and is asked once more, with the hands as they are now.
+    if (last?.tick === tick) { last.controls = [...controls]; return; }
     if (!last || last.controls.some((v, i) => v !== controls[i])) this.rows.push({ tick, controls: [...controls] });
+    if (this.rows.length > PART) this.parts.push(encodeRows(this.rows.splice(0, PART)));
   }
   /** Call when a panel item or failure is set (core.set) before stepping from `tick`. */
   noteSet(tick, name, value) { this.sets.push({ tick, name, value }); }
+  /** How many changes of the controls there are since the start. */
+  get count() { return this.parts.length * PART + this.rows.length; }
+  /** The whole flight for a Replay, not written out: the parts are unpacked as it comes to them. */
+  flight() {
+    const first = this.parts.length ? decodeRows(this.parts[0]) : this.rows, log = parseLog(this.text(first.slice(0, 1)));
+    return Object.assign(log, { rows: first, count: this.count, later: this.parts.length ? [...this.parts.slice(1).map((p) => () => decodeRows(p)), () => this.rows] : [] });
+  }
   /** Mark where the flight currently ends. */
   seal(tick, fingerprint) { this.end = { tick, fingerprint }; }
-  text() {
+  text(rows = null) {
+    const lines = (some) => some.map((r) => `row ${r.tick} ${r.controls.join(" ")}`);
     const p = this.place, s = this.core.schema;
     return [
       `simlog ${this.sets.length ? LOG_FORMAT : 4}`,
@@ -276,7 +318,7 @@ export class Recorder {
       ...((this.core.vehicle ?? "c172") === "sr71" ? [`fuel ${this.core.sr71Start.fuel.join(" ")}`, `power ${this.core.sr71Start.power}`] : []),
       ...((this.core.vehicle ?? "c172") === "c172" && this.scenario ? this.scenario.split("\n").map((l) => `scenario ${l}`) : []),
       ...(this.epoch ? [`epoch ${this.epoch}`] : []),
-      ...this.rows.map((r) => `row ${r.tick} ${r.controls.join(" ")}`),
+      ...(rows ? lines(rows) : [...this.parts.flatMap((p) => lines(decodeRows(p))), ...lines(this.rows)]),
       ...this.sets.map((s) => `set ${s.tick} ${s.name} ${s.value}`),
       `end ${this.end.tick} ${this.end.fingerprint}`,
     ].join("\n") + "\n";
@@ -344,6 +386,7 @@ export function parseLog(text) {
 export class Replay {
   constructor(core, log) {
     this.core = core; this.log = log; this.row = 0; this.set = 0; this.verdict = null;
+    this.rows = log.rows; this.later = [...(log.later ?? [])];   // Recorder.flight(): the parts still packed
     this.sameBuild = log.build === core.build;
     if (log.terrain !== core.terrain) throw new Error(`log was flown over terrain "${log.terrain}", but "${core.terrain}" is loaded`);
     if (core.setVehicle) core.setVehicle(log.vehicle);
@@ -351,15 +394,21 @@ export class Replay {
     else if (core.setScenario) core.setScenario(log.scenario.join("\n"));
     core.init(log.place, "replayed");
   }
-  get controls() { return this.log.rows[this.row].controls; }
+  get controls() { return this.rows[this.row].controls; }
+  /** One row further on is always at hand, until the last. */
+  unpack() {
+    if (this.row + 1 >= this.rows.length && this.later.length) { this.rows = [this.rows[this.row], ...this.later.shift()()]; this.row = 0; }
+    return this.rows;
+  }
   advance(ticks) {
-    const { rows, end } = this.log;
+    const { end } = this.log;
     let tick = this.core.get("tick");
     const sets = this.log.sets ?? [];
     const apply = () => { while (this.set < sets.length && sets[this.set].tick <= tick) { const s = sets[this.set++]; this.core.set(s.name, s.value); } };
     while (ticks > 0 && tick < end.tick) {
       apply();
-      while (this.row + 1 < rows.length && rows[this.row + 1].tick <= tick) this.row++;
+      let rows = this.unpack();
+      while (this.row + 1 < rows.length && rows[this.row + 1].tick <= tick) { this.row++; rows = this.unpack(); }
       const nextSet = this.set < sets.length ? sets[this.set].tick : Infinity;
       const until = Math.min(this.row + 1 < rows.length ? rows[this.row + 1].tick : end.tick, nextSet);
       const n = Math.min(ticks, until - tick);

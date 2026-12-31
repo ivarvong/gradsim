@@ -19,7 +19,8 @@
 //! one brake for both wheels); they read with every other control at its neutral position. `fuel` (kg per tank, 1A 1 2 3 4 5 6A 6B) is required for an SR-71 and `power`
 //! (the engines' initial power state, 0..1) optional; neither is allowed for a C172.
 //! `terrain` is `tile <fingerprint>`, `level <metres above the ellipsoid>`, or `layered <fingerprints, finest
-//! first, comma-separated> <metres above the ellipsoid outside every tile>`.
+//! first, comma-separated> <metres above the ellipsoid outside every tile>`, or `country <root> [<coarse tile>]` (`country`: the ground
+//! of the whole country, named by the fingerprint of its index).
 //! `spawn` is `parked <lat> <lon> <heading>` or `airborne <lat> <lon> <heading> <height m> <speed m/s>`.
 //! `epoch` is optional: the UTC instant of tick zero. Physics ignores it today; the sky does not.
 //! `scenario <directive>` (format 4, C172 only, any number): the flight's scenario, line by line in the grammar of
@@ -32,6 +33,7 @@
 //! Version 2 logs (C172 only, no fuel, no layered terrain) are still read.
 use crate::c172::scenario::Scenario;
 use crate::controls::{ControlError, Controls};
+use crate::country::{Cell, Country};
 use crate::env::{GeoError, Geodetic};
 use crate::num::Angle;
 use crate::session::{Kind, Session, SessionError, Sr71Start};
@@ -103,6 +105,7 @@ pub enum TerrainRef {
     Level { elevation: f64 },
     Tile { fingerprint: u64 },
     Layered { tiles: Vec<u64>, outside: f64 },
+    Country { root: u64, coarse: Option<u64> },
 }
 
 /// The vehicle and how it started, with its control rows.
@@ -219,7 +222,15 @@ impl Log {
                                 list.split(',').map(|h| hex(Some(h), line, "hex tile fingerprint")).collect::<Result<Vec<_>, _>>()?;
                             TerrainRef::Layered { tiles, outside: finite(w.next(), line, "height outside the tiles")? }
                         }
-                        _ => return Err(LogError::Malformed { line, expected: "level, tile or layered" }),
+                        Some("country") if format >= 4 => {
+                            let root = hex(w.next(), line, "hex root of the country's index")?;
+                            let coarse = match w.next() {
+                                Some(f) => Some(hex(Some(f), line, "hex fingerprint of the coarse tile")?),
+                                None => None,
+                            };
+                            TerrainRef::Country { root, coarse }
+                        }
+                        _ => return Err(LogError::Malformed { line, expected: "level, tile, layered or country" }),
                     };
                     once(&mut terrain, what, line, "terrain")?;
                 }
@@ -406,7 +417,19 @@ pub struct Ended {
 }
 
 /// Re-fly a log from its spawn to its end tick. `tiles` must hold every tile the log names, in any order.
+/// A flight over the country needs `replay_over`.
 pub fn replay(log: &Log, tiles: &[Tile]) -> Result<(Ended, Verdict), ReplayError> {
+    replay_over(log, tiles, None, &mut |_, _| false)
+}
+
+/// `replay`, with the country a log may name. Its tiles may be loaded before, or when the flight comes to them: `load`
+/// is asked for a cell the flight has reached and has not got, and says whether it loaded it.
+pub fn replay_over(
+    log: &Log,
+    tiles: &[Tile],
+    country: Option<&Country>,
+    load: &mut dyn FnMut(&Country, Cell) -> bool,
+) -> Result<(Ended, Verdict), ReplayError> {
     let find = |fingerprint: u64| -> Result<Tile, ReplayError> {
         match tiles.iter().find(|t| t.fingerprint() == fingerprint) {
             Some(t) => Ok(t.clone()),
@@ -422,15 +445,35 @@ pub fn replay(log: &Log, tiles: &[Tile]) -> Result<(Ended, Verdict), ReplayError
         TerrainRef::Layered { tiles: prints, outside } => {
             Terrain::Layered { tiles: prints.iter().map(|p| find(*p)).collect::<Result<Vec<_>, _>>()?, outside: *outside }
         }
+        TerrainRef::Country { root, coarse } => match country {
+            Some(c) if c.root() == *root => Terrain::Country(match coarse {
+                Some(f) => c.clone().with_coarse(find(*f)?),
+                None => c.clone(),
+            }),
+            Some(c) => return Err(ReplayError::WrongTerrain { wanted: *root, given: c.root() }),
+            None => return Err(ReplayError::TerrainNeeded { fingerprint: *root }),
+        },
     };
     let ends = |ticks: Vec<u64>| ticks.into_iter().skip(1).chain([log.end_tick]).collect::<Vec<_>>();
-    let mut session =
-        match &log.flight {
-            Flight::C172 { scenario, .. } => Session::c172(terrain, log.at, log.heading, log.spawn, scenario, log.hz, Provenance::Replayed)
-                .map_err(ReplayError::Session)?,
-            Flight::Sr71 { start, .. } => Session::sr71(terrain, log.at, log.heading, log.spawn, *start, log.hz, Provenance::Replayed)
-                .map_err(ReplayError::Session)?,
+    let mut supply = |cell: Cell| country.is_some_and(|c| load(c, cell));
+    let mut session = loop {
+        let ground = terrain.clone();
+        let started = match &log.flight {
+            Flight::C172 { scenario, .. } => Session::c172(ground, log.at, log.heading, log.spawn, scenario, log.hz, Provenance::Replayed),
+            Flight::Sr71 { start, .. } => Session::sr71(ground, log.at, log.heading, log.spawn, *start, log.hz, Provenance::Replayed),
         };
+        match started {
+            Err(SessionError::GroundWanted(cell)) if supply(cell) => {}
+            other => break other.map_err(ReplayError::Session)?,
+        }
+    };
+    // A step over ground that is not loaded was not flown: load it, and go on from that step.
+    let mut fly = |session: &mut Session, until: u64, step: &dyn Fn(&mut Session, u64) -> Result<(), SimError>| loop {
+        match step(session, until - session.tick().0) {
+            Err(SimError::GroundWanted { cell, .. }) if supply(cell) => {}
+            other => return other.map_err(ReplayError::Sim),
+        }
+    };
     let until = ends(log.flight.ticks());
     match &log.flight {
         Flight::C172 { rows, sets, .. } => {
@@ -443,7 +486,7 @@ pub fn replay(log: &Log, tiles: &[Tile]) -> Result<(Ended, Verdict), ReplayError
                         session.set(*item, *value).map_err(|_| ReplayError::Set { tick: at })?;
                     }
                     let stop = next_set.peek().map_or(until, |(t, _, _)| (*t).min(until));
-                    session.advance(controls, stop - at).map_err(ReplayError::Sim)?;
+                    fly(&mut session, stop, &|s, n| s.advance(controls, n))?;
                     at = stop;
                     if at >= until {
                         break;
@@ -457,8 +500,8 @@ pub fn replay(log: &Log, tiles: &[Tile]) -> Result<(Ended, Verdict), ReplayError
             }
         }
         Flight::Sr71 { rows, .. } => {
-            for ((from, controls), until) in rows.iter().zip(until) {
-                session.advance_sr71(controls, until - from).map_err(ReplayError::Sim)?;
+            for ((_, controls), until) in rows.iter().zip(until) {
+                fly(&mut session, until, &|s, n| s.advance_sr71(controls, n))?;
             }
         }
     }
