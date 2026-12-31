@@ -106,6 +106,10 @@ struct COut {
   o.cur = F.viewProjNJ * vec4f(rel, 1.0);
   o.prev = F.prevViewProj * vec4f(curve(world - F.prevCamPos.xyz), 1.0);
   o.xz = xz; o.rel = rel;
+  // Where the sheet has not begun, or a finer level lies, fs throws every dot away. A corner more than two cells inside either has only triangles that are
+  // all thrown away: it goes out of the picture and they are not begun. (A triangle with one such corner, drawn askew, still has all of its xz inside.)
+  let q = abs(g * L.spacing); let deep = 2.0 * L.spacing;
+  if (distance(xz, F.camPos.xz) < V.range.w - V.range2.x - deep || max(q.x, q.y) < L.inner - deep) { o.pos = vec4f(0.0, 0.0, -1.0, 1.0); }
   return o;
 }
 

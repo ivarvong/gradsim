@@ -130,7 +130,7 @@ struct CullU {
   casc: array<vec4f, 4>,       // centre, radius (0: unused)
   sun: vec4f,                  // w: bucket count
   texel: vec4f,                // metres per shadow texel, per cascade
-  slice: vec4f,                // cascade built this frame, its slice, slices (0: none is sliced); spare
+  slice: vec4f,                // cascade built this frame, its slice, slices (0: none is sliced); the sixteenth of the trees whose tone is read again
   reach: vec4f,                // how far from the eye each cascade lights (m)
 }
 @group(0) @binding(0) var<uniform> C: CullU;
@@ -170,14 +170,15 @@ fn push(view: u32, b: u32, i: u32) {
     let d = lodDist(I, C.eye.xyz);
     var seen = true;
     for (var p = 0; p < 6; p++) { if (dot(C.planes[p].xyz, centre) + C.planes[p].w < -rad) { seen = false; } }
-    var tone = vec2f(0.5);
-    if (seen) {
-      // The wood's own light and dark, from the photograph at a crown's size: stands, slopes and wet ground tell apart, which no table of species does.
+    // The wood's own light and dark, from the photograph at a crown's size: stands, slopes and wet ground tell apart, which no table of species does.
+    // It is read when a tree is first seen (0: not yet) and again every sixteenth frame, for the finer photograph that streams in; else it stands.
+    var tone = dyO[i] >> 16u;
+    if (seen && (tone == 0u || (i & 15u) == u32(C.slice.w))) {
       let ph = roofPhoto(I.a.xz, vec2f(6.0, 0.0), vec2f(0.0, 6.0));
-      if (ph.a > 0.5) { tone = woodTone(ph.rgb); }
+      let t8 = vec2u(clamp(select(vec2f(0.5), woodTone(ph.rgb), ph.a > 0.5), vec2f(0.0), vec2f(1.0)) * 254.0 + 1.5);
+      tone = t8.x | (t8.y << 8u);
     }
-    let t8 = vec2u(tone * 255.0 + 0.5);
-    dyO[i] = (pack2x16snorm(vec2f(dy / 64.0, 0.0)) & 0xffffu) | (t8.x << 16u) | (t8.y << 24u);
+    dyO[i] = (pack2x16snorm(vec2f(dy / 64.0, 0.0)) & 0xffffu) | (tone << 16u);
     if (seen) {
       if (d < V.range.x) { push(0u, form * LODS, i); } else if (d < V.range2.y) { push(0u, form * LODS + 1u, i); }
       if (d >= V.range2.y * (1.0 - V.range2.z) && d < V.range.y) { push(0u, form * LODS + 2u, i); }
