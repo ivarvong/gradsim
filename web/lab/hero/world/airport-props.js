@@ -213,7 +213,7 @@ export async function createProps(ctx, shared) {
 
 const STEEL = mat([0.42, 0.42, 0.42], 0.5, { metal: 1 }), WHITE = mat([0.62, 0.62, 0.60], 0.45, { kind: KIND.panel, p1: 160 }), GLASS = mat([0.10, 0.12, 0.13], 0.12), TYRE = mat([0.02, 0.02, 0.022], 0.85);
 
-/** A parked light airplane (span 11 m; scaled for what is bigger), nose along +x: 500 vertices, for a row of them across a field. ORIGINAL shape: a high or a low wing. */
+/** A parked light airplane (span 11 m; scaled for what is bigger), nose along +x: 390 vertices, for a row of them across a field. ORIGINAL shape: a high or a low wing. */
 function airplane(f, k, r, out) {
   const P = (v) => v.map((c) => c * k), box = (lo, hi, m) => out.box(f, P(lo), P(hi), m), trim = mat([[0.30, 0.04, 0.03], [0.04, 0.08, 0.24], [0.05, 0.16, 0.10], [0.30, 0.30, 0.31]][Math.floor(r * 4)], 0.4, { kind: KIND.panel, p1: 160 }), high = r * 7 % 1 < 0.55;
   const S = [[2.1, 1.15, 0.20, 0.22], [1.9, 1.18, 0.42, 0.46], [0.9, 1.22, 0.50, 0.54], [0.2, 1.42, 0.72, 0.56], [-0.9, 1.45, 0.70, 0.55], [-2.2, 1.35, 0.42, 0.36], [-5.0, 1.42, 0.14, 0.09]].map(([x, y, ry, rz]) => ({ x: x * k, y: y * k, ry: ry * k, rz: rz * k, sq: 2.6 }));
@@ -221,7 +221,7 @@ function airplane(f, k, r, out) {
   const y = high ? 2.08 : 0.92;
   box([-0.75, y, -5.4], [0.80, y + 0.15, 5.4], WHITE);
   box([-5.3, 1.45, -1.7], [-4.5, 1.52, 1.7], WHITE); box([-5.5, 1.4, -0.05], [-4.6, 2.75, 0.05], trim);
-  for (const [x, z] of [[1.45, 0], [-0.35, -1.25], [-0.35, 1.25]]) { out.tube(toW(f, P([x, 0.2, z])), toW(f, P([x, 1.0, z * 0.4])), 0.035 * k, 0.045 * k, 4, WHITE, false); out.tube(toW(f, P([x, 0.2, z - 0.08])), toW(f, P([x, 0.2, z + 0.08])), 0.2 * k, 0.2 * k, 8, TYRE); }
+  for (const [x, z] of [[1.45, 0], [-0.35, -1.25], [-0.35, 1.25]]) { out.tube(toW(f, P([x, 0.2, z])), toW(f, P([x, 1.0, z * 0.4])), 0.035 * k, 0.045 * k, 4, WHITE, false); out.tube(toW(f, P([x, 0.2, z - 0.08])), toW(f, P([x, 0.2, z + 0.08])), 0.2 * k, 0.2 * k, 6, TYRE); }
   if (high) for (const z of [-1, 1]) out.tube(toW(f, P([0.1, 0.95, 0.5 * z])), toW(f, P([0.1, 2.1, 2.6 * z])), 0.04 * k, 0.04 * k, 4, WHITE, false);
   out.tube(toW(f, P([2.05, 1.15, 0])), toW(f, P([2.42, 1.15, 0])), 0.16 * k, 0.02 * k, 6, trim, false);
   const a = r * 9; box([2.12, 1.15 - 0.92 * Math.abs(Math.cos(a)) - 0.03, -0.07], [2.16, 1.15 + 0.92 * Math.abs(Math.cos(a)) + 0.03, 0.07], TYRE);
@@ -249,7 +249,7 @@ export function airfieldMeshes(ctx, shared, data, pavement) {
   if (L) for (let k = 0; k < L.count; k++) {
     const kind = L.kinds[L.lights[k * 8 + 7]]; if (!["edge", "threshold", "runway end", "REIL"].includes(kind)) continue;
     const x = L.lights[k * 8], z = L.lights[k * 8 + 2], g = y(x, z);
-    lamps.tube([x, g, z], [x, g + 0.22, z], 0.035, 0.03, 5, stem, false); lamps.tube([x, g + 0.20, z], [x, g + 0.25, z], 0.085, 0.085, 6, stem, false); lamps.tube([x, g + 0.25, z], [x, g + 0.36, z], 0.07, 0.045, 6, clear);
+    lamps.tube([x, g, z], [x, g + 0.25, z], 0.04, 0.06, 4, stem, false); lamps.tube([x, g + 0.25, z], [x, g + 0.36, z], 0.075, 0.04, 5, clear, false);
   }
   out.lamps = { mesh: lamps, far: 700 };
   // Windsocks (AC 150/5345-27, L-807: 12 ft of orange cloth, 36 in at the mouth, on a frame on a mast), stood out by the wind of the hour.
@@ -262,7 +262,7 @@ export function airfieldMeshes(ctx, shared, data, pavement) {
   }
   out.socks = { mesh: socks, far: 2500 };
   // The stands: the largest first, as many as there is room for.
-  const parked = new Mesh(), taken = (pavement.stands ?? []).filter((s) => s.kind !== "gate" && pavement.sdfAt(s.x, s.z) < -3).sort((a, b) => b.area_m2 - a.area_m2).slice(0, 56);
+  const parked = new Mesh(), taken = (pavement.stands ?? []).filter((s) => s.kind !== "gate" && pavement.sdfAt(s.x, s.z) < -3).sort((a, b) => b.area_m2 - a.area_m2).slice(0, 40);
   taken.forEach((s, i) => {
     const r = rnd(i, 21), k = Math.min(2.2, Math.max(0.9, (s.extent_m ?? 9) / 9)), row = Math.round(rnd(Math.round(s.x / 60), Math.round(s.z / 60)) * 8) * Math.PI / 4;     // neighbours stand the same way
     const f = frame([s.x, pavement.surfaceY(s.x, s.z) + 0.02, s.z], row + (rnd(i, 22) - 0.5) * 0.12);

@@ -228,7 +228,7 @@ fn pavement(world: vec3f, gx: vec2f, gy: vec2f) -> Surf {
   // Its cells are a pixel across, not three (a grain that is interpolated over three reads as worms), and most of it is quiet: a few stones
   // are pale, a few dark.
   let gr = viewGrain(xz, xz - F.camPos.xz, 0.58 * gx, 0.58 * gy, 0.005);
-  s.grain = vec2f(gr.x * (0.45 + 0.42 * abs(gr.x)), 0.15 * pow(gr.y, -0.22) * (1.0 - 0.7 * kMicro));
+  s.grain = vec2f(gr.x * (0.45 + 0.42 * abs(gr.x)), 0.13 * pow(gr.y, -0.22) * (1.0 - 0.7 * kMicro));
   s.crack = 0.0; s.run = xz;
   if (onRwy >= 0) { s.run = vec2f(rs, rc); }
 
@@ -288,7 +288,7 @@ fn pavement(world: vec3f, gx: vec2f, gy: vec2f) -> Surf {
       let P1 = 22.0; let n1 = floor(rs / P1); let hc = hash22(vec2f(n1, f32(onRwy) + 5.0));
       let e1 = rs - (n1 + 0.2 + 0.6 * hc.x) * P1 - wander(rc, n1);
       let got = step(hc.y, 0.55 + 0.8 * distress) * smoothstep(0.30, 0.36, vnoise(vec2f(rc * 0.11, n1 * 9.7)) + 0.25 * distress);
-      let tar1 = smoothstep(0.45, 0.5, vnoise(vec2f(rc * 0.13 + 40.0, n1 * 2.3)) + 0.5 * distress - 0.1);
+      let tar1 = smoothstep(0.45, 0.5, vnoise(vec2f(rc * 0.13 + 40.0, n1 * 2.3)) + 0.5 * distress);
       var ck = crackOf(rc, e1, n1, fs, got, tar1);
       let r0 = (hc.x - 0.5) * 24.0; let rb = (rc - r0) * select(-1.0, 1.0, hc.y > 0.4); let long1 = 2.0 + 5.0 * hc.x;     // the fork: off at 35 degrees, thinning out
       if (rb > 0.0 && rb < long1) {
@@ -338,8 +338,8 @@ fn pavement(world: vec3f, gx: vec2f, gy: vec2f) -> Surf {
       let pq = s.run / vec2f(5.0, 1.7); let pc = floor(pq); let ph = hash22(pc + 7.0);
       if (ph.x < 0.33) {
         let dq = (fract(pq) - 0.5 - 0.25 * (vec2f(ph.y, fract(ph.y * 17.0)) - 0.5)) * vec2f(5.0, 1.7);
-        let rad = 0.12 + 0.5 * ph.y * ph.y; let k = length(dq * vec2f(0.45, 1.0)) / rad + 0.7 * (vnoise(xz * 4.7) - 0.5) + 0.3 * (vnoise(xz * 19.0) - 0.5) * (1.0 - smoothstep(0.02, 0.05, fp));
-        albedo *= 1.0 + (1.0 - smoothstep(0.55, 1.05, k)) * select(-0.30, 0.22, ph.x < 0.12) * (0.4 + 0.6 * fract(ph.y * 7.0));
+        let rad = 0.14 + 0.5 * ph.y * ph.y; let k = length(dq * vec2f(0.45, 1.0)) / rad + 0.7 * (vnoise(xz * 4.7) - 0.5) + 0.3 * (vnoise(xz * 19.0) - 0.5) * (1.0 - smoothstep(0.02, 0.05, fp));
+        albedo *= 1.0 + (1.0 - smoothstep(0.55, 1.05, k)) * select(-0.42, 0.30, ph.x < 0.12) * (0.4 + 0.6 * fract(ph.y * 7.0));
       }
     }
     // Patch repairs: rectangles of newer mix along the paving direction.
