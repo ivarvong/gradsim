@@ -24,7 +24,7 @@ export function paintButtons(g, layout, { W, H, hands, make, flaps = 0 }) {
   // From the right: Pause, Programs (its word where there is room), and Systems where the airplane has them.
   const wide = W >= 1000, pause = { ...topright, x: topright.x + topright.w - 44, w: 44 }, programs = { ...pause, x: pause.x - 8 - (wide ? 96 : 44), w: wide ? 96 : 44 };
   box(pause); drawing("pause", pause); box(programs); text(wide ? "Programs" : "{ }", programs, "600 15px");
-  if (programs.x > topright.x + 1) { const systems = { ...topright, w: 44 }; box(systems); drawing("sysBtn", systems); }
+  if (programs.x > topright.x + 1) { const systems = { ...topright, w: 44 }; box(systems); text("SYS", systems, "600 15px"); }
   if (hands === "touch") {
     const t = touchControls(layout, W, H), f = t.flaps, half = (trim.h - 4) / 2;
     box(t.brake); text("BRAKE", t.brake, "700 15px"); box(f);

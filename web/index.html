@@ -93,6 +93,7 @@
     #programs.under, #systems.under { left: auto; right: calc(env(safe-area-inset-right, 0px) + 8px); } }
   body.before .group, body:not(.before) .before, body.before .after { display: none !important; }
   body.before .sheet.under { top: auto; bottom: calc(env(safe-area-inset-bottom, 0px) + 16px); max-height: calc(100% - 32px - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px)); }
+  body.before #c { visibility: hidden; }   /* What a flight shows, and says, starts with the flight. */
   .lines { display: flex; flex-direction: column; }
   .line { display: flex; align-items: center; justify-content: space-between; gap: 16px; min-height: 48px; border-bottom: 1px solid var(--hair); font: 600 16px/1.3 var(--font); color: var(--ink); white-space: nowrap; }
   .line select, .line input[type="text"], .line .value { flex: 0 1 auto; min-width: 0; max-width: 100%; min-height: 44px; margin: 0; padding: 0; border: 0; border-radius: 6px; background: transparent; -webkit-backdrop-filter: none; backdrop-filter: none;
@@ -361,7 +362,7 @@
   <button id="menuBtn" aria-label="Flight: what you fly, from where, the weather and the time" aria-expanded="false">Flight</button>
 </div>
 <div id="topright" class="group" role="toolbar" aria-label="Systems, programs and pause">
-  <button id="sysBtn" class="icon" aria-label="Systems: mixture, carburettor heat, magnetos, fuel selector, starter, engine and electrical readings"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3.2"/><path d="M12 2.8v3M12 18.2v3M2.8 12h3M18.2 12h3M5.5 5.5l2.1 2.1M16.4 16.4l2.1 2.1M5.5 18.5l2.1-2.1M16.4 7.6l2.1-2.1"/></svg></button>
+  <button id="sysBtn" aria-label="Systems: mixture, carburettor heat, magnetos, fuel selector, starter, engine and electrical readings">SYS</button>
   <button id="programsBtn" aria-label="Programs: the autopilot and the training displays" aria-expanded="false"><span class="wide">Programs</span><span class="narrow">{ }</span></button>
   <button id="pause" class="icon" aria-label="Pause or resume the flight"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6v12M15 6v12"/></svg></button>
 </div>
