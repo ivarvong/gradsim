@@ -33,7 +33,7 @@ def watch():
                 if was.get(pid) != v: was[pid] = v; print(f"@mem {time.time() - T:.1f} {kind} {pid} {v} {' '.join(peak)}", flush=True)
         time.sleep(0.4)
 T = time.time()
-def go(name, opener, query, wait=110):
+def go(name, opener, query, wait=80):
     FORCE["phone"] = "phone" in name; print(f"== {name} at {time.time() - T:.1f}", flush=True); r = opener(f"http://localhost:8123/?{query}&run={name}")
     if r.returncode: print("open failed:", r.stderr[:500])
     t = time.time()
@@ -47,7 +47,8 @@ def allow(*pre):
 if which != "sim":
     print(sh("defaults", "read", "/Applications/Safari.app/Contents/Info", "CFBundleShortVersionString").stdout.strip(), sh("sw_vers").stdout.replace("\n", " "))
     allow(); got = {}
-    for name, q in [("phone-tall-1", "dpr=3.6&"), ("full-1", ""), ("phone-tall-2", "dpr=3.6&"), ("full-2", ""), ("phone-tall-3", "dpr=3.6&")]:
+    print(sh("sysctl", "hw.memsize", "iogpu.wired_limit_mb").stdout, sh("bash", "-c", "system_profiler SPDisplaysDataType | head -20").stdout)
+    for name, q in ([("phone-b0", ""), ("phone-b700", "ballast=700&"), ("phone-b1200", "ballast=1200&"), ("phone-b1700", "ballast=1700&"), ("phone-b2300", "ballast=2300&")]):
         go(name, mac, "mode=flight&" + q + NOON); sh("osascript", "-e", 'quit app "Safari"'); time.sleep(3)
     print("reports", sh("bash", "-c", "ls -t ~/Library/Logs/DiagnosticReports /Library/Logs/DiagnosticReports | head -20").stdout)
     print(sh("bash", "-c", "for f in $(ls -t ~/Library/Logs/DiagnosticReports/*WebKit.GPU*.ips 2>/dev/null | head -2); do echo \"ips $f\"; python3 -c 'import json,sys; t=open(sys.argv[1]).read().split(chr(10),1)[1]; d=json.loads(t); print(\"ips\", d.get(\"exception\"), d.get(\"termination\"), d.get(\"asi\")); th=[x for x in d[\"threads\"] if x.get(\"triggered\")][0]; im=d[\"usedImages\"]; print(\"ips\", th.get(\"queue\"), [ (im[f[\"imageIndex\"]].get(\"name\"), f.get(\"symbol\")) for f in th[\"frames\"][:14]])' $f; done").stdout[-6000:])
