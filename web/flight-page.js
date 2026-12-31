@@ -22,6 +22,8 @@ import { VIEWS, viewCamera, defaultView, look, recentre, looksAround, placeTower
 import { createSound } from "./sound.js";
 import { deviceClass } from "./gfx/quality.js";
 import { createGovernor } from "./gfx/governor.js";
+import { watchGraphics } from "./again.js";
+import { IS_SMALLER } from "./lab/hero/fit.js";
 import { createPacer, createRefresh } from "./gfx/pacer.js";
 import { createGyro } from "./gyro.js";
 import { gatherFacts, reportLines, drawReportPanel } from "./gfx/report.js";
@@ -1613,7 +1615,8 @@ function place(el, r) {
 function resize() {
   // The scene canvas at the screen's own density (up to 3x), so the browser never stretches it: the scene itself is drawn
   // at up to 2x and brought up to it by the temporal filter (lab/hero/post.js).
-  DPR = Math.min(3, devicePixelRatio || 1);
+  // (A phone whose graphics have failed, again.js: 2x.)
+  DPR = Math.min(IS_SMALLER ? 2 : 3, devicePixelRatio || 1);
   W = innerWidth; H = innerHeight;
   // Even assigning the current width discards the canvas. Window and
   // visualViewport often announce the same resize.
@@ -2138,6 +2141,7 @@ export async function bootFlight(scene, catalog = null) {
   const device = deviceClass({ coarse: matchMedia("(pointer: coarse)").matches, anyCoarse: matchMedia("(any-pointer: coarse)").matches,
     touchPoints: navigator.maxTouchPoints ?? 0, ua: navigator.userAgent, shortSide: Math.min(screen.width || Infinity, screen.height || Infinity) });
   deviceKind = device;
+  const again = watchGraphics({ save: () => noteFlight(true), say: showMsg, phone: device !== "desktop" });
   resize();
   // Observer mode is started by index.html, which loads this module only for a flight. The splash (gradsimBoot) is already painted.
   window.gradsimBoot?.mark("modules");
@@ -2378,6 +2382,7 @@ export async function bootFlight(scene, catalog = null) {
     }
     if (!briefShown) showNotice({ above: $("thumbs") });   // a link to an instant, or a checkride's own sheet, has no briefing
     if (stateNote) showMsg(stateNote.text);
+    else if (again) showMsg(again);
     else if (noLayer.length) showMsg(`This place has no layer “${noLayer.join("”, “")}”. The rest of the link was opened.`);
     else setTimeout(() => { if (mode === "live" && core.get("status") === 0) showMsg(""); }, 7000);
     // The first picture: the airport, the land, the sky and the aircraft, and a flight from the runway can begin. Everything else comes in

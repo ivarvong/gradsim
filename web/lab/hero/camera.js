@@ -136,6 +136,9 @@ export function incidentExposure(E, reflectedTarget, ev = 0, N = { keyHi: 10, ke
   return x * 2 ** corr;
 }
 
+/** The incident meter found no light at all. There is always some (a sun, a Moon, the night's own glow): the light's tables are empty, not the world. */
+export const lightLost = (incident) => incident?.lux === 0;
+
 /** One adaptation step in EV: exposure `cur` toward `target` over dt seconds (light and dark constants differ). */
 export function adapt(cur, target, dt) {
   const d = Math.log2(target / cur);

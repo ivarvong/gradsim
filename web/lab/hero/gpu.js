@@ -22,9 +22,10 @@ export async function initGPU(canvas = null) {
   const errors = [];
   device.addEventListener("uncapturederror", (e) => { errors.push(e.error.message); console.error("GPU:", e.error.message); });
   device.lost.then((i) => { errors.push("device lost: " + i.message); if (i.reason !== "destroyed") globalThis.dispatchEvent?.(new CustomEvent("sim:gpulost", { detail: i.message })); });
+  const witness = createWitness(device, errors);
   const format = navigator.gpu.getPreferredCanvasFormat();
   const info = adapter.info ?? {};
-  const gpu = { adapter, device, context: null, format, errors, checks: [], features: new Set(requiredFeatures), info: { vendor: info.vendor, architecture: info.architecture, device: info.device, description: info.description },
+  const gpu = { adapter, device, witness, context: null, format, errors, checks: [], features: new Set(requiredFeatures), info: { vendor: info.vendor, architecture: info.architecture, device: info.device, description: info.description },
     attach(cv, composite = false) {
       const context = cv.getContext("webgpu");
       if (!context) throw new Error("the canvas has no WebGPU context (it already has another)");
@@ -36,6 +37,56 @@ export async function initGPU(canvas = null) {
     } };
   if (canvas) gpu.attach(canvas);
   return gpu;
+}
+
+/**
+ * Whether the work the page submits is done. A browser may throw a command buffer away without an error: WebKit calls the
+ * device lost for most failures, but not when the driver discarded the work because the chip was reset or because the app was in
+ * the background (Source/WebGPU/WebGPU/Queue.mm, the completed handler, read 31 December 2026), and reports it as done. What
+ * was drawn once and thrown away stays empty for good: on an iPhone that day the light's tables, and a black world.
+ *
+ * So every command buffer also adds one to a number on the chip, and `look` (every 30 frames, renderer.js) compares it with how many were
+ * sent. A frame that went missing is drawn again anyway. Work that is done once (any command buffer not labelled "frame", any
+ * texture written) is not: "sim:gpudropped" then says so, and the page starts its graphics again (again.js).
+ */
+export function createWitness(device, errors = []) {
+  const { STORAGE, COPY_SRC, COPY_DST, MAP_READ } = GPUBufferUsage, queue = device.queue, frames = new WeakSet();
+  const count = device.createBuffer({ label: "witness", size: 4, usage: STORAGE | COPY_SRC }), out = device.createBuffer({ label: "witness", size: 4, usage: COPY_DST | MAP_READ });
+  const pipe = device.createComputePipeline({ label: "witness", layout: "auto", compute: { entryPoint: "cs", module: device.createShaderModule({ label: "witness",
+    code: "@group(0) @binding(0) var<storage, read_write> n: atomic<u32>; @compute @workgroup_size(1) fn cs() { atomicAdd(&n, 1u); }" }) } });
+  const group = device.createBindGroup({ layout: pipe.getBindGroupLayout(0), entries: [{ binding: 0, resource: { buffer: count } }] });
+  const encoder = device.createCommandEncoder.bind(device), submit = queue.submit.bind(queue), write = queue.writeTexture.bind(queue), copy = queue.copyExternalImageToTexture.bind(queue);
+  let sent = 0, gone = 0, seen = false, busy = false, once = 0;   // once: the last command buffer sent when something was drawn or written that is not drawn again
+  device.createCommandEncoder = (desc) => {
+    const enc = encoder(desc), finish = enc.finish.bind(enc);
+    enc.finish = (d) => {
+      const p = enc.beginComputePass(); p.setPipeline(pipe); p.setBindGroup(0, group); p.dispatchWorkgroups(1); p.end();
+      const buffer = finish(d); if (desc?.label === "frame") frames.add(buffer); return buffer;
+    };
+    return enc;
+  };
+  queue.submit = (buffers) => { for (const b of buffers) { sent++; if (!frames.has(b)) once = sent; } return submit(buffers); };
+  queue.writeTexture = (...a) => { once = sent + 1; return write(...a); };
+  queue.copyExternalImageToTexture = (...a) => { once = sent + 1; return copy(...a); };
+  let clear = 0;   // every command buffer up to this one is known to have been done, or to have been a frame's
+  return {
+    /** Read the number and compare. Says what it found: { missing, once }, or null when there is nothing to say. */
+    async look() {
+      if (busy || errors.length) return null;
+      busy = true;
+      try {
+        const enc = encoder(), upTo = sent; enc.copyBufferToBuffer(count, 0, out, 0, 4); submit([enc.finish()]);
+        await out.mapAsync(MAP_READ); const n = new Uint32Array(out.getMappedRange())[0]; out.unmap();
+        seen ||= n > 0;
+        const missing = seen ? upTo - n - gone : 0;   // a device that never counts (a test's) can't be held to it
+        if (missing <= 0) { clear = upTo; return null; }
+        gone += missing;
+        const lost = { missing, sent: upTo, once: once > clear }; clear = upTo;
+        if (lost.once) globalThis.dispatchEvent?.(new CustomEvent("sim:gpudropped", { detail: `${missing} of ${upTo}` }));
+        return lost;
+      } catch { return null; } finally { busy = false; }
+    },
+  };
 }
 
 /**
