@@ -22,16 +22,19 @@ def go(name, opener, query, wait=110):
     t = time.time()
     while name not in done and time.time() - t < wait: time.sleep(1)
 NOON = "t=2026-06-21T16:00:00Z"; mac = lambda u: sh("open", "-a", "Safari", u)
-which = sys.argv[1]
+which = sys.argv[1]; KEY = "WebKitAllowWebGPUOnVMs"   # WebKit's own switch (HardwareCapabilities.mm): without it a virtual machine gets no adapter
+def allow(*pre):
+    for dom in ("-g", "com.apple.WebKit.GPU", "com.apple.Safari", "com.apple.mobilesafari", "com.apple.WebKit.WebContent"): r = sh(*pre, "defaults", "write", dom, KEY, "-bool", "YES"); print("allow", dom, r.returncode, r.stderr[:200])
 if which == "mac":
     print(sh("defaults", "read", "/Applications/Safari.app/Contents/Info", "CFBundleShortVersionString").stdout.strip(), sh("sw_vers").stdout.replace("\n", " "))
-    go("mac-phone", mac, "mode=flight&fit=phone&" + NOON); go("mac-full", mac, "mode=flight&" + NOON)
+    allow(); go("mac-phone", mac, "mode=flight&fit=phone&" + NOON); go("mac-full", mac, "mode=flight&" + NOON)
 else:
     devs = json.loads(sh("xcrun", "simctl", "list", "devices", "available", "-j").stdout)["devices"]
     pick = [(rt, d) for rt, ds in sorted(devs.items()) if "iOS" in rt for d in ds if d["name"].startswith("iPhone") and "Pro" in d["name"]]
     rt, d = pick[-1]; print(rt, d["name"], d["udid"], flush=True); u = d["udid"]
     print(sh("xcrun", "simctl", "bootstatus", u, "-b").stdout[-200:], flush=True)
+    allow("xcrun", "simctl", "spawn", u)
     phone = lambda x: sh("xcrun", "simctl", "openurl", u, x)
-    go("sim-warm", phone, "mode=orbit", 60); go("sim-phone", phone, "mode=flight&" + NOON, 150)
+    go("sim-phone", phone, "mode=flight&" + NOON, 150); go("sim-dusk", phone, "mode=flight&t=2026-12-31T21:58:00Z", 110)
     sh("xcrun", "simctl", "io", u, "screenshot", "/tmp/s.png"); sh("sips", "-Z", "500", "-s", "format", "jpeg", "-s", "formatOptions", "40", "/tmp/s.png", "--out", "/tmp/s.jpg")
     import base64; print("@screen", base64.b64encode(open("/tmp/s.jpg", "rb").read()).decode() if os.path.exists("/tmp/s.jpg") else "none")

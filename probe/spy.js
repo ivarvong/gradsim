@@ -40,6 +40,7 @@
       o.picture = await Promise.race([picture(), new Promise((r) => setTimeout(r, 4000, "no frame"))]);
     }
     await post("look", o); if (n < 9) setTimeout(look, 6000); else post("done", "");
+    if (document.getElementById("unsupported")?.innerText && !S.devices.length) { n = 9; post("done", "turned away"); }
   };
   setTimeout(look, 6000);
 })();
