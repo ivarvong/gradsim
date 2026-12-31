@@ -46,6 +46,15 @@ test("lost in the background: started again when it is looked at, and held again
   assert.equal(store.getItem(SMALLER_KEY), null);
 });
 
+test("refused in the background and noticed on coming back: the same size again, and held against nobody", () => {
+  const store = memory();
+  for (let k = 0; k < 4; k++) {
+    const p = page(store, { at: k * MIN }); p.doc.dispatchEvent(new Event("visibilitychange")); p.fire("sim:gpudropped");
+    assert.deepEqual(p.log, ["save", "reload"]);
+  }
+  assert.equal(store.getItem(SMALLER_KEY), null);
+});
+
 test("without storage it does not go round for ever", () => {
   const p = page({ getItem() { throw new Error("no"); }, setItem() { throw new Error("no"); } }); p.fire("sim:gpulost");
   assert.deepEqual(p.log, ["save", GAVE_UP]);
@@ -53,30 +62,32 @@ test("without storage it does not go round for ever", () => {
 });
 
 /** A chip that does what it is sent, but for the submissions `drop` names (from 1), and says nothing about it. */
-function chip(drop) {
+function chip(drop, errors) {
   Object.assign(globalThis, { GPUBufferUsage: { STORAGE: 1, COPY_SRC: 2, COPY_DST: 4, MAP_READ: 8 } });
   const events = []; globalThis.dispatchEvent = (e) => events.push(`${e.type} ${e.detail}`);
-  let n = 0, k = 0;
-  const device = { createBuffer: () => ({ data: new Uint32Array(1), async mapAsync() {}, getMappedRange() { return this.data.buffer.slice(0); }, unmap() {} }),
-    createShaderModule: () => ({}), createComputePipeline: () => ({ getBindGroupLayout: () => ({}) }), createBindGroup: () => ({}),
-    createCommandEncoder() { const does = []; return { beginComputePass: () => ({ setPipeline() {}, setBindGroup() {}, dispatchWorkgroups: () => does.push(() => { n++; }), end() {} }), copyBufferToBuffer: (a, _, b) => does.push(() => { b.data[0] = n; }), finish: () => does }; },
+  const n = [0, 0]; let k = 0;
+  const device = { createBuffer: () => ({ data: new Uint32Array(2), async mapAsync() {}, getMappedRange() { return this.data.buffer.slice(0); }, unmap() {} }),
+    createShaderModule: () => ({}), createComputePipeline: (d) => ({ entry: d.compute.entryPoint, getBindGroupLayout: () => ({}) }), createBindGroup: () => ({}),
+    createCommandEncoder() { const does = []; return { beginComputePass() { let which; return { setPipeline(p) { which = p.entry === "once" ? 1 : 0; }, setBindGroup() {}, dispatchWorkgroups: () => does.push(() => { n[which]++; }), end() {} }; }, copyBufferToBuffer: (a, _, b) => does.push(() => { b.data.set(n); }), finish: () => does }; },
     queue: { submit(list) { k++; if (!drop.has(k)) for (const does of list) for (const f of does) f(); }, writeTexture() {}, copyExternalImageToTexture() {} } };
-  const witness = createWitness(device), send = (label) => device.queue.submit([device.createCommandEncoder(label && { label }).finish()]);
+  const witness = createWitness(device, errors), send = (label) => device.queue.submit([device.createCommandEncoder(label && { label }).finish()]);
   return { events, witness, send, device };
 }
 
 test("work done once and thrown away is noticed; a thrown away frame is drawn again anyway", async () => {
   const a = chip(new Set([2])); a.send("frame"); a.send(); a.send("frame");
-  assert.deepEqual(await a.witness.look(), { missing: 1, sent: 3, once: true }); assert.deepEqual(a.events, ["sim:gpudropped 1 of 3"]);
+  assert.deepEqual(await a.witness.look(), { frames: 0, once: 1, written: false }); assert.deepEqual(a.events, ["sim:gpudropped 1 of 1 done once, 0 of 2 frames"]);
   assert.equal(await a.witness.look(), null, "said once");
   const b = chip(new Set([4])); b.send(); b.send("frame"); assert.equal(await b.witness.look(), null);   // (the look is the third)
-  b.send("frame"); b.send("frame"); assert.equal((await b.witness.look()).once, false); assert.deepEqual(b.events, []);
-  b.device.queue.writeTexture(); const c = chip(new Set([3])); c.send("frame"); assert.equal(await c.witness.look(), null);
-  c.device.queue.writeTexture(); c.send("frame"); c.send("frame"); assert.equal((await c.witness.look()).once, true, "a picture on its way to the chip");
+  b.send("frame"); b.send(); assert.equal((await b.witness.look()).frames, 1); assert.deepEqual(b.events, [], "a frame, beside work that was done");
+  const c = chip(new Set([3])); c.send("frame"); assert.equal(await c.witness.look(), null);
+  c.device.queue.writeTexture(); c.send("frame"); assert.equal((await c.witness.look()).written, true); assert.equal(c.events.length, 1, "a picture on its way to the chip");
 });
 
 test("a sound chip is never accused", async () => {
   const a = chip(new Set());
   for (let k = 0; k < 90; k++) { a.send(k % 3 ? "frame" : undefined); if (k % 7 === 0) assert.equal(await a.witness.look(), null); }
   assert.deepEqual(a.events, []);
+  const errors = [], b = chip(new Set([1]), errors); b.send(); b.send(); errors.push("a refused command buffer"); assert.equal(await b.witness.look(), null, "an error of ours is told as one");
+  assert.deepEqual(b.events, []);
 });
