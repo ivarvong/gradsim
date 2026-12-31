@@ -12,6 +12,9 @@ class H(http.server.SimpleHTTPRequestHandler):
         if s.path.split("?")[0] == "/lab/hero/fit.js":
             t = open(WEB + "/lab/hero/fit.js").read()
             if FORCE["phone"]: t = t.replace("const own = fitName(here());", 'const own = "phone";')
+            for x, y in FORCE.get("swap", {}).items():
+                if x not in t: print("no such size", x)
+                t = t.replace(x, y, 1)
             t = t.encode(); s.send_response(200); s.send_header("content-type", "text/javascript"); s.send_header("cache-control", "no-store"); s.send_header("content-length", str(len(t))); s.end_headers(); s.wfile.write(t); return
         super().do_GET()
     def do_POST(s):
@@ -48,12 +51,16 @@ if which != "sim":
     print(sh("defaults", "read", "/Applications/Safari.app/Contents/Info", "CFBundleShortVersionString").stdout.strip(), sh("sw_vers").stdout.replace("\n", " "))
     allow(); got = {}
     print(sh("sysctl", "hw.memsize", "iogpu.wired_limit_mb").stdout, sh("bash", "-c", "system_profiler SPDisplaysDataType | head -20").stdout)
-    for name, q in ([("phone-b0", ""), ("phone-b700", "ballast=700&"), ("phone-b1200", "ballast=1200&"), ("phone-b1700", "ballast=1700&"), ("phone-b2300", "ballast=2300&")]):
-        go(name, mac, "mode=flight&" + q + NOON); sh("osascript", "-e", 'quit app "Safari"'); time.sleep(3)
+    SETS = {"a": [("control", "", {}), ("no-aircraft", "skip=^(aircraft|fs|toolbar)&", {}), ("no-gbuffer", "skip=^aircraft2$&", {})],
+            "b": [("no-acshadow", "skip=^aircraft2 shadow$&", {}), ("no-forward", "skip=^(fs|aircraft lamps|aircraft spot|toolbar)&", {}), ("sr71", "vehicle=sr71&", {})],
+            "c": [("airframe-half", "", {"airframe: 1,": "airframe: 0.5,"}), ("art-small", "", {"art: 1, ": "art: 0.4,", "registration: 4096": "registration: 1024"}), ("water-half", "", {"water: 4096": "water: 2048", "far: 1,": "far: 2,"})],
+            "d": [("shadow-small", "", {"shadow: 2048": "shadow: 1280"}), ("no-shadows", "skip=shadow&", {}), ("photo-small", "", {"photo: 320, materials: 224": "photo: 144, materials: 128", "voxels: 96": "voxels: 64"})]}
+    for name, q, sw in SETS[which[-1]] * 2:
+        FORCE["swap"] = sw; done.pop(name, None); go(name, mac, "mode=flight&" + q + NOON, 45); sh("osascript", "-e", 'quit app "Safari"'); time.sleep(3)
     print("reports", sh("bash", "-c", "ls -t ~/Library/Logs/DiagnosticReports /Library/Logs/DiagnosticReports | head -20").stdout)
-    print(sh("bash", "-c", "for f in $(ls -t ~/Library/Logs/DiagnosticReports/*WebKit.GPU*.ips 2>/dev/null | head -2); do echo \"ips $f\"; python3 -c 'import json,sys; t=open(sys.argv[1]).read().split(chr(10),1)[1]; d=json.loads(t); print(\"ips\", d.get(\"exception\"), d.get(\"termination\"), d.get(\"asi\")); th=[x for x in d[\"threads\"] if x.get(\"triggered\")][0]; im=d[\"usedImages\"]; print(\"ips\", th.get(\"queue\"), [ (im[f[\"imageIndex\"]].get(\"name\"), f.get(\"symbol\")) for f in th[\"frames\"][:14]])' $f; done").stdout[-6000:])
+    print(sh("bash", "-c", "for f in $(ls -t ~/Library/Logs/DiagnosticReports/*WebKit.GPU*.ips 2>/dev/null | head -1); do echo \"ips $f\"; python3 -c 'import json,sys; t=open(sys.argv[1]).read().split(chr(10),1)[1]; d=json.loads(t); print(\"ips\", d.get(\"exception\"), d.get(\"termination\"), d.get(\"asi\")); th=[x for x in d[\"threads\"] if x.get(\"triggered\")][0]; im=d[\"usedImages\"]; print(\"ips\", th.get(\"queue\"), [ (im[f[\"imageIndex\"]].get(\"name\"), f.get(\"symbol\")) for f in th[\"frames\"][:14]])' $f; done").stdout[-6000:])
     for q in ('process CONTAINS "WebKit.GPU" AND (eventMessage CONTAINS[c] "command buffer" OR eventMessage CONTAINS[c] "fatal" OR eventMessage CONTAINS[c] "WebGPU" OR eventMessage CONTAINS "Execution of")', 'eventMessage CONTAINS "GPURestart" OR eventMessage CONTAINS "IOGPU"'):
-        print("\n".join("log " + l[:420] for l in sh("log", "show", "--last", "12m", "--style", "compact", "--predicate", q).stdout.splitlines()[:45]))
+        print("\n".join("log " + l[:420] for l in sh("log", "show", "--last", "12m", "--style", "compact", "--predicate", q).stdout.splitlines()[:4]))
 else:
     print(sh("bash", "-c", "ls -d /Applications/Xcode*; xcrun simctl list runtimes").stdout)
     devs = json.loads(sh("xcrun", "simctl", "list", "devices", "available", "-j").stdout)["devices"]

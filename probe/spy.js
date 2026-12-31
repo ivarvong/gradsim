@@ -1,7 +1,7 @@
 // Runs before the page's own scripts: keeps what WebKit says, and sends it with pictures to the server that served it.
 (() => {
   const RUN = new URLSearchParams(location.search).get("run") ?? sessionStorage.probeRun; sessionStorage.probeRun = RUN;
-  { const u = new URL(location.href); if (u.searchParams.has("run")) { const d = Number(u.searchParams.get("dpr")); if (d) Object.defineProperty(window, "devicePixelRatio", { get: () => d }); u.searchParams.delete("dpr"); window.__ballast = Number(u.searchParams.get("ballast")) || Number(sessionStorage.ballast) || 0; sessionStorage.ballast = window.__ballast; u.searchParams.delete("ballast"); u.searchParams.delete("run"); history.replaceState(null, "", u.search.replace(/%3A/g, ":") || "/"); } }
+  { const u = new URL(location.href); if (u.searchParams.has("run")) { const d = Number(u.searchParams.get("dpr")); if (d) Object.defineProperty(window, "devicePixelRatio", { get: () => d }); u.searchParams.delete("dpr"); window.__ballast = Number(u.searchParams.get("ballast")) || Number(sessionStorage.ballast) || 0; sessionStorage.ballast = window.__ballast; u.searchParams.delete("ballast"); window.__skip = u.searchParams.get("skip") ?? sessionStorage.skip ?? ""; sessionStorage.skip = window.__skip; u.searchParams.delete("skip"); u.searchParams.delete("run"); history.replaceState(null, "", u.search.replace(/%3A/g, ":") || "/"); } }
   const L = [], T0 = performance.now(), at = () => ((performance.now() - T0) / 1000).toFixed(1), post = (k, d) => fetch("/report", { method: "POST", body: JSON.stringify({ k, at: at(), run: RUN, d }) }).catch(() => {});
   const S = window.__spy = { textures: [], pipes: [], devices: [] };
   for (const n of ["error", "warn"]) { const o = console[n].bind(console); console[n] = (...a) => { o(...a); post("console." + n, a.map(String).join(" ").slice(0, 900)); }; }
@@ -28,6 +28,12 @@
   for (const k of ["beginRenderPass", "beginComputePass"]) P(GPUCommandEncoder, k, (w) => function (d) { const p = w.call(this, d); inside.set(p, inside.get(this)); return p; });
   for (const c of [GPURenderPassEncoder, GPUComputePassEncoder]) P(c, "setPipeline", (w) => function (p) { const l = inside.get(this), n = names.get(p) ?? "?"; if (l && !l.includes(n)) l.push(n); return w.call(this, p); });
   P(GPUCommandEncoder, "finish", (w) => function (d) { const b = w.call(this, d); inside.set(b, inside.get(this)); return b; });
+  // Leave out what is drawn or worked out by pipelines whose name matches (to find which one it is).
+  const SK = window.__skip ? new RegExp(window.__skip) : null;
+  if (SK) { const cur = new WeakMap();
+    for (const c of [GPURenderPassEncoder, GPUComputePassEncoder]) P(c, "setPipeline", (w) => function (p) { cur.set(this, SK.test(names.get(p) ?? "?")); return w.call(this, p); });
+    for (const k of ["draw", "drawIndexed", "drawIndirect", "drawIndexedIndirect"]) P(GPURenderPassEncoder, k, (w) => function (...a) { if (!cur.get(this)) return w.apply(this, a); });
+    for (const k of ["dispatchWorkgroups", "dispatchWorkgroupsIndirect"]) P(GPUComputePassEncoder, k, (w) => function (...a) { if (!cur.get(this)) return w.apply(this, a); }); }
   let up = 0, last = 0, flying = 0; S.jobs = []; S.up = 0;
   const size = (v) => v.byteLength ?? 0;
   P(GPUQueue, "writeTexture", (w) => function (t, v, l, e) { up += size(v); return w.call(this, t, v, l, e); });
