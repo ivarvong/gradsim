@@ -52,11 +52,11 @@ if which != "sim":
     allow(); got = {}
     print(sh("sysctl", "hw.memsize", "iogpu.wired_limit_mb").stdout, sh("bash", "-c", "system_profiler SPDisplaysDataType | head -20").stdout)
     F = {"cloudMap: [1024, 1024, 512]": "cloudMap: [512, 512, 256]", "cloudShadow: 1024": "cloudShadow: 512"}
-    SETS = {"a": [("no-weather", "skip=^cloud (weather|tops)&", {}), ("no-tops", "skip=^cloud tops&", {}), ("no-noise", "skip=^cloud noise&", {})],
-            "b": [("cloudmap-small", "", F), ("phone-cloudmap-full", "", {b: a for a, b in F.items()}), ("far-shadow-off", "skip=^far shadow&", {})],
-            "c": [("half-scale", "", {"scale: null,": "scale: 0.5,"}), ("no-blur", "", {"motionBlur: true": "motionBlur: false"}), ("trees-small", "", {"trees: { levels: 1, reach: 1, under: 1, lists: 1 }": "trees: { levels: 0.6, reach: 0.75, under: 0.67, lists: 0.5 }"})],
-            "d": [("maps-small", "", {"skyVisibility: 2048": "skyVisibility: 1024", "canopyMask: 4,": "canopyMask: 8,", "vegmap: 1,": "vegmap: 2,", "paint: 0.25": "paint: 0.5"}), ("workers-3", "", {"workers: 4": "workers: 3"}), ("no-frame", "skip=^(gbuffer|terrain|lighting|cloud march|taa|bloom)&", {})]}
-    for name, q, sw in SETS[which[-1]] * 2:
+    P = {"cloudMap: [512, 512, 256]": "cloudMap: [1024, 1024, 512]", "cloudShadow: 512": "cloudShadow: 1024"}
+    SETS = {"a": [("warm", "", {}), ("full", "", {})], "b": [("warm", "", {}), ("phone-cloudmap-full", "", P)],
+            "c": [("warm", "", {}), ("full", "", {})], "d": [("warm", "", {}), ("phone", "", {})]}
+    SETS = {k: v[:1] + v[1:] * 2 for k, v in SETS.items()}
+    for name, q, sw in SETS[which[-1]]:
         FORCE["swap"] = sw; done.pop(name, None); go(name, mac, "mode=flight&" + q + NOON, 45); sh("osascript", "-e", 'quit app "Safari"'); time.sleep(3)
     print("reports", sh("bash", "-c", "ls -t ~/Library/Logs/DiagnosticReports /Library/Logs/DiagnosticReports | head -20").stdout)
     print(sh("bash", "-c", "for f in $(ls -t ~/Library/Logs/DiagnosticReports/*WebKit.GPU*.ips 2>/dev/null | head -1); do echo \"ips $f\"; python3 -c 'import json,sys; t=open(sys.argv[1]).read().split(chr(10),1)[1]; d=json.loads(t); print(\"ips\", d.get(\"exception\"), d.get(\"termination\"), d.get(\"asi\")); th=[x for x in d[\"threads\"] if x.get(\"triggered\")][0]; im=d[\"usedImages\"]; print(\"ips\", th.get(\"queue\"), [ (im[f[\"imageIndex\"]].get(\"name\"), f.get(\"symbol\")) for f in th[\"frames\"][:14]])' $f; done").stdout[-6000:])

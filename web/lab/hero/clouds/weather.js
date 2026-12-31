@@ -385,6 +385,14 @@ export function weatherScroll(n, dx, dz) {
   return { src: [x + dx, z + dz], dst: [x, z], size: [w, h], strips };
 }
 
+/** A whole map of n texels a side, level k, cut into bands [x, y, w, h] of about BAND looks at the sky each (level k averages (k + 1)^2 and one more). Pure. */
+export const BAND = 400000;
+export function mapBands(n, k) {
+  const looks = n * (k === 0 ? 1 : (k + 1) ** 2 + 1), rows = Math.max(1, Math.floor(BAND / looks)), out = [];
+  for (let y = 0; y < n; y += rows) out.push([0, y, n, Math.min(rows, n - y)]);
+  return out;
+}
+
 /** The clipmap. update(camAdvXZ, altitude, state) redraws what moved; rects() gives each level's x0, z0, 1/extent. */
 export async function createWeatherMap(gpu) {
   const { device } = gpu;
@@ -446,24 +454,31 @@ export async function createWeatherMap(gpu) {
         key[k] = stateKey; redraws++;
         device.queue.writeBuffer(bufs[k], 0, new Float32Array([rect[k][0], rect[k][1], texel, k === 0 ? 1 : k === 1 ? 2 : 3,
           s.cover, s.growth, s.towers, s.deck, shell, s.seed, s.variability, 0, wd[0], wd[1], s.cluster ?? 0, 0, ...th.d, ...th.e]));
-        enc ??= device.createCommandEncoder();
-        if (move) scroll(enc, k, move);
         const targets = [layerViews[k], ...instViews.map(views => views[k])];
         const w = prof?.writes("weather" + k);   // one clock over the map and its tops
-        const pass = enc.beginRenderPass({ label: "weather " + k, timestampWrites: w && { querySet: w.querySet, beginningOfPassWriteIndex: w.beginningOfPassWriteIndex },
-          colorAttachments: targets.map(view => ({ view, loadOp: move ? "load" : "clear", storeOp: "store" })) });
-        pass.setViewport(0, 0, n, n, 0, 1);
-        pass.setPipeline(pipe); pass.setBindGroup(0, groups[k]);
-        for (const strip of move?.strips ?? [[0, 0, n, n]]) {
-          pass.setScissorRect(...strip);
-          pass.draw(3);
-        }
-        pass.end();
-        const cp = enc.beginComputePass({ label: "cloud tops", timestampWrites: w && { querySet: w.querySet, endOfPassWriteIndex: w.endOfPassWriteIndex } });
-        topsPipes.forEach((p, m) => { cp.setPipeline(p); cp.setBindGroup(0, topsGroups[m][k]); const g = Math.ceil(N / 16 / 8 ** m / 8); cp.dispatchWorkgroups(g, g); });
-        cp.end();
-        // A whole map is the work of many frames: each goes to the chip on its own, so that others get their turn between them.
-        if (!move) { device.queue.submit([enc.finish()]); enc = null; }
+        // A whole map is the work of many frames (each texel looks at 100 cells, some of them ten times over): it goes to the
+        // chip a band at a time, each on its own. As one job it ended the graphics in Safari on a slow chip (docs/lost-graphics.md).
+        const bands = move ? [move.strips] : mapBands(n, k).map((b) => [b]);
+        bands.forEach((strips, i) => {
+          const last = i === bands.length - 1;
+          enc ??= device.createCommandEncoder();
+          if (move) scroll(enc, k, move);
+          const pass = enc.beginRenderPass({ label: "weather " + k, timestampWrites: w && i === 0 ? { querySet: w.querySet, beginningOfPassWriteIndex: w.beginningOfPassWriteIndex } : undefined,
+            colorAttachments: targets.map(view => ({ view, loadOp: move || i ? "load" : "clear", storeOp: "store" })) });
+          pass.setViewport(0, 0, n, n, 0, 1);
+          pass.setPipeline(pipe); pass.setBindGroup(0, groups[k]);
+          for (const strip of strips) {
+            pass.setScissorRect(...strip);
+            pass.draw(3);
+          }
+          pass.end();
+          if (last) {
+            const cp = enc.beginComputePass({ label: "cloud tops", timestampWrites: w && { querySet: w.querySet, endOfPassWriteIndex: w.endOfPassWriteIndex } });
+            topsPipes.forEach((p, m) => { cp.setPipeline(p); cp.setBindGroup(0, topsGroups[m][k]); const g = Math.ceil(N / 16 / 8 ** m / 8); cp.dispatchWorkgroups(g, g); });
+            cp.end();
+          }
+          if (!move) { device.queue.submit([enc.finish()]); enc = null; }
+        });
       }
       if (enc) device.queue.submit([enc.finish()]);
     },
