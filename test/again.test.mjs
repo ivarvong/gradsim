@@ -55,6 +55,15 @@ test("refused in the background and noticed on coming back: the same size again,
   assert.equal(store.getItem(SMALLER_KEY), null);
 });
 
+test("a look that goes missing accuses nobody, and the next one still tells", async () => {
+  const a = chip(new Set([3])); a.send(); assert.equal(await a.witness.look(), null); a.send();   // the third is lost: a bake
+  assert.equal((await a.witness.look()).once, 1);
+  const b = chip(new Set([5, 7])); b.send(); b.send("frame"); assert.equal(await b.witness.look(), null); b.send();   // the fifth is the look itself
+  assert.equal(await b.witness.look(), null); assert.deepEqual(b.events, [], "old numbers, and everything was done");
+  b.device.queue.writeTexture(); b.send(); assert.equal(await b.witness.look(), null, "its own look lost again");
+  assert.equal(await b.witness.look(), null); assert.deepEqual(b.events, []);
+});
+
 test("without storage it does not go round for ever", () => {
   const p = page({ getItem() { throw new Error("no"); }, setItem() { throw new Error("no"); } }); p.fire("sim:gpulost");
   assert.deepEqual(p.log, ["save", GAVE_UP]);
@@ -65,10 +74,10 @@ test("without storage it does not go round for ever", () => {
 function chip(drop, errors) {
   Object.assign(globalThis, { GPUBufferUsage: { STORAGE: 1, COPY_SRC: 2, COPY_DST: 4, MAP_READ: 8 } });
   const events = []; globalThis.dispatchEvent = (e) => events.push(`${e.type} ${e.detail}`);
-  const n = [0, 0]; let k = 0;
-  const device = { createBuffer: () => ({ data: new Uint32Array(2), async mapAsync() {}, getMappedRange() { return this.data.buffer.slice(0); }, unmap() {} }),
+  const n = [0, 0, 0], which = ["frame", "once", "look"]; let k = 0;
+  const device = { createBuffer: () => ({ data: new Uint32Array(3), async mapAsync() {}, getMappedRange() { return this.data.buffer.slice(0); }, unmap() {} }),
     createShaderModule: () => ({}), createComputePipeline: (d) => ({ entry: d.compute.entryPoint, getBindGroupLayout: () => ({}) }), createBindGroup: () => ({}),
-    createCommandEncoder() { const does = []; return { beginComputePass() { let which; return { setPipeline(p) { which = p.entry === "once" ? 1 : 0; }, setBindGroup() {}, dispatchWorkgroups: () => does.push(() => { n[which]++; }), end() {} }; }, copyBufferToBuffer: (a, _, b) => does.push(() => { b.data.set(n); }), finish: () => does }; },
+    createCommandEncoder() { const does = []; return { beginComputePass() { let at; return { setPipeline(p) { at = which.indexOf(p.entry); }, setBindGroup() {}, dispatchWorkgroups: () => does.push(() => { n[at]++; }), end() {} }; }, copyBufferToBuffer: (a, _, b) => does.push(() => { b.data.set(n); }), finish: () => does }; },
     queue: { submit(list) { k++; if (!drop.has(k)) for (const does of list) for (const f of does) f(); }, writeTexture() {}, copyExternalImageToTexture() {} } };
   const witness = createWitness(device, errors), send = (label) => device.queue.submit([device.createCommandEncoder(label && { label }).finish()]);
   return { events, witness, send, device };
