@@ -360,8 +360,9 @@ export function createPrograms({ airspace, aircraft = null, schema, vehicle = nu
 const word = (v) => (Object.is(v, -0) ? "-0" : String(v));
 const BLOCK = 256, base64 = (bytes) => { let s = ""; for (let k = 0; k < bytes.length; k += 8192) s += String.fromCharCode(...bytes.subarray(k, k + 8192)); return btoa(s); };
 function pack(buffer) {
-  const all = new Uint8Array(buffer), at = [], kept = [];
-  for (let k = 0; k < all.length; k += BLOCK) { const b = all.subarray(k, k + BLOCK); if (b.some((v) => v !== 0)) { at.push(k / BLOCK); kept.push(b); } }
+  const all = new Uint8Array(buffer), words = new Uint32Array(buffer), at = [], kept = [], n = BLOCK / 4;
+  // By words, in one loop: a flight is kept every few seconds (flight-page.js keepFlight), and a call a byte was 8 ms of a frame.
+  for (let k = 0, block = 0; k < words.length; block++) { const end = k + n; while (k < end && words[k] === 0) k++; if (k < end) { at.push(block); kept.push(all.subarray(block * BLOCK, (block + 1) * BLOCK)); k = end; } }
   const bytes = new Uint8Array(kept.length * BLOCK);
   kept.forEach((b, k) => bytes.set(b, k * BLOCK));
   return { pages: all.length / 65536, at, bytes: base64(bytes) };
