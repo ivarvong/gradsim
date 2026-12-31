@@ -23,7 +23,7 @@ export { DEFAULT_TEXT, radioText, radioWindows, radioFurniture } from "../../../
 
 const RAD = Math.PI / 180, TAU = 2 * Math.PI;
 const FONT = "'Helvetica Neue', Helvetica, Arial, sans-serif";
-export const INK = "#e8e5db", FACE_BLACK = "#0a0a0b", OVERLAY = "#252629", GREEN = "#1d9a3a", YELLOW = "#e3b512", RED = "#c8161d", LIT = "#ff892e", SKY = "#4a7384", EARTH = "#33281e", CARD = "#cfc9b4";
+export const INK = "#e8e5db", FACE_BLACK = "#0a0a0b", OVERLAY = "#252629", GREEN = "#1d9a3a", YELLOW = "#e3b512", RED = "#c8161d", LIT = "#ff892e", SKY = "#4a7384", EARTH = "#33281e", CARD = "#c4b892";
 /** A dial's tools: unit radius R about the cell's centre; clock angles in degrees; y up. */
 function dial(c, w) {
   const R = w / 2 * FACE_MARGIN;
@@ -246,6 +246,28 @@ const DRAW = {
     // (scratches, and the black rubbed through at the lower right)
     c.strokeStyle = "rgba(90,88,80,0.35)"; c.lineWidth = R * 0.012; for (let k = 0; k < 9; k++) { const a = 2.4 * k, x = R * 0.5 * Math.cos(a * 1.7), y = R * 0.5 * Math.sin(a); c.beginPath(); c.moveTo(x, y); c.lineTo(x + R * 0.22 * Math.cos(a * 3), y + R * 0.16 * Math.sin(a * 3)); c.stroke(); }
   },
+  paper(c, w, h) {
+    // A page of a checklist: a heading, short lines in pairs, a box, a coffee ring's arc. Words too small to read from a seat, so bars of a word's length.
+    c.fillStyle = "#b9b29c"; c.fillRect(-w / 2, -h / 2, w, h); c.fillStyle = "#5d5a50"; c.fillRect(-w * 0.44, -h * 0.44, w * 0.42, h * 0.045); c.fillRect(w * 0.20, -h * 0.44, w * 0.22, h * 0.03);
+    c.fillStyle = "#858071"; let r = 5; const next = () => (r = (r * 73 + 41) % 199) / 199;
+    for (let j = 0; j < 24; j++) { const y = -h * 0.36 + j * h * 0.034; if (j % 6 === 5) { c.fillStyle = "#55524a"; c.fillRect(-w * 0.44, y, w * (0.18 + 0.12 * next()), h * 0.019); c.fillStyle = "#858071"; continue; }
+      for (let x = -0.44; x < -0.05 - 0.12 * next();) { const l = 0.03 + 0.07 * next(); c.fillRect(x * w, y, l * w, h * 0.012); x += l + 0.014; } c.fillRect(w * 0.20, y, w * (0.06 + 0.16 * next()), h * 0.012); }
+    c.strokeStyle = "#8d3a30"; c.lineWidth = h * 0.012; c.strokeRect(-w * 0.45, h * 0.26, w * 0.88, h * 0.18);
+    c.strokeStyle = "rgba(120,86,48,0.35)"; c.lineWidth = h * 0.02; c.beginPath(); c.arc(w * 0.28, h * 0.10, h * 0.24, 0.4, 5.1); c.stroke();
+    c.strokeStyle = "rgba(255,255,255,0.4)"; c.lineWidth = h * 0.01; c.beginPath(); c.moveTo(w * 0.05, -h / 2); c.lineTo(w * 0.052, h / 2); c.stroke();   // its fold
+  },
+  tape(c, w, h, T) {
+    // Embossed label tape: the letters are the tape itself, stretched white, each struck a little differently; the feed's teeth mark the edges.
+    c.fillStyle = "#5c1311"; c.fillRect(-w / 2, -h / 2, w, h); c.fillStyle = "#7a231e"; c.fillRect(-w / 2, -h / 2, w, h * 0.07); c.fillStyle = "#3c0a09"; c.fillRect(-w / 2, h * 0.42, w, h * 0.08);
+    const t = [...T.registration]; t.forEach((ch, k) => { const x = (k - (t.length - 1) / 2) * w * 0.135, y = h * (0.03 + 0.03 * Math.sin(k * 2.7)); lines(c, ch, x + h * 0.02, y + h * 0.03, h * 0.66, "#4a0b09", "center", 700); lines(c, ch, x, y, h * 0.66, ["#ddd3c8", "#c9b4a9", "#e2dad0"][k % 3], "center", 500); });
+    c.strokeStyle = "rgba(220,205,195,0.35)"; c.lineWidth = h * 0.03; c.beginPath(); c.moveTo(w * 0.40, -h * 0.4); c.lineTo(w * 0.47, h * 0.42); c.stroke();
+  },
+  notice(c, w, h) {
+    // An owner's notice, typed, under clear film that has gone brown from its edges inward. (The words and the speed are the placard's: c172 POH section 2.)
+    c.fillStyle = "#c9b988"; c.fillRect(-w / 2, -h / 2, w, h); c.fillStyle = "#d8cfae"; c.beginPath(); c.moveTo(-w * 0.47, -h * 0.36); c.lineTo(w * 0.36, -h * 0.40); c.lineTo(w * 0.43, h * 0.22); c.lineTo(w * 0.30, h * 0.40); c.lineTo(-w * 0.48, h * 0.36); c.closePath(); c.fill();
+    c.strokeStyle = "#6e6238"; c.lineWidth = h * 0.035; c.strokeRect(-w * 0.475, -h * 0.37, w * 0.95, h * 0.74);
+    lines(c, "MANEUVER SPEED", -w * 0.13, h * 0.02, h * 0.36, "#393426", "center", 600); lines(c, "99 KIAS", w * 0.32, h * 0.03, h * 0.38, "#443e2c", "center", 600);
+  },
   amps(c, w, h) {
     // Three breaker caps side by side: 5, 10, 15 (white on black, a white ring).
     c.fillStyle = "#0a0a0a"; c.fillRect(-w / 2, -h / 2, w, h);
@@ -260,12 +282,39 @@ const DRAW = {
   },
 };
 
+/**
+ * Forty years on the lower strip, a moulded plastic of its own: scratches a key ring draws round the ignition and the fingers round each knob, corners knocked
+ * to the pale core, a crack run in from a screw, dirt in a line along its top. [BL, WL, inches]: hard lines and chips with corners, nothing cloudy.
+ */
+function wearStrip(c, name, X, Y, q) {
+  const h = (k) => Math.abs(Math.sin(k * 127.1 + 311.7) * 43758.5453) % 1;
+  const chip = (b, w, r, k, color = "#77746b", long = 1.5) => { c.fillStyle = color; c.beginPath(); for (let j = 0; j < 7; j++) { const a = j / 7 * TAU, z = r * (0.45 + 0.55 * h(k * 9 + j)); c.lineTo(X(b + z * long * Math.cos(a)), Y(w + z * Math.sin(a))); } c.closePath(); c.fill(); };
+  const line = (pts, wd, color) => { c.strokeStyle = color; c.lineWidth = wd * q; c.lineJoin = "round"; c.beginPath(); pts.forEach(([b, w], j) => (j ? c.lineTo(X(b), Y(w)) : c.moveTo(X(b), Y(w)))); c.stroke(); };
+  const round = (b, w, r0, r1, n, k) => { for (let j = 0; j < n; j++) { const r = r0 + (r1 - r0) * h(k + j), a = TAU * h(k + j * 3 + 1), l = 0.3 + 0.9 * h(k + j * 5); c.strokeStyle = h(k + j * 7) > 0.6 ? "rgba(150,146,134,0.40)" : "rgba(110,107,99,0.32)"; c.lineWidth = (0.010 + 0.014 * h(k + j * 11)) * q; c.beginPath(); c.arc(X(b + 0.05 * h(j)), Y(w), r * q, a, a + l); c.stroke(); } };
+  if (name === "plateSwitch") {
+    round(IGNITION.bl, IGNITION.wl, 0.58, 1.25, 26, 3); round(PRIMER.bl, PRIMER.wl, 0.34, 0.5, 8, 90);
+    [[IGNITION.bl + 0.42, IGNITION.wl - 0.62, 0.07], [IGNITION.bl - 0.7, IGNITION.wl - 0.2, 0.045], [-19.45, 8.1, 0.10], [-2.95, 4.75, 0.12], [-11.9, 8.22, 0.06], [-6.1, 8.24, 0.07], [-3.4, 7.2, 0.05]].forEach(([b, w, r], k) => chip(b, w, r, k + 5));
+    line([[-19.3, 7.75], [-18.9, 7.42], [-18.84, 7.1], [-18.5, 6.82]], 0.018, "#080808"); line([[-19.29, 7.77], [-18.89, 7.44], [-18.83, 7.12]], 0.008, "rgba(150,146,134,0.6)");
+  } else if (name === "plateEngine") {
+    for (const [k, r] of [["throttle", 0.5], ["mixture", 0.5], ["carbHeat", 0.45]]) round(KNOBS[k][0], KNOBS[k][1], r, r + 0.28, 12, 30 + 7 * r + KNOBS[k][0]);
+    round(DIMMER.bl, DIMMER.wl, 0.38, 0.5, 8, 71);
+    [[8.45, 8.12, 0.09], [1.9, 8.23, 0.06], [4.9, 8.22, 0.05], [KNOBS.mixture[0] + 0.62, KNOBS.mixture[1] - 0.4, 0.06], [KNOBS.throttle[0] - 0.55, KNOBS.throttle[1] + 0.35, 0.05], [8.5, 5.0, 0.08], [-2.6, 6.2, 0.05]].forEach(([b, w, r], k) => chip(b, w, r, k + 25));
+    line([[8.35, 7.85], [7.95, 7.6], [7.88, 7.25], [7.5, 6.98], [7.46, 6.7]], 0.020, "#070707"); line([[8.33, 7.88], [7.93, 7.63], [7.86, 7.28]], 0.009, "rgba(160,156,142,0.6)");
+    line([[2.9, 7.3], [3.6, 7.42], [4.5, 7.40]], 0.010, "rgba(140,136,125,0.5)");
+  } else {
+    for (const [, b, w] of CABIN_KNOBS) round(b, w, 0.42, 0.56, 9, b);
+    for (const [, b, w] of JACKS) round(b, w, 0.29, 0.5, 14, b * 2);
+    [[19.4, 8.0, 0.10], [12.2, 8.22, 0.07], [16.0, 4.75, 0.08]].forEach(([b, w, r], k) => chip(b, w, r, k + 45));
+  }
+  c.fillStyle = "rgba(8,7,6,0.6)"; c.fillRect(X(-19.6), Y(8.28), 45 * q, 0.03 * q);
+}
 // ---- Plates: inches on the panel, the cell spanning (b0, w0)..(b1, w1) ---------------------------------------------------
 function drawPlate(c, w, h, name, b0, w0, b1, w1, kind, T) {
   const q = w / (b1 - b0), X = (b) => -w / 2 + (b - b0) * q, Y = (wl) => -h / 2 + (w1 - wl) * q;
-  const bgc = kind === "overlay" ? OVERLAY : kind === "card" ? CARD : "#0b0b0c", ink = kind === "card" ? "#141414" : INK;
+  const bgc = kind === "overlay" ? { plateSwitch: "#2a2927", plateEngine: "#272628", plateCabin: "#2d2b29" }[name] ?? OVERLAY : name === "placardSmoking" ? "#1a120f" : kind === "card" ? CARD : "#0b0b0c", ink = kind === "card" ? "#141414" : INK;
   c.fillStyle = bgc; c.fillRect(-w / 2, -h / 2, w, h);
   if (kind !== "overlay") { c.lineWidth = 0.012 * q; c.strokeStyle = kind === "card" ? "#555" : "#5a5953"; c.strokeRect(-w / 2 + 0.02 * q, -h / 2 + 0.02 * q, w - 0.04 * q, h - 0.04 * q); }
+  if (kind === "overlay") wearStrip(c, name, X, Y, q);
   // Letters under 4 pixels from the seat (0.12 in) are thinner and greyer, as small print is: at full white and bold they read as rows of dashes.
   const label = (s, b, wl, size = 0.15, color = ink, align = "center", weight = 600) => lines(c, s, X(b), Y(wl), size * q, size < 0.12 && kind !== "card" && color === ink ? "#a8a59b" : color, align, size < 0.12 && weight === 600 ? 500 : weight);
   const mid = [(b0 + b1) / 2, (w0 + w1) / 2];
@@ -330,7 +379,7 @@ function drawPlate(c, w, h, name, b0, w0, b1, w1, kind, T) {
 /** Every cell's drawing by name: (c, w, h, text) with the origin at the cell's centre, clipped to the cell. */
 export function cellDrawings() {
   const out = {};
-  for (const n of ["asi", "alt", "kollsman", "tc", "card", "obs", "vsi", "tach", "fuel", "oil", "amm", "suction", "clock", "cdi", "flags", "adf", "aiRing", "aiBall", "compassStrip", "compassFace", "amps", "hub", "hourMeter"]) out[n] = DRAW[n];
+  for (const n of ["paper", "tape", "notice", "asi", "alt", "kollsman", "tc", "card", "obs", "vsi", "tach", "fuel", "oil", "amm", "suction", "clock", "cdi", "flags", "adf", "aiRing", "aiBall", "compassStrip", "compassFace", "amps", "hub", "hourMeter"]) out[n] = DRAW[n];
   for (const [n, , h] of RADIOS) out[n] = (c, w, hp, T) => drawRadio(c, w, hp, n, h, T);
   for (const [n, b0, w0, b1, w1, kind] of PLATES) out[n] = (c, w, h, T) => drawPlate(c, w, h, n, b0, w0, b1, w1, kind, T);
   return out;

@@ -36,8 +36,8 @@ import { EYE_STATION } from "../../../../../aircraft/c172-geometry.js";
 import { FIT } from "../../../fit.js";
 
 export const MATERIALS = [
-  { name: "panelPaint", baseColor: [0.074, 0.074, 0.076], metallic: 0, roughness: 0.62, coat: 0, kind: "plain", grain: "wrinkle" },
-  { name: "panelPlate", baseColor: [0.068, 0.068, 0.070], metallic: 0, roughness: 0.55, coat: 0, kind: "plain", grain: "wrinkle" },
+  { name: "panelPaint", baseColor: [0.150, 0.147, 0.141], metallic: 0, roughness: 0.62, coat: 0, kind: "plain", grain: "wrinkle" },
+  { name: "panelPlate", baseColor: [0.146, 0.144, 0.140], metallic: 0, roughness: 0.55, coat: 0, kind: "plain", grain: "wrinkle" },
   { name: "bezelBlack", baseColor: [0.021, 0.021, 0.022], metallic: 0, roughness: 0.58, coat: 0, kind: "plain", f0cut: 0.2 },   // satin moulded plastic (r05: 0.42 glinted gold in every bezel)
   // The barrel's wall between the glass and the face: flat black paint (r04: at 0.42 it caught the low sun at grazing
   // incidence as a gold ring in every instrument).
@@ -51,7 +51,13 @@ export const MATERIALS = [
   { name: "needleDull", panelLit: true, baseColor: [0.66, 0.66, 0.62], metallic: 0, roughness: 0.6, coat: 0, kind: "plain" },
   { name: "bezelWorn", baseColor: [0.040, 0.039, 0.038], metallic: 0, roughness: 0.5, coat: 0, kind: "plain" },   // the black rubbed off its edge
   { name: "buttonWorn", baseColor: [0.135, 0.13, 0.12], metallic: 0, roughness: 0.38, coat: 0, kind: "plain" },
-  { name: "screwDull", baseColor: [0.17, 0.165, 0.155], metallic: 1, roughness: 0.62, coat: 0, kind: "metal" },
+  // Plated heads forty years on. Not as metals: what a cabin mirrors in a head 5 pixels wide is dark, and photographs show them paler than the sheet.
+  { name: "screwDull", baseColor: [0.235, 0.228, 0.212], metallic: 0, roughness: 0.42, coat: 0, kind: "plain" },
+  { name: "screwZinc", baseColor: [0.40, 0.39, 0.36], metallic: 0, roughness: 0.34, coat: 0, kind: "plain" },
+  { name: "panelBare", baseColor: [0.36, 0.355, 0.335], metallic: 0, roughness: 0.40, coat: 0, kind: "plain" },     // the sheet's aluminium where paint has gone
+  { name: "panelDirt", baseColor: [0.040, 0.036, 0.030], metallic: 0, roughness: 0.85, coat: 0, kind: "plain" },
+  { name: "tapeRed", baseColor: [0.36, 0.035, 0.030], metallic: 0, roughness: 0.38, coat: 0, kind: "plain" },
+  { name: "keyIvory", baseColor: [0.42, 0.41, 0.36], metallic: 0, roughness: 0.45, coat: 0, kind: "plain" },
   { name: "compassCase", baseColor: [0.024, 0.024, 0.026], metallic: 0, roughness: 0.6, coat: 0, kind: "trim", sort: 2 },
   { name: "needleOrange", panelLit: true, baseColor: [0.85, 0.30, 0.03], metallic: 0, roughness: 0.5, coat: 0, kind: "plain" },
   { name: "needleRed", panelLit: true, baseColor: [0.62, 0.03, 0.02], metallic: 0, roughness: 0.5, coat: 0, kind: "plain" },
@@ -66,6 +72,7 @@ export const MATERIALS = [
   { name: "artCard", baseColor: [0.55, 0.53, 0.45], metallic: 0, roughness: 0.7, coat: 0, kind: "art" },             // paper
   { name: "artHorizon", baseColor: [0.2, 0.3, 0.5], metallic: 0, roughness: 0.5, coat: 0, kind: "art" },
   { name: "artLit", baseColor: [0.35, 0.10, 0.02], metallic: 0, roughness: 0.3, coat: 0, kind: "art", emissive: 2600 },   // the radios' gas-discharge displays (cd/m^2 at full)
+  { name: "artLitDim", baseColor: [0.35, 0.10, 0.02], metallic: 0, roughness: 0.3, coat: 0, kind: "art", emissive: 1700 },   // an older one, on its last years
   { name: "postLamp", baseColor: [0.9, 0.85, 0.7], metallic: 0, roughness: 0.3, coat: 0, kind: "emissive", emissive: 60, lamp: "panel" },
   { name: "floodLens", baseColor: [0.32, 0.03, 0.02], metallic: 0, roughness: 0.2, coat: 0, kind: "emissive", emissive: 80, lamp: "panel" },   // red
 ];
@@ -160,13 +167,28 @@ export function generate(model) {
   /** A pan-head screw with a cross recess, standing on z = c[2]. */
   // On an old airplane no two are alike: each its own turn, some with the black worn off or replaced by another sort, one gone.
   let screwNo = 0;
+  const rnd = (k) => Math.abs(Math.sin(k * 78.233 + 1.7) * 43758.5453) % 1;
+  /** Paint gone, or dirt, in a patch with corners: a fan of `n` points about c, r across at most, lying on the sheet. */
+  const chip = (part, c, r, mat, seed, o = {}) => {
+    if (d < 0.75) return;                    // (a phone's mesh leaves the wear out)
+    const n = o.n ?? 7, t = o.turn ?? 0, sx = o.long ?? 1, mid = part.v([c[0], c[1], c[2] + (o.z ?? 0.10) * MM], [0, 0, 1], M(mat));
+    const ring = Array.from({ length: n }, (_, k) => { const a = 2 * Math.PI * (k + 0.5 * rnd(seed + k)) / n, q = r * (0.45 + 0.55 * rnd(seed * 3 + k * 7)), x = q * sx * Math.cos(a), y = q * Math.sin(a); return part.v([c[0] + x * Math.cos(t) - y * Math.sin(t), c[1] + x * Math.sin(t) + y * Math.cos(t), c[2] + (o.z ?? 0.10) * MM], [0, 0, 1], M(mat)); });
+    for (let k = 0; k < n; k++) part.tri(mid, ring[k], ring[(k + 1) % n]);
+  };
   const screw = (part, c, r = 0.085 * IN, mat = "anodisedBlack", turn = 0.5) => {
-    const h = Math.abs(Math.sin(++screwNo * 78.233 + 1.7) * 43758.5453) % 1, own = mat === "anodisedBlack";
+    const h = rnd(++screwNo), own = mat === "anodisedBlack", big = own && r > 0.095 * IN;
     turn += h * 9;
     if (own && screwNo === 7) return void disc(part, [c[0], c[1], c[2] + 0.05 * MM], 0.55 * r, M("cavity"), 12);
-    if (own) { mat = h < 0.58 ? mat : h < 0.86 ? "screwDull" : "steelDark"; r *= 0.86 + 0.16 * ((h * 13) % 1); }
-    lathe(part, c, [[r, 0], [r, 0.28 * r], [0.86 * r, 0.50 * r], [0.52 * r, 0.64 * r], [0.00001, 0.68 * r]], M(mat), 14);
-    if (d >= 0.5) for (const a of [turn, turn + Math.PI / 2]) part.rbox([0, 0, 0], [0.60 * r, 0.11 * r, 0.05 * r], 0.02 * r, { mat: M("cavity"), segs: 1, frame: { o: [c[0], c[1], c[2] + 0.66 * r], x: [Math.cos(a), Math.sin(a), 0], y: [-Math.sin(a), Math.cos(a), 0], z: [0, 0, 1] } });
+    if (own) { mat = h < 0.26 ? mat : h < 0.70 ? "screwDull" : h < 0.84 ? "steelDark" : "screwZinc"; r *= 0.84 + 0.20 * ((h * 13) % 1); }
+    // Round it: a plain washer under some, the paint gone in a ragged ring round others, dirt round the rest.
+    if (big) {
+      if (h * 31 % 1 < 0.34) lathe(part, c, [[1.55 * r, 0], [1.52 * r, 0.10 * r], [0.9 * r, 0.12 * r]], M(h > 0.5 ? "screwDull" : "steelDark"), 14);
+      else chip(part, c, 1.95 * r, h * 17 % 1 < 0.45 ? "panelBare" : "panelDirt", screwNo, { n: 9 });
+    }
+    // Three sorts of head: a flat pan, a low truss, a round one with a single slot.
+    const sort = h * 7 % 1, one = sort > 0.72, prof = sort < 0.45 ? [[r, 0], [r, 0.34 * r], [0.93 * r, 0.44 * r], [0.00001, 0.47 * r]] : one ? [[0.92 * r, 0], [0.90 * r, 0.24 * r], [0.66 * r, 0.52 * r], [0.00001, 0.64 * r]] : [[1.08 * r, 0], [1.05 * r, 0.12 * r], [0.60 * r, 0.33 * r], [0.00001, 0.38 * r]];
+    lathe(part, c, prof, M(mat), 14);
+    if (d >= 0.5) for (const a of one ? [turn] : [turn, turn + Math.PI / 2]) part.rbox([0, 0, 0], [(one ? 0.88 : 0.58) * r, 0.12 * r, 0.05 * r], 0.02 * r, { mat: M("cavity"), segs: 1, frame: { o: [c[0], c[1], c[2] + (prof.at(-1)[1] - 0.005 * r)], x: [Math.cos(a), Math.sin(a), 0], y: [-Math.sin(a), Math.cos(a), 0], z: [0, 0, 1] } });
   };
   /** A knurl-less control knob on the panel: skirt, grip, cap; height h. */
   const knob = (part, c, r, h, mat = "knobBlack", n = 28) => lathe(part, c, [[r * 0.72, 0], [r * 0.72, h * 0.18], [r, h * 0.22], [r, h * 0.82], [r * 0.93, h * 0.95], [r * 0.7, h], [0.00001, h]], M(mat), n);
@@ -192,13 +214,15 @@ export function generate(model) {
    * centre, FS BL WL, and how strongly]. The mesh stays flat: what a degree or ten of tilt would do to the disc itself nobody can see. The renderer
    * reads the place on the glass, the depth of the face under it (+ 2, which marks a round cover) and the strength from the uv.
    */
-  const SHEEN = { alt: [62.5, 13, 25.5, 0.11], cdi: [66, -20, 26.5, 0.20], vsi: [62.5, -20.3, 24, 0.11], tach: [60, -20.2, 27.2, 0.20], adf: [62.5, 20.2, 13.4, 0.14] };
+  const SHEEN = { cdi: [66, -20, 26.5, 0.17], tach: [59, -20.2, 28.4, 0.13], adf: [62.5, 20.2, 12.2, 0.10], clock: [60, 13, 25.5, 0.12] };
+  // How pale a cabin each one mirrors, 0 (the dark between the seats: the face is black) to 3 (a shirt). Photographs show most dials black and one or two greyed.
+  const MIRRORS = { alt: 0, vsi: 1, tach: 1, cdi: 2, cdi2: 0, tc: 3, dg: 0, asi: 0, attitude: 1, adf: 2, clock: 1, amm: 2, suction: 3 };
   const eyeP = fromPage(atPage(EYE_STATION.fs, EYE_STATION.bl, EYE_STATION.wl));
   const cover = (c, r, depth, name) => {
     const sheen = SHEEN[name], cB = toB(c), n = seg(48 * sq, 16);
     let nn = [0, 0, 1];
     if (sheen) { const w = fromPage(atPage(sheen[0], sheen[1], sheen[2])), h = unit3([0, 1, 2].map((k) => unit3(sub(eyeP, cB))[k] + unit3(sub(w, cB))[k])); nn = [F.x, F.y, F.z].map((e) => e[0] * h[0] + e[1] * h[1] + e[2] * h[2]); }
-    const v = (x, y) => glass.v([c[0] + x * r, c[1] + y * r, c[2]], nn, M("glass"), [x, y, 2 + depth, sheen ? sheen[3] : 0.0]);
+    const v = (x, y) => glass.v([c[0] + x * r, c[1] + y * r, c[2]], nn, M("glass"), [x, y, 2 + depth, (MIRRORS[name] ?? 1) + (sheen ? sheen[3] : 0.002)]);
     const mid = v(0, 0), rim = Array.from({ length: n + 1 }, (_, k) => v(Math.cos(2 * Math.PI * k / n), Math.sin(2 * Math.PI * k / n)));
     for (let k = 0; k < n; k++) glass.tri(mid, rim[k], rim[k + 1]);
   };
@@ -435,6 +459,22 @@ export function generate(model) {
     lathe(fixed, lp(BLANK.bl, BLANK.wl, PLATE_Z), [[0.98 * R3 * IN, 0], [0.98 * R3 * IN, 0.8 * MM], [0.95 * R3 * IN, 1.2 * MM], [0.80 * R3 * IN, 1.2 * MM], [0.76 * R3 * IN, 0.5 * MM], [0.00001, 0.5 * MM]], M("panelPlate"), 56);
     // The sheet's own screws along its foot.
     for (const b of [-19.2, -14.5, -5.5, 0.2, 7.2, 12, 16.5, 19.2]) screw(fixed, lp(b, PANEL.bottomWL + 0.26, 0), 0.10 * IN, "anodisedBlack", b);
+    // Where hands, keys and headset plugs hit it: paint gone in chips with corners, at the knobs, along the cover's edges, round the wheels' shafts and
+    // under the radios; and two scars. (BL, WL, mm across, how long, its turn in radians.)
+    [[-7.0, 15.30, 1.5, 1.6, 0.4], [-7.55, 15.48, 0.9, 1], [-3.75, 15.42, 1.8, 1.3, 2.2], [-3.35, 11.93, 1.3, 1.8, 0.2], [-4.45, 12.30, 1.0, 1], [-10.75, 11.95, 1.4, 1.5, 0.9], [-7.95, 10.35, 2.4, 1.5, 0.3], [-8.05, 11.45, 1.8, 2.2, 1.2], [-9.95, 11.65, 2.2, 1.7, 2.5],
+      [0.12, 12.9, 1.8, 2.4, 1.57], [0.17, 14.55, 1.2, 3.2, 1.57], [0.10, 9.7, 2.4, 1.8, 1.45], [-0.45, 8.62, 1.6, 2.4, 0.05], [-4.2, 8.58, 1.8, 2.6, 0], [-6.9, 8.60, 1.2, 2.0, 0.1], [-11.6, 15.15, 1.1, 1.4, 1], [-0.5, 11.95, 1.5, 1.2, 0.8], [-14.6, 12.6, 1.5, 1.8, 1.4], [-15.1, 15.25, 1.3, 1.5, 0.2], [-4.35, 9.0, 1.0, 9, 0.35], [-7.15, 8.95, 0.7, 14, -0.5], [-0.25, 13.2, 0.7, 11, 1.3]]
+      .forEach(([b, w, mm, long, turn = 0], k) => chip(fixed, lp(b, w, PLATE_Z), mm * MM, "panelBare", 40 + k * 5, { long, turn }));
+    [[7.05, 15.4, 1.6, 2.4, 1.5], [7.2, 12.3, 1.3, 3, 1.57], [11.2, 12.8, 1.8, 1.8, 0.6], [14.6, 14.95, 1.5, 1.6, 0.3], [18.6, 11.9, 1.6, 2, 1.4], [8.0, 9.4, 1.3, 1.4, 1], [10.6, 10.2, 1.8, 1.5, 0.4]]
+      .forEach(([b, w, mm, long, turn], k) => chip(fixed, lp(b, w, 0), mm * MM, "panelBare", 200 + k * 5, { long, turn }));
+    // A strip of embossed label tape on the spare hole's cover, and an owner's notice under the altimeter, yellowed, one corner of it up.
+    const sticker = (cell, b, w, z, hw, hh, turn, lift, mat, back) => {
+      const c = lp(b, w, PLATE_Z + z * MM), at = (x, y, z) => [c[0] + (x * Math.cos(turn) - y * Math.sin(turn)) * IN, c[1] + (x * Math.sin(turn) + y * Math.cos(turn)) * IN, c[2] + z * MM], n = 6;
+      const h = (x) => 0.25 + lift * Math.max(0, x / hw - 0.55) ** 2 * 5, uv = (x, y) => [...cellUV(cell, 0.5 + x / (2 * hw), 0.5 - y / (2 * hh)), 1, 1], rows = linspace(-hw, hw, n).map((x) => { const nn = unit3([-(h(x + 0.01) - h(x - 0.01)) * MM / (0.02 * IN), 0, 1]); return [-hh, hh].map((y) => fixed.v(at(x, y, h(x)), nn, M(mat), uv(x, y))); });
+      for (let k = 0; k + 1 < rows.length; k++) fixed.quad(rows[k][0], rows[k + 1][0], rows[k + 1][1], rows[k][1]);
+      for (const [p, q, nn] of [[[-hw, -hh], [hw, -hh], [0, -1, 0]], [[hw, -hh], [hw, hh], [1, 0, 0]]]) fixed.polygon([at(p[0], p[1], 0), at(q[0], q[1], 0), at(q[0], q[1], h(q[0])), at(p[0], p[1], h(p[0]))], nn, M(back));
+    };
+    sticker("tape", BLANK.bl - 0.05, BLANK.wl + 0.34, 0.5, 1.12, 0.19, -0.028, 0.0, "artPlate", "tapeRed");
+    sticker("notice", -5.92, 15.24, 0, 1.18, 0.17, 0.014, 1.6, "artCard", "panelDirt");
     // The control wheels' bushings (the shafts are the controls module's).
     for (const s of [-1, 1]) lathe(fixed, lp(s * YOKE.bl, YOKE.wl, s < 0 ? PLATE_Z : 0), [[0.95 * IN, 0], [0.95 * IN, 1.2 * MM], [0.88 * IN, 2.2 * MM], [0.64 * IN, 2.6 * MM], [0.62 * IN, -3 * MM]], M("bezelBlack"), 48);
     // The engine controls' panel nuts.
@@ -456,7 +496,7 @@ export function generate(model) {
 
   // ---- Radio stack ----------------------------------------------------------------------------------------------------
   for (const [name, wl, h] of RADIOS) {
-    const c = lp(RADIO_BL, wl, 0), hx = RADIO_HALF * IN, hy = h * 0.92 / 2 * IN / cL, zf = 4.5 * MM, q = IN, wins = radioWindows(name, h), Fn = radioFurniture(name, h);
+    const c = lp(RADIO_BL, wl, 0), hx = RADIO_HALF * IN, hy = h * 0.92 / 2 * IN / cL, zf = ({ audio: 3.2, navcom1: 4.6, navcom2: 7.2, adfRx: 2.6, xpdr: 5.6 }[name] ?? 4.5) * MM, q = IN, wins = radioWindows(name, h), Fn = radioFurniture(name, h);
     const X = (x) => c[0] + x * q, Y = (y) => c[1] + y * q;
     inF(fixed, () => {
       fixed.prism(roundRect(hx + 1.2 * MM, hy + 1.2 * MM, 2 * MM, 4), { frame: ZF(c), z0: -4 * MM, z1: zf, bevel: 0.8 * MM, top: false, mat: M("radioBlack") });
@@ -467,7 +507,7 @@ export function generate(model) {
       for (const loop of res.loops) fixed.rim(loop, [[0, 0], [0, -2.2 * MM]], { mat: M("bezelBlack") });
       for (const [a0, b0, a1, b1] of wins) {
         const f = [0.5 + a0 * q / (2 * hx), 0.5 - b1 * q / (2 * hy), 0.5 + a1 * q / (2 * hx), 0.5 - b0 * q / (2 * hy)];
-        artRect(fixed, X(a0) - 1 * MM, Y(b0) - 1 * MM, X(a1) + 1 * MM, Y(b1) + 1 * MM, zf - 2.2 * MM, M("artLit"), name, [f[0] - 1 * MM / (2 * hx), f[1] - 1 * MM / (2 * hy), f[2] + 1 * MM / (2 * hx), f[3] + 1 * MM / (2 * hy)]);
+        artRect(fixed, X(a0) - 1 * MM, Y(b0) - 1 * MM, X(a1) + 1 * MM, Y(b1) + 1 * MM, zf - 2.2 * MM, M(name === "navcom2" ? "artLitDim" : "artLit"), name, [f[0] - 1 * MM / (2 * hx), f[1] - 1 * MM / (2 * hy), f[2] + 1 * MM / (2 * hx), f[3] + 1 * MM / (2 * hy)]);
       }
       for (const [x, y, r, conc] of Fn.knobs) {
         knob(fixed, [X(x), Y(y), zf], r * q, 9 * MM, "knobBlack", 32);
@@ -475,7 +515,9 @@ export function generate(model) {
         else fixed.rbox([X(x), Y(y) + r * q * 0.55, zf + 9 * MM], [0.4 * MM, r * q * 0.35, 0.15 * MM], 0.05 * MM, { mat: M("needleWhite"), segs: 1 });
       }
       for (const [x, y, w, hh, s] of Fn.buttons) {
-        fixed.rbox([X(x) + 0.12 * MM * Math.sin(x * 50), Y(y) + 0.15 * MM * Math.sin(x * 77 + wl), zf + (0.75 + 0.35 * Math.sin(x * 33 + wl * 5)) * MM], [w / 2 * q, hh / 2 * q, 1.1 * MM], 0.6 * MM, { mat: M(Math.abs(Math.sin(x * 91 + y * 37 + wl) * 977) % 1 < 0.3 ? "buttonWorn" : "buttonGrey"), segs: 2 });
+        fixed.rbox([X(x) + 0.12 * MM * Math.sin(x * 50), Y(y) + 0.15 * MM * Math.sin(x * 77 + wl), zf + (0.75 + 0.35 * Math.sin(x * 33 + wl * 5)) * MM], [w / 2 * q, hh / 2 * q, 1.1 * MM], 0.6 * MM, { mat: M(s && Fn.light?.includes(s) ? "keyIvory" : Math.abs(Math.sin(x * 91 + y * 37 + wl) * 977) % 1 < 0.3 ? "buttonWorn" : "buttonGrey"), segs: 2 });
+        // Its cap's print lies in the face's own cell, under the key, where nothing else shows it (c172-radios.js).
+        if (Fn.caps) { const zt = zf + (1.86 + 0.35 * Math.sin(x * 33 + wl * 5)) * MM, ex = w / 2 - 0.045, ey = hh / 2 - 0.045, g = (xx, yy) => [0.5 + xx * q / (2 * hx), 0.5 - yy * q / (2 * hy)], p0 = g(x - ex, y + ey), p1 = g(x + ex, y - ey); artRect(fixed, X(x - ex), Y(y - ey), X(x + ex), Y(y + ey), zt, M("artPlate"), name, [p0[0], p0[1], p1[0], p1[1]]); }
         if (name === "audio" && (s === "COM 1" || s === "SPKR")) lathe(fixed, [X(x), Y(y), zf + 2 * MM], [[0.05 * q, 0], [0.04 * q, 0.3 * MM], [0.00001, 0.4 * MM]], M("postLamp"), 10);
       }
       // The tray's securing screw.
@@ -634,6 +676,9 @@ export function generate(model) {
       fixed.rbox([0, -hy - 1.2 * MM, -2 * MM], [hx + 2.2 * MM, 1.1 * MM, 0.34 * IN], 0.8 * MM, { mat: M("panelPaint"), segs: 2 });
       // The window's raised rim.
       { const n = 40, ring = Array.from({ length: n + 1 }, (_, k) => { const a = 2 * Math.PI * k / n, c = Math.cos(a), t = Math.sin(a), e = 0.42; return [(wx + 1.4 * MM) * Math.sign(c) * Math.abs(c) ** e, 1 * MM + (wy + 1.4 * MM) * Math.sign(t) * Math.abs(t) ** e, hz + 0.2 * MM]; }); fixed.tube(ring, 0.9 * MM, { segs: 6, mat: M("bezelBlack"), caps: "none" }); }
+      // Four screws hold the front plate on, one of them another sort; its corners are where a clipboard hits it.
+      for (const [sx, sy, m] of [[-1, 1, "screwZinc"], [1, 1, "screwDull"], [-1, -1, "screwDull"], [1, -1, "screwZinc"]]) screw(fixed, [sx * (hx - 3.6 * MM), sy * (hy - 3.6 * MM), hz], 1.7 * MM, m, sx + 2 * sy);
+      [[-0.80, 0.99, 1.3, 2.2, 0], [0.62, 0.985, 0.9, 1.6, 0], [0.985, 0.35, 1.0, 2.4, 1.57], [-0.985, -0.2, 0.8, 1.8, 1.57]].forEach(([x, y, mm, long, turn], k) => chip(fixed, [x * hx * 0.985, y * hy * 0.985, hz], mm * MM, "panelBare", 300 + 5 * k, { long, turn }));
       // The lubber line and the two compensator screws.
       fixed.rbox([0, 1 * MM, hz - 2.2 * MM], [0.25 * MM, wy, 0.2 * MM], 0.05 * MM, { mat: M("needleWhite"), segs: 1 });
       for (const s of [-1, 1]) screw(fixed, [s * 0.5 * IN, -hy + 4.5 * MM, hz], 2.2 * MM, "brass", s);
@@ -641,7 +686,8 @@ export function generate(model) {
       fixed.tube([[0, -hy + 2 * MM, -2 * MM], [0, (standWL - COMPASS.wl) * IN - 2 * MM, -2 * MM]], 0.42 * IN, { segs: 16, mat: M("bezelBlack"), caps: "none" });
       fixed.lathe([[0.9 * IN, 0], [0.9 * IN, 2 * MM], [0.5 * IN, 5 * MM], [0.42 * IN, 5 * MM]], { origin: [0, (standWL - COMPASS.wl) * IN - 1 * MM, -2 * MM], axis: [0, 1, 0], segs: 24, mat: M("bezelBlack") });
     });
-    glass.within(FC, () => glass.polygon([[-wx, 1 * MM - wy, hz - 0.8 * MM], [wx, 1 * MM - wy, hz - 0.8 * MM], [wx, 1 * MM + wy, hz - 0.8 * MM], [-wx, 1 * MM + wy, hz - 0.8 * MM]], [0, 0, 1], M("glass")));
+    // The bowl's front is a lens full of kerosene: it stands out 3 mm in the middle, so what it mirrors is bent.
+    glass.within(FC, () => { const nx = 8, ny = 5, bow = (x, y) => (1 - x * x) * (1 - y * y), id = Array.from({ length: ny + 1 }, (_, j) => Array.from({ length: nx + 1 }, (_, i) => { const x = 2 * i / nx - 1, y = 2 * j / ny - 1; return glass.v([x * wx, 1 * MM + y * wy, hz + (3 * bow(x, y) - 0.8) * MM], unit3([6 * MM * x * (1 - y * y) / wx, 6 * MM * y * (1 - x * x) / wy, 1]), M("glass")); })); for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) glass.quad(id[j][i], id[j][i + 1], id[j + 1][i + 1], id[j + 1][i]); });
     // The card: a drum about the vertical axis; the heading that faces aft is the one read. A point of the drum at
     // angle a from aft (towards the right) carries heading -a, so headings fall to the right, as art.js draws the strip.
     const card = mover("compassCard", { hinge: { point: cc, axis: [0, 1, 0] }, input: "instruments.compass", gain: DEG });

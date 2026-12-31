@@ -62,10 +62,17 @@ export function generate(model) {
     for (const k of [-1, 1]) {
       const pts = [[2.2, 0.15, out - 0.2], [3.6, -0.02, out - 0.25], [4.85, -0.10, out - 0.2], [5.72, 0.62, out - 0.05], [5.95, 2.2, out + 0.1], [5.72, 4.0, out + 0.22], [5.28, YOKE.rise + 0.12, out + 0.30]].map((a) => L([a[0] * k, a[1], a[2]]));
       const c = curve(pts), n = Math.round(42 * q), ts = [...Array.from({ length: n + 1 }, (_, i) => 0.975 * i / n), 0.987, 0.995, 1];
-      yoke.tube(ts.map((t) => c(t)), (_, i) => {
-        const t = ts[i], bend = Math.exp(-(((t - 0.47) / 0.13) ** 2)), grip = step(0.45, 0.68, t), top = step(0.86, 0.97, t), end = t > 0.975 ? 1 - 0.34 * ((t - 0.975) / 0.025) ** 2 : 1, hollow = grip * (1 - top) * 0.011 * Math.cos(2 * Math.PI * (t - 0.60) / 0.105);
+      const size = (t) => {
+        const bend = Math.exp(-(((t - 0.47) / 0.13) ** 2)), grip = step(0.45, 0.68, t), top = step(0.86, 0.97, t), end = t > 0.975 ? 1 - 0.34 * ((t - 0.975) / 0.025) ** 2 : 1, hollow = grip * (1 - top) * 0.011 * Math.cos(2 * Math.PI * (t - 0.60) / 0.105);
         return [(0.40 + 0.17 * bend + 0.05 * grip + 0.05 * top + hollow) * end * IN, (0.44 + 0.14 * bend + 0.19 * grip + 0.05 * top + hollow) * end * IN];
-      }, { segs: 24, mat: M("ctlGrip"), caps: "flat", up: PANEL_N, section: flat });
+      };
+      yoke.tube(ts.map((t) => c(t)), (_, i) => size(ts[i]), { segs: 24, mat: M("ctlGrip"), caps: "flat", up: PANEL_N, section: flat });
+      // The talk switch's wire comes down the inside of the outboard horn, slack, under a band of black tape and a nylon tie.
+      if (k === side && model.detail >= 0.75) {
+        const wire = [0.955, 0.90, 0.84, 0.77, 0.70, 0.62, 0.54, 0.46, 0.38, 0.30, 0.20, 0.06].map((t, i) => { const r = size(t), tied = i === 3 || i === 8, up = step(0.5, 0.38, t); return add(c(t), add(mul(PANEL_R, -k * (1 - up) * (r[0] + (tied ? 0.0012 : 0.0022 + 0.0016 * (i % 2)))), add(mul(PANEL_U, up * (r[0] + (tied ? 0.0012 : 0.0030))), mul(PANEL_N, 0.0045 + 0.003 * Math.sin(i * 2.1))))); }), w = curve(wire);
+        yoke.tube(linspace(0, 1, 34).map((t) => w(t)), 0.0016, { segs: 5, mat: M("rubber"), caps: "none", lod: false });
+        for (const [t, half, mat, proud] of [[0.77, 0.017, "seal", 0.0012], [0.38, 0.0036, "buttonWorn", 0.0011]]) yoke.tube(linspace(t - half, t + half, 4).map((v) => c(v)), () => size(t).map((v) => v + proud), { segs: 18, mat: M(mat), caps: "flat", up: PANEL_N, section: flat });
+      }
     }
     // The talk switch's lead: out of the hub's back, a coil round the column that has lost its spring, and a clip.
     if (model.detail >= 0.75) {
