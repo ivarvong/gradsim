@@ -522,9 +522,11 @@ struct Out { @location(0) color: vec4f }
   // (Bruneton & Neyret 2008, eq. 3 with the reversed ray), per channel, so distant ground reddens and fades as far as
   // it is drawn instead of keeping the 120 km haze. Cross-faded in from 90 km.
   let Tap = apTransmit(transT, lin, ap.a, dist, dir, altKm);   // (shaders/common.js)
-  // (Over the country too, by half: seen from the air the woods turn blue-grey within ten kilometres in every photograph of the set, and ours,
-  // blue at five, went back to olive and sand. CHOSEN.)
-  let inscat = cityAir(airLight(ap, skyT, linWrap, dir, altKm, Tap, dist), dist, max(F.pad1.y * (1.0 - 0.6 * F.dbg.z), 0.5)) * E0;
+  // Over the country the far ground turns blue-grey too, within some twenty kilometres, in every photograph of the set taken from the air: ours, blue at
+  // five, went back to olive and sand. A quarter of the air's own colour off and most of a city's blue on. CHOSEN.
+  let al = airLight(ap, skyT, linWrap, dir, altKm, Tap, dist);
+  let country = mix(al, vec3f(luma(al)), 0.25) * mix(vec3f(1.0), vec3f(0.84, 0.98, 1.20), smoothstep(3000.0, 22000.0, dist));
+  let inscat = select(country, cityAir(al, dist, F.pad1.y * (1.0 - 0.6 * F.dbg.z)), F.pad1.y > 0.0) * E0;
   let c = (Lo * Tap + inscat + sunGlare(dir, sun, E0 * sunTrans(transT, lin, altKm, sun.y))) * ex;
   o.color = vec4f(min(c, vec3f(400.0)), 1.0);
   return o;
