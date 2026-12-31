@@ -26,6 +26,14 @@ test("a packed tile unpacks to the tile the index names, and stands where the re
   assert.ok(worst < 0.2, `the two are ${worst.toFixed(2)} m apart somewhere`);
 });
 
+test("a tile of high mountains unpacks: its first post alone is more than a signed 16-bit difference", () => {
+  // Three by three posts, the lowest at 2,900 m: what bake/country.py `pack` makes of them, differences wrapped in 16 bits.
+  const n = 3, HEAD = 64 + 4 * 36, a = [34000, 34010, 33000, 36000, 41000, 9, 65535, 0, 40000], b = new Uint8Array(HEAD + 8 + 2 * n * n);
+  new DataView(b.buffer).setUint32(8, n, true);
+  a.forEach((v, k) => { const i = k / n | 0, j = k % n, p = i ? a[k - n] + (j ? a[k - 1] - a[k - n - 1] : 0) : j ? a[k - 1] : 0, d = (v - p) << 16 >> 16, z = (d << 1) ^ (d >> 31); b[HEAD + 8 + k] = z; b[HEAD + 8 + n * n + k] = z >> 8; });
+  assert.deepEqual([...new Uint16Array(unpackTile(b).slice(HEAD, HEAD + 2 * n * n).buffer)], a);
+});
+
 test("a core over the country goes on past the made ground, over the coarse tile, and never waits there", async () => {
   const core = await loadCore(read("sim.wasm"));
   const stream = await openCountry(core, { country: COUNTRY, lat: 41.0757, lon: -73.7133, fetchBytes: async (f) => read(f) });

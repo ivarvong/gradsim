@@ -132,7 +132,8 @@ def tile(row, column, geoid):
 def pack(raw):
     a = np.frombuffer(raw[HEAD:-8], "<u2").reshape(N, N).astype(np.int32); p = np.zeros_like(a)
     p[1:, 1:] = a[:-1, 1:] + a[1:, :-1] - a[:-1, :-1]; p[0, 1:] = a[0, :-1]; p[1:, 0] = a[:-1, 0]
-    d = a - p; z = (d << 1) ^ (d >> 31)
+    d = (a - p + 32768 & 65535) - 32768; z = (d << 1) ^ (d >> 31)   # differences wrap in 16 bits, as the page's sums do: a first post above 9,100 ft is more than 32,767
+    if ((d.cumsum(0).cumsum(1) - a) & 65535).any(): raise SystemExit("a packed tile does not unpack to itself")
     return gzip.compress(raw[:HEAD] + raw[-8:] + (z & 255).astype(np.uint8).tobytes() + (z >> 8).astype(np.uint8).tobytes(), 9, mtime=0)
 
 
