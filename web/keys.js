@@ -135,5 +135,6 @@ export function allCodes(vehicle = "c172") {
 /** What a finger does, for the same sheet on a touch screen: [[where, what]]. */
 export const TOUCH = Object.freeze([
   ["Drag", "Fly: down pulls the nose up, sideways banks"], ["Right edge", "Throttle"], ["DN, UP", "Trim: hold to run the wheel"],
-  ["BRAKE", "Hold to stop, once you're on the ground"], ["Drag the sky", "Look around: it comes back when you let go"], ["Tap the panel", "Come closer, to use its knobs and levers"],
+  ["BRAKE", "Hold to stop, once you're on the ground. Held on for a second after that, it stays on; a tap lets it off"], ["Drag sideways, slowly on the ground", "Steer the nosewheel"],
+  ["SYS", "Autopilot, faster time, engine, fuel"], ["Drag the sky", "Look around: it comes back when you let go"], ["Tap the panel", "Come closer, to use its knobs and levers"],
 ]);

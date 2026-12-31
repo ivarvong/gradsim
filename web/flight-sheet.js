@@ -19,12 +19,14 @@ const LINKED = { downwind: "downwind", power180: "power-off 180", ils: "ILS fina
 
 /**
  * Every field that can be flown from, each with the vehicle's own starts. The value is "place/start". `home`: the default place's runway.
- * `field`: the airport a link starts from, { id, name, runway }: its starts come first, as "@KDXR/start".
+ * `field`: the airport a link starts from, { id, name, runway }: its starts come first, as "@KDXR/start". `chosen`: a start picked on
+ * the Airports sheet and not yet flown, [value, words].
  */
-export function startOptions(catalog, vehicle, place, start, { home = "16", field = null } = {}) {
+export function startOptions(catalog, vehicle, place, start, { home = "16", field = null, chosen = null } = {}) {
   const { starts } = fleet.find((v) => v.id === vehicle), at = catalog.regions.find((r) => r.id === place);
   const options = catalog.regions.filter((r) => r.modes.includes("flight")).flatMap((r) => Object.entries(starts)
     .map(([id, words]) => [`${r.id}/${id}`, `${placeName(r.name)}, ${words ?? "runway " + (r.start?.runway ?? home)}`]));
+  if (chosen && !options.some(([v]) => v === chosen[0]) && !chosen[0].startsWith(`@${field?.id}/`)) options.unshift(chosen);
   if (field) return [...Object.entries(starts).map(([id, words]) => [`@${field.id}/${id}`, `${placeName(field.name)}, ${words ?? "runway " + field.runway}`]), ...options];
   return listed(options, `${place}/${start}`, `${placeName(at.name)}, ${LINKED[start] ?? start}`);
 }

@@ -1,7 +1,9 @@
 import { askForFlight, bytes, COUNTRY, flightWorld, forget, json, nearestWorld } from "./files.js";
 import { loadCore, quantise, Recorder, Replay, parseLog, c172Wire, GroundWanted } from "./sim-host.js";
-import { fieldOf, openCountry } from "./country.js";
+import { fieldOf, openCountry, parseCountry, NOT_MADE } from "./country.js";
 import { createHistory, database } from "./flight-history.js";
+import { fieldList, findFields, icao, route, routeLines, routeWords, way, whereabouts, ago } from "./airports.js";
+import { createCruise, engage, release as letGo, look as lookAhead, refuses, nextStop, slowly, createAwake, RULE } from "./cruise.js";
 import { loadWorld, runwayEnd, localFrame, relate, finalApproach, approachPlacement, runwayTerms, bearingAndDistance } from "./world.js";
 import { createSky } from "./sky.js";
 import { createSr71Page } from "./sr71-page.js";
@@ -39,7 +41,7 @@ import { trimCruise, trimAir, establishFinal, flySettle, APPROACH, APPROACH_DEC_
 import { chooseCore, wantsCurrentCore, kinematicNote } from "./core-archive.js";
 import { encodeState, decodeState, readHeader, headerMismatch, mismatchError, packPanel, unpackPanel, heldControls, encodeLog, decodeLog, URL_LIMIT } from "./state-url.js";
 import { createKeyTimeline, keyEvent, advanceKeys, settleKeys, clearKeys, tickTime } from "./keytime.js";
-import { createYoke, stepYoke, YOKES, createHand, stepHand, createAssist, stepAssist, groundLine, ballOf, ASSIST, createKeyHold, stepKeyHold } from "./pilot.js";
+import { createYoke, stepYoke, YOKES, createHand, stepHand, fingerSteer, createAssist, stepAssist, groundLine, ballOf, ASSIST, createKeyHold, stepKeyHold } from "./pilot.js";
 import { readPads, bindingsFor, connectedPads, createBindingScreen } from "./gamepad.js";
 import { pressFor, isHoldKey, holdPairs, heldValues, helpGroups, TOUCH } from "./keys.js";
 import { qRefFor, TRIM, createTrimKey, stepTrimKey, trimTap, runwayList, localRunways, assistWanted, SETTING_KEYS, loadChoice, saveChoice, MOUSE,
@@ -326,6 +328,8 @@ const flapStep = (d) => {
   // No selector on the screen to show it: said once, at the top edge.
   if (hands === "keys") say(cab.flaps ? `FLAPS ${[0, 10, 20, 30][cab.flaps]}` : "FLAPS UP", "info", "flaps");
 };
+/** Move a panel item now, between two ticks, and write it in the log: a replay moves it at the same tick. */
+const setItem = (name, value) => { core.set(name, value); recorder.noteSet(core.get("tick"), name, value); };
 /** What the fuel truck still waits for, in words, or null when both tanks can be filled (the core looks again). */
 function fuelWaits() {
   if (!core || mode !== "live" || !core.settable.includes("fuel.left")) return "The tanks can't be filled now.";
@@ -341,8 +345,7 @@ const FULL_TENTHS = 215, FULL_KG = 21.5 * 6 * 0.45359237;    // each tank, tenth
 function fillTanks() {
   const waits = fuelWaits();
   if (waits) return void say(waits);
-  const tick = core.get("tick");
-  for (const tank of ["fuel.left", "fuel.right"]) { core.set(tank, FULL_TENTHS); recorder.noteSet(tick, tank, FULL_TENTHS); }
+  for (const tank of ["fuel.left", "fuel.right"]) setItem(tank, FULL_TENTHS);
   syncControls(true); noteFlight(); ensureFrame();
   say("Both tanks full, 40 usable gallons. Mixture rich, magnetos both, then start.");
 }
@@ -629,7 +632,15 @@ const press = (id, down, up) => {
   if (up) for (const ev of ["pointerup", "pointercancel", "pointerleave"]) b.addEventListener(ev, () => up(b));
 };
 // The brake button: held, it brakes; pressed with the parking brake set, it lets the parking brake off.
-press("brake", () => { if (parking) parking = false; brakeHeld = brakeTap = true; paintBrake(); }, () => { brakeHeld = false; paintBrake(); });
+// Held on for a second after the airplane has stopped, it stays on: that is a finger's parking brake (parkByHand).
+press("brake", () => { if (parking) parking = false; brakeHeld = brakeTap = true; stoodAt = null; paintBrake(); }, () => { brakeHeld = false; paintBrake(); });
+let stoodAt = null;      // the tick since which the button has been held with the airplane standing still
+function parkByHand(tick) {
+  if (!brakeHeld || parking || core.get("contacts") === 0 || core.get("ground_speed") > 0.2) { stoodAt = null; return; }
+  stoodAt ??= tick;
+  if (tick - stoodAt < core.schema.tick_hz) return;
+  parking = true; paintBrake(); say("BRAKES STAY ON. A TAP LETS THEM OFF", "info", "park");
+}
 // The trim rocker: a tap is a step, held it runs the wheel (fly.js TRIM), as the [ and ] keys do.
 press("trimUp", () => { nudgeTrim(trimTap(1)); trimBtn = 1; }, () => { if (trimBtn === 1) trimBtn = 0; });
 press("trimDn", () => { nudgeTrim(trimTap(-1)); trimBtn = -1; }, () => { if (trimBtn === -1) trimBtn = 0; });
@@ -647,7 +658,16 @@ async function copyLink() {
 }
 tap("share", () => copyLink());
 // The tab going away is the other moment worth keeping: the address then names where the flight was.
-document.addEventListener("visibilitychange", () => { if (document.visibilityState === "hidden") noteFlight(true); });
+// Under the Flight sheet there is no instant yet: an address with one would open that in place of the sheet.
+const leave = () => { hiddenAt ??= Date.now(); awake.want(false); noteFlight(!briefShown); };
+let hiddenAt = null;
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "hidden") return leave();
+  // A phone that was locked, or lay in another app, for more than a glance: the flight stands where it was, and waits for the pilot.
+  if (hiddenAt !== null && Date.now() - hiddenAt > 3000 && !paused && mode === "live" && core?.get("status") === 0 && !modelSeat) setPaused(true, true);
+  hiddenAt = null;
+});
+addEventListener("pagehide", leave);
 tap("settingsBtn", () => showSheet("settings"));
 tap("settingsDone", () => showSheet("menu"));
 tap("helpBtn", () => showSheet("help"));
@@ -679,10 +699,11 @@ function paintFlight() {
   const wx = linkedWeather(), place = flightScene.place ?? flightCatalog.defaultPlace;
   $("vehicleLine").hidden = $("weatherLine").hidden = false;
   fill($("vehicle"), vehicleOptions(), staged.vehicle ?? runtime.vehicle);
-  fill($("start"), startOptions(flightCatalog, runtime.vehicle, place, where, { field: startField }), staged.start ?? `${startField ? "@" + startField.id : place}/${where}`);
+  fill($("start"), [...startOptions(flightCatalog, runtime.vehicle, place, where, { field: startField, chosen: staged.start && chosenStart }), ...(runtime.vehicle === "c172" ? [["other", "Another airport…"]] : [])], staged.start ?? `${startField ? "@" + startField.id : place}/${where}`);
   $("weatherLine").hidden = !runtime.aircraft.weather; $("weatherReport").hidden = !wxFlight?.briefing?.shown;
   fill($("weather"), weatherOptions(scenarioId, wx), staged.weather ?? (wx ? "wx:" + wx : scenarioId));
   fill($("time"), timeOptions(timeName === "set" ? simDate(core.snapshot()).getTime() : null), timeName);
+  $("toLine").hidden = runtime.vehicle !== "c172"; paintGoing();
   // In flight a choice is only set out: the flight goes on until the button is pressed.
   const other = Object.keys(staged).length > 0;
   $("reset").textContent = other ? "Fly this instead" : "Start over"; $("reset").classList.toggle("primary", other);
@@ -702,7 +723,7 @@ function flyStaged() {
   reset(null, waits); noteFlight(false);
   if (waits) { paintFlight(); ensureFrame(); } else { showSheet(null); setPaused(false); hintStart(); }
 }
-for (const what of ["vehicle", "start", "weather"]) choose(what, (v) => pick(what, v));
+for (const what of ["vehicle", "start", "weather"]) choose(what, (v) => { if (v !== "other") return pick(what, v); paintFlight(); openAirports("start"); });
 choose("time", (v) => {
   timeName = v;
   const now = Date.now(), ticked = epoch.getTime() + core.get("tick") / core.schema.tick_hz * 1000, s = core.snapshot();
@@ -713,6 +734,149 @@ choose("time", (v) => {
 tap("reset", () => { if (Object.keys(staged).length) return flyStaged(); reset(); noteFlight(); showSheet(null); setPaused(false); });
 tap("replay", () => { startReplay(); showSheet(null); setPaused(false); });
 tap("fly", () => { closeBrief(); setPaused(false); });
+// A flight this device still has: its own address, opened as any other (the state in it picks the core, the ground and the log).
+let kept = null;
+function offerKept() {
+  kept = checkride ? null : history_.unfinished();
+  $("goOn").hidden = !kept; $("fly").classList.toggle("primary", !kept);
+  if (kept) $("goOnWords").textContent = [kept.where, `${(kept.tick / core.schema.tick_hz / 60).toFixed(0)} min flown`, ago(Date.now() - kept.at)].filter(Boolean).join(", ");
+}
+tap("goOn", () => { if (!kept) return; history.replaceState(null, "", kept.link); location.reload(); });
+
+// ---- Any airport, to start at or to go to (airports.js) ------------------------------------------------------------------
+let going = null;                     // the field the flight is going to, one of `fields`
+let fields = null, airportsFor = "start", chosenStart = null, countryFields = null;
+/** The country's airports, once: for the lists here, the auto-rudder's centrelines, and where a kept flight is. */
+const askCountryFields = () => (countryFields ??= bytes(COUNTRY.base + COUNTRY.airports, "low").then((b) => JSON.parse(new TextDecoder().decode(b))).catch((e) => { countryFields = null; throw e; }));
+async function askFields() {
+  if (fields) return fields;
+  const all = await askCountryFields();
+  // Over a region's own tile (an old link) no index was read: it is now.
+  const index = land?.index ?? parseCountry(await bytes(COUNTRY.base + COUNTRY.index, "low")), k = index.perDegree;
+  return fields ??= fieldList(all, flightCatalog.regions, (lat, lon) => (index.cells.get(Math.floor(lat * k) + "," + Math.floor(lon * k)) ?? NOT_MADE) !== NOT_MADE);
+}
+const hereNow = () => ({ lat: core.get("lat") / DEG, lon: core.get("lon") / DEG });
+function openAirports(what) {
+  airportsFor = what; $("airportsTitle").textContent = what === "start" ? "Start at" : "Going to"; $("airportSearch").value = "";
+  showSheet("airports"); listAirports();
+}
+async function listAirports() {
+  const box = $("airportList"), note = (text) => { const p = document.createElement("p"); p.textContent = text; return p; };
+  if (!fields) box.replaceChildren(note("Fetching the airports…"));
+  try { await askFields(); } catch { return box.replaceChildren(note("The list of airports did not load. Close this and try again.")); }
+  if (sheet !== "airports" || !core) return;
+  const typed = $("airportSearch").value, rows = findFields(fields, typed, hereNow());
+  const row = (left, small, right, act) => {
+    const b = document.createElement("button"), l = document.createElement("span"), r = document.createElement("span"), m = document.createElement("small");
+    m.textContent = small; l.append(left, m); r.textContent = right; b.append(l, r); b.addEventListener("click", (e) => { e.preventDefault(); act(); }); return b;
+  };
+  box.replaceChildren(...(airportsFor === "going" && going && !typed ? [row("Nowhere in particular", "Clear " + going.name, "", () => goTo(null))] : []),
+    ...rows.map((f) => row(`${icao(f.id)}  ${f.name}`, f.town, f.nm < 0.5 ? "here" : Math.round(f.nm) + " NM", () => (airportsFor === "start" ? startFrom(f) : goTo(f)))),
+    ...(rows.length ? [] : [note(`Nothing called “${typed.trim()}” has ground to fly over yet.`)]));
+}
+$("airportSearch").addEventListener("input", listAirports);
+for (const type of ["keydown", "keyup"]) $("airportSearch").addEventListener(type, (e) => { if (e.key !== "Escape") e.stopPropagation?.(); if (type === "keydown" && e.key === "Enter") $("airportSearch").blur?.(); });
+tap("airportsDone", () => showSheet(airportsFor === "start" || briefShown ? "menu" : null));
+tap("toBtn", () => openAirports("going"));
+press("going", () => openAirports("going"));
+function startFrom(f) { chosenStart = [f.start, `${f.name}, longest runway`]; showSheet("menu"); pick("start", f.start); }
+function goTo(f) {
+  going = f; if (!f) cruise.course = false;
+  relayout(); showSheet(briefShown ? "menu" : null); paintGoing(); paintCruise(); ensureFrame();
+}
+/** The way to the field as it is now, or null. */
+function wayThere() {
+  if (!going || !core) return null;
+  const s = core.snapshot(), gal = 6 * 0.45359237;
+  return route({ ...hereNow(), groundSpeed: s.ground_speed, fuelGal: Math.max(0, s.fuel_left / gal - 1.5) + Math.max(0, s.fuel_right / gal - 1.5), gph: s.fuel_flow * 3600 / gal, variation: (s.magnetic_variation || 0) / DEG }, going);
+}
+let goingAt = 0;
+/** The two lines between the buttons, twice a second, and the sheet's own while that is open. */
+function paintGoing() {
+  const r = wayThere(); goingAt = performance.now();
+  $("going").hidden = !r || !layout.going;
+  if (r) { const l = routeLines(r, going.id); $("goingTop").textContent = l.top; $("goingBelow").textContent = l.below; $("going").classList.toggle("low", l.low); }
+  if (sheet !== "menu") return;
+  $("toBtn").textContent = going ? icao(going.id) : "Choose"; $("toWords").hidden = !r; $("toWords").textContent = r ? `${going.name}: ${routeWords(r)}` : "";
+}
+
+// ---- The airplane's own autopilot, and faster time under it (cruise.js) ----------------------------------------------------
+let cruise = createCruise(), rate = 1, engagedAt = 0;
+const hasCruise = () => !sr71 && !!core?.settable.includes("ap_vertical");
+/** Whether an autopilot has the stick: the airplane's own, or a program. */
+const autopilotFlies = () => (cruise.on && core.get("autopilot_engaged") > 0.5) || !!(programs?.flies("pitch") && programs.flies("roll"));
+function setCruise(on, why = "") {
+  if (on === cruise.on) return;
+  if (on) {
+    const no = refuses(core.snapshot());
+    if (no) return say(no);
+    for (const p of programs?.host.programs ?? []) if (p.engaged && p.program.holds.some((n) => ["pitch", "roll", "yaw", "trim"].includes(n))) programs.host.release(p);
+    notePrograms();
+  }
+  for (const [name, value] of on ? engage(cruise, core.snapshot()) : letGo(cruise)) setItem(name, value);
+  engagedAt = core.get("tick");
+  if (!on) rate = 1;
+  if (why) say(why, "caution", "cruise");
+  if (paused) noteFlight();
+  paintCruise(); ensureFrame();
+}
+/** Before a tick is flown: the pilot's hand takes the stick back at once, and once a second the airplane's knobs are turned as the cruise wants them. */
+function stepCruise(tick, hand) {
+  if (!cruise.on) return;
+  if (Math.abs(hand[0]) > RULE.take || Math.abs(hand[1]) > RULE.take) return setCruise(false, "AUTOPILOT OFF: YOU HAVE THE STICK");
+  if (core.get("contacts") > 0) return setCruise(false, "AUTOPILOT OFF: ON THE GROUND");
+  if (Math.abs(core.get("roll")) > RULE.over) return setCruise(false, "AUTOPILOT OFF: BANKED PAST 60 DEGREES");
+  if (tick % RULE.every) return;
+  if (programs?.flies("pitch", "roll", "trim")) return setCruise(false);
+  if (tick - engagedAt > core.schema.tick_hz && core.get("autopilot_engaged") < 0.5) return setCruise(false, "THE AUTOPILOT LET GO: NO POWER TO IT");
+  for (const [name, value] of lookAhead(cruise, core.snapshot(), core.panel(), going && way(hereNow(), going).course)) setItem(name, value);
+}
+function steer(v) {
+  if (v === "course" && !going) return openAirports("going");
+  if (v === "off") return setCruise(false);
+  setCruise(true);
+  if (cruise.on) { cruise.course = v === "course"; if (paused) noteFlight(); }
+  paintCruise(); ensureFrame();
+}
+function turnHeading(by) {
+  if (!cruise.on) return;
+  cruise.course = false; setItem("heading_bug", (nextStop(core.panel().heading_bug, RULE.step.heading, by) + 360) % 360);
+  if (paused) noteFlight(); paintCruise(); ensureFrame();
+}
+function turnAltitude(by) { if (cruise.on) { cruise.altitude = Math.max(0, Math.min(RULE.ceiling, nextStop(cruise.altitude, RULE.step.altitude, by))); if (paused) noteFlight(); paintCruise(); ensureFrame(); } }
+/** A knob on a sheet: a tap is one stop, held it goes on. */
+const dial = (id, f) => { let again = 0; const stop = () => { clearInterval(again); again = 0; }; press(id, () => { f(); stop(); again = setInterval(f, 220); }, stop); addEventListener("blur", stop); };
+dial("apHeadingDown", () => turnHeading(-1)); dial("apHeadingUp", () => turnHeading(1)); dial("apAltitudeDown", () => turnAltitude(-1)); dial("apAltitudeUp", () => turnAltitude(1));
+/** Why time can't run faster now, or null. A hand on the stick, the yoke's keys or the trim is the pilot flying; the throttle is only set. */
+function whySlowly() {
+  const f = travelToHand(stick), k = heldValues(keys, runtime.vehicle);
+  return slowly({ live: mode === "live" && !modelSeat, flown: autopilotFlies(), agl: core.get("agl"), contacts: core.get("contacts"), waiting: landWait || waiting,
+    hands: (stick.id !== null && (f.pitch !== 0 || f.roll !== 0)) || !!(k.pitch || k.roll || k.rudder || k.trim || trimBtn), engine: sr71 || core.get("engine_running") > 0.5, near: going ? way(hereNow(), going).nm : null });
+}
+function askRate(n) {
+  const why = n > 1 ? whySlowly() : null;
+  if (why) say(why.toUpperCase().replace(/\.$/, ""), "info", "rate"); else rate = n;
+  paintCruise(); ensureFrame();
+}
+/** At the start of every frame: back to the pilot's own pace the moment anything asks for them. */
+function keepRate() {
+  if (rate === 1) return;
+  const why = whySlowly();
+  if (why) { rate = 1; say(why.toUpperCase().replace(/\.$/, ""), "caution", "rate"); paintCruise(); }
+}
+for (const [id, f] of [["sSteer", steer], ["sRate", (v) => askRate(Number(v))]]) for (const b of $(id).querySelectorAll("button")) b.addEventListener("click", (e) => { e.preventDefault(); f(b.dataset.v); });
+function paintCruise() {
+  $("cruise").hidden = !hasCruise();
+  if (!core || !hasCruise() || sheet !== "systems") return;
+  const air = core.get("contacts") === 0, bug = core.panel().heading_bug, set = !cruise.on ? "off" : cruise.course ? "course" : "heading";
+  $("systems").classList.toggle("flying", air);
+  for (const b of $("sSteer").querySelectorAll("button")) b.classList.toggle("on", b.dataset.v === set);
+  for (const b of $("sRate").querySelectorAll("button")) b.classList.toggle("on", Number(b.dataset.v) === rate);
+  $("steerCourse").textContent = going ? "To " + icao(going.id) : "Course";
+  $("apHeading").textContent = cruise.on ? String(bug || 360).padStart(3, "0") + "°" : "–"; $("apAltitude").textContent = cruise.on ? cruise.altitude.toLocaleString("en-US") + " ft" : "–";
+  for (const id of ["apHeadingDown", "apHeadingUp", "apAltitudeDown", "apAltitudeUp"]) $(id).disabled = !cruise.on;
+  $("apNote").textContent = cruise.on ? "The throttle and the mixture stay yours. The stick takes the airplane back." : air ? "" : "It engages once you are airborne.";
+}
 
 // ---- The Programs sheet: what can fly or draw beside the pilot, each with one switch ---------------------------------
 // The programs aboard, the autopilot first, are listed by programs/page.js. Under them, the page's own four training displays:
@@ -768,7 +932,7 @@ function syncControls(force = false) {
   const now = performance.now(), brake = parking || !core || core.get("contacts") > 0 ? "" : "hidden";
   if ($("brake").style.visibility !== brake) $("brake").style.visibility = brake;       // a brake is for the ground
   if (sysOn() && core?.schema?.c172_systems && (force || now - syncedAt > 500)) {
-    syncedAt = now;
+    syncedAt = now; paintCruise();
     const y = readSystems(core.snapshot(), core.schema, toRunway), row = (k, v, warn) => `<span class="cap" style="align-self:center">${k}</span><span class="val"${warn ? ' style="color:var(--amber)"' : ""}>${v}</span>`;
     $("sysRead").innerHTML = [row("RPM", Math.round(y.rpm / 10) * 10), row("Manifold", y.manifold.toFixed(1) + " in"), row("Fuel flow", y.fuelFlowGph.toFixed(1) + " gph"),
       row("Fuel L / R", `${y.fuelGal[0].toFixed(1)} / ${y.fuelGal[1].toFixed(1)} gal`), row("EGT", Math.round(y.egtF) + " °F"), row("Oil", `${Math.round(y.oilF)} °F  ${Math.round(y.oilPsi)} psi`),
@@ -777,7 +941,7 @@ function syncControls(force = false) {
   }
 }
 // ---- The sheets: one at a time ------------------------------------------------------------------------------------------
-const SHEETS = ["menu", "programs", "settings", "systems", "help"];
+const SHEETS = ["menu", "airports", "programs", "settings", "systems", "help"];
 let sheet = null, bindTimer = 0, bindScreen = null;
 const menuOpen = () => sheet === "menu", helpOpen = () => sheet === "help";
 /** Open one, or none (`null`). While a flight waits for Fly, none is the Flight sheet: there is nothing else to go back to. */
@@ -789,7 +953,7 @@ function showSheet(name) {
   for (const id of SHEETS) $(id).classList.toggle("open", id === name);
   for (const [button, id] of [["menuBtn", "menu"], ["programsBtn", "programs"]]) $(button).setAttribute("aria-expanded", String(id === name));
   if (name === "menu") paintFlight();
-  if (name === "systems") syncControls(true);
+  if (name === "systems") { syncControls(true); paintCruise(); }
   if (name === "programs") paintPrograms();
   if (name === "settings") { paintFeel(); showView(); $("helpBtn").textContent = { touch: "Touch", gamepad: "Controller", mouse: "Mouse", keyboard: "Keys" }[deviceNow()]; }
   // The controllers' binding screen (gamepad.js) is on the Controls sheet and runs only while that is open.
@@ -809,7 +973,7 @@ function openBrief(title, lines) {
 }
 /** `note`: what this start is for, when it is an exercise a link opened. */
 function openFlight(note = "") {
-  $("flightNote").textContent = note; $("flightNote").hidden = !note;
+  $("flightNote").textContent = note; $("flightNote").hidden = !note; offerKept();
   briefShown = true; briefOwn = false; before(true); showSheet("menu"); holdForBrief();
 }
 const before = (on) => document.body.classList.toggle("before", on);
@@ -1069,9 +1233,11 @@ function setPaused(on, quiet = false) {
   paused = on; $("pause").classList.toggle("on", on); $("pause").innerHTML = on ? PLAY_ICON : PAUSE_ICON; $("pause").setAttribute("aria-label", on ? "Resume the flight" : "Pause the flight");
   if (on) armPausePoll(); else if (pausePoll) { clearInterval(pausePoll); pausePoll = 0; }
   if (on && !quiet) noteFlight();
-  if (on) { acc = 0; alpha = 1; }
+  if (on) { acc = 0; alpha = 1; rate = 1; }
+  awake.want(!on && document.visibilityState !== "hidden");
   ensureFrame();
 }
+const awake = createAwake();      // the screen stays on while something flies
 let instrumentsOn = true;
 function setInstruments(on) { instrumentsOn = on; resize(); }
 let panelCfg = panelConfig(null), panelNow = null, readings = null;
@@ -1108,7 +1274,7 @@ function readInput(dt, onGround) {
   const axes = turn?.axes, analog = axes?.pitch != null || axes?.roll != null;
   const handOn = stick.id !== null || mouse.locked || handYoke.pitch !== 0 || handYoke.roll !== 0, padOn = pad.axes.pitch !== 0 || pad.axes.roll !== 0;
   if (handOn) stickHands = "hand"; else if (padOn || analog) stickHands = "pad"; else if (held.pitch || held.roll) stickHands = "keys";
-  const holding = !sr71 && stickHands === "keys" && keyHoldIsOn() && !programs?.flies("pitch", "roll") && !handOn && !padOn;
+  const holding = !sr71 && stickHands === "keys" && keyHoldIsOn() && !programs?.flies("pitch", "roll") && !cruise.on && !handOn && !padOn;
   if (holding && flying) {
     stepKeyHold(keyHold, held, { pitch: core.get("pitch"), roll: core.get("roll"), pitchRate: core.get("pitch_rate"), rollRate: core.get("roll_rate"), yawRate: core.get("yaw_rate"),
       onGround, stall: core.get("stall_warning") > 0.5, agl: core.get("agl"), throttle: input.throttle }, dt, q, qRef);
@@ -1128,7 +1294,8 @@ function readInput(dt, onGround) {
   // The pedals. The auto-rudder holds the centreline on the ground and the ball in the air; the SR-71 has its own
   // yaw damper in the air (its SAS), so there it only holds the centreline. It learns nothing while the flight is
   // paused or a program has the pedals.
-  const feet = lim(pad.axes.rudder + yoke.rudder), on = assistIsOn() && !programs?.flies("yaw");
+  const steering = onGround && hands === "touch" && stick.id !== null ? fingerSteer(travelToHand(stick).roll, core.get("ground_speed")) : 0;
+  const feet = lim(pad.axes.rudder + yoke.rudder + steering), on = assistIsOn() && !programs?.flies("yaw");
   let rudder = feet, line = null;
   if (on && (onGround || !sr71)) {
     if (flying) {
@@ -1149,6 +1316,7 @@ function readInput(dt, onGround) {
   if (wheel) nudgeTrim(wheel);
   // The brakes: B, the brake button or a controller's button for both; comma and full stop or toe-brake axes for one
   // side; the parking brake holds both until it is let off.
+  if (flying) parkByHand(core.get("tick"));
   const both = brakeHeld || brakeTap || pad.held.brakes || parking ? 1 : 0;
   brakeTap = false;
   input.brakeLeft = Math.max(both, held.brakeLeft, pad.axes.brakeLeft);
@@ -1256,7 +1424,7 @@ function reset(old = null, waiting = false) {
   if (briefShown && core && !waiting) closeBrief();
   renderer?.jumped?.();
   if (!core) return;
-  land?.home(); landWait = false;
+  land?.home(); landWait = false; rate = 1; cruise = createCruise(); stoodAt = null; keptAt = 0; keptOver = false;
   PLACE = PLACES[where];
   const mission = sr71 ? null : checkride?.start() ?? null;
   if (mission) PLACE = mission.place;
@@ -1325,9 +1493,9 @@ function reset(old = null, waiting = false) {
   view.towerEye = null;       // the tower is placed again, beside wherever this flight starts
   const airborne = PLACE.spawn?.kind === "airborne";
   // Cruise links hold the trim and throttle the spawn was solved with, instead of the final's nose-up trim and 25 percent.
-  const cruise = PLACE.trimmed ?? null;
+  const steady = PLACE.trimmed ?? null;
   // A mission's start holds what its scenario trimmed the core to.
-  const set = mission ? { trim: core.get("trim"), throttle: core.get("throttle") } : approach ?? cruise ?? (airborne ? FINAL : { trim: 0, throttle: 0 });
+  const set = mission ? { trim: core.get("trim"), throttle: core.get("throttle") } : approach ?? steady ?? (airborne ? FINAL : { trim: 0, throttle: 0 });
   Object.assign(input, { pitch: 0, roll: 0, rudder: 0, trim: set.trim, throttle: !mission && where === "power180" ? 0 : set.throttle, brake: 0, brakeLeft: 0, brakeRight: 0 });
   // Hands and feet at rest, the parking brake off, nothing flown yet; the auto-rudder says so when it is on.
   yoke = createYoke(); handYoke = createHand(); assist = createAssist(); trimKey = createTrimKey(); mouse.pos = { x: 0, y: 0 }; parking = false; flownControls = null;
@@ -1393,8 +1561,50 @@ function noteFlight(withState = paused) {
   let next = url(state);
   linkLog = !!state?.log;
   if (state?.log && (location.origin + location.pathname + next).length >= URL_LIMIT) { next = url({ ...state, log: null }); linkLog = false; }
-  if (state && !linkLog && !forked && mode === "live" && history_.save(recorder, core.get("tick"), core.fingerprint())) history_.pack().catch(() => {});
+  if (state && mode === "live") keepFlight(true, next);
   if (location.search + location.hash !== next) history.replaceState(null, "", next);
+}
+const KEEP_EVERY = 3000, NO_ROOM = 60000;   // ms of the pilot's own time between two saves in flight, and after one that found no room
+let keptAt = 0, keptOver = false, toldRoom = false, opened = false;      // `opened`: what a link carries is all in, and there is a flight to keep
+/**
+ * Keep the flight as it is now on this device, whole: its log (flight-history.js), and `last`, what it takes to go on with it from its plain
+ * address: the state's own link, the hands and levers, what each program remembers, where it was going. `leaving`: `link` is in the address.
+ */
+function keepFlight(leaving, link = null) {
+  const tick = core.get("tick"), now = performance.now(), over = core.get("status") !== 0;
+  if (!opened || checkride || tick <= flownFrom) return;
+  let last = null;
+  try {
+    link ??= addressNow();
+    const here = hereNow(), at = (countryFields && fields && whereabouts(fields, here)) || null, high = core.get("contacts") > 0 ? "" : `, ${(Math.round(core.get("altitude_msl") / FT / 100) * 100).toLocaleString("en-US")} ft`;
+    last = { link, at: Date.now(), where: at && at + high, over, hands: { input, yoke, handYoke, assist, keyHold, trimKey, cab: { ...cab, startUntil: 0 }, stickHands }, cruise, going,
+      programs: programs?.host.programs.map((p) => [p.name, programs.host.save(p)]) ?? [] };
+    // (A program may remember 16 MB. One that does goes on afresh after an end without a word; a pause keeps it, where there is room.)
+    if (!leaving) last.programs = last.programs.filter(([, s]) => !((s?.memory?.bytes.length ?? 0) > 60000));
+  } catch (err) { console.warn("this instant is not kept: " + err); }
+  const ok = history_.save(forked ? null : recorder, tick, core.fingerprint(), leaving, last);
+  keptAt = ok ? now : now + NO_ROOM; keptOver = over;
+  if (ok) history_.pack().catch(() => {});
+  else if (store && last && !toldRoom) { toldRoom = true; say("NO ROOM ON THIS DEVICE TO KEEP THE FLIGHT", "caution", "room"); }
+  // Kept without the address: one that names an earlier instant of this flight would open that. Its start and the button there open this.
+  if (ok && last && !leaving && /[#&]s=/.test(location.hash)) noteFlight(false);
+}
+/** The address of this instant, without its log. */
+function addressNow() {
+  const ms = epoch.getTime() + skyShift * 3600000, sec = Math.min(sky.to.getTime(), Math.max(sky.from.getTime(), Math.round(ms / 1000) * 1000));
+  return buildUrl({ ...sceneNow(), time: new Date(sec).toISOString().replace(".000Z", "Z"), state: { ok: true, text: encodeState(core.saveState(), pageState(ms)) } }, flightCatalog);
+}
+/** What this device kept at exactly the instant that was just opened: the hands, the programs and the way go on as they were. */
+function resumeKept(last) {
+  if (last?.hands) {
+    const { cab: c, stickHands: whose, ...h } = last.hands;
+    Object.assign(input, h.input); yoke = h.yoke; handYoke = h.handYoke; assist = h.assist; keyHold = h.keyHold; trimKey = h.trimKey; stickHands = whose; if (!sr71) Object.assign(cab, c);
+    for (const [name, was] of last.programs ?? []) { const p = programs?.host.programs.find((q) => q.name === name); if (p && was) programs.host.resume(p, was); }
+    notePrograms(); going = last.going ?? null; Object.assign(cruise, last.cruise);
+  }
+  // From a link alone: what its panel says the autopilot is doing, at the height it is at.
+  if (hasCruise() && !cruise.on && core.panel().autopilot === 1) Object.assign(cruise, { on: true, altitude: Math.round(core.get("altimeter_altitude") / FT / 100) * 100 });
+  engagedAt = core.get("tick"); syncControls(true); relayout(); paintGoing();
 }
 /** What the page keeps outside the core, for a state link: the light, the look, the panel's gyros, the autopilot. */
 function pageState(lightMs) {
@@ -1622,6 +1832,7 @@ function flyLive(ticks, dt, from, to) {
   for (let k = 0; k < ticks && mode === "live"; k++) {
     advanceKeys(keyline, tickTime(k, ticks, from, to));
     const tick = core.get("tick"), analog = readInput(step, core.get("contacts") > 0), again = held?.recorder === recorder && held.tick === tick;
+    if (!again) stepCruise(tick, analog);
     const controls = again ? held.controls : flown(analog);
     held = null;
     if (programs && !again) work.autopilot += programs.ms;
@@ -1710,7 +1921,7 @@ function relayout() {
   // Keep the portrait thumb controls and engine strip, with the six
   // installed instruments filling the space between the stick and throttle.
   const eye = seat && H > W ? stationAt(pilotSeat.station.fs, pilotSeat.station.bl, pilotSeat.station.wl) : null;
-  layout = layoutPanel({ width: W, height: H, inset, instruments: instrumentsOn, sill, cy, systems: !!runtime?.aircraft?.systems,
+  layout = layoutPanel({ width: W, height: H, inset, instruments: instrumentsOn, sill, cy, systems: !!runtime?.aircraft?.systems, going: !!going,
     panel3d: view.mode === "cockpit" && (W >= H || (seat && hands !== "touch")), primary: eye && primaryBounds(W, cy, F, eye), dials: eye && dialsOnScreen(W, cy, F, eye) });
   layout.sill = sill;
   if (focusPose && H > W) {
@@ -1735,6 +1946,12 @@ function relayout() {
   hudClear = true;
   panel.setLayout(layout, Math.min(3, devicePixelRatio || 1));
   place($("quick"), layout.quick); place($("topright"), layout.topright); place($("thumbs"), hands === "touch" ? layout.thumbs : null); place($("trims"), hands === "touch" ? layout.trim : null);
+  // Between the buttons at the top, clear of the heading strip and of the dual controls' button.
+  if (going && !dual) {
+    const x = layout.quick.x + layout.quick.w + 8, strip = layout.items.headingStrip, end = Math.min(layout.topright.x, strip && strip.y < layout.quick.y + 44 && strip.x > x ? strip.x : Infinity) - 8;
+    if (end - x >= 104) layout.going = { x, y: layout.quick.y, w: Math.min(168, end - x), h: 44 };
+  }
+  if (layout.going) place($("going"), layout.going);
   $("flaps").classList.toggle("grid", !!layout.flaps.grid);
   // The brake's own size, and the flap selector across (thumb row) or down (beside the 3D panel).
   $("thumbs").style.gap = layout.flaps.grid ? "4px" : "";
@@ -1758,7 +1975,7 @@ function hud(s, ys) {
   // annunciation line that clears, a quiet caption with the height above the ground and the time. The engine strip and
   // the flight display are the panel's (panel.js). The device report (gfx/report.js) takes the caption's place.
   let pills = null;
-  for (const r of drawModes(ctx, layout.fma, { ap: { on: ap.on, headingDeg: ap.heading / DEG - (panelCfg.variationEast ?? 0), pitchDeg: ap.pitch / DEG }, paused, replay: mode === "replay" ? `REPLAY ${s.tick}/${replay.log.end.tick}` : null })) { mark(r.x, r.y, r.w, r.h, 1); pills = Math.max(pills ?? 0, r.x + r.w); }
+  for (const r of drawModes(ctx, layout.fma, { ap: { on: ap.on, headingDeg: ap.heading / DEG - (panelCfg.variationEast ?? 0), pitchDeg: ap.pitch / DEG }, rate, cruise: cruise.on && mode === "live" ? { to: cruise.course && going ? icao(going.id) : null, heading: core.panel().heading_bug || 360, altitude: cruise.altitude } : null, paused, replay: mode === "replay" ? `REPLAY ${s.tick}/${replay.log.end.tick}` : null })) { mark(r.x, r.y, r.w, r.h, 1); pills = Math.max(pills ?? 0, r.x + r.w); }
   // The pilot's own controls, announced when they change: the auto-rudder's state (at the start of a flight when it is
   // on, and whenever it is switched), the brakes while held, the parking brake, and a take-off roll begun against it.
   const fl = flownNow(), braking = Math.max(fl.brakeLeft, fl.brakeRight) > 0, own = [];
@@ -1956,6 +2173,7 @@ function paint(a = 1) {
   if (dual) deckPanel = runtime.observe({ readings: instrumentsOn ? readings : null, jet, sas: !!sr71?.state().sas });
   hudRects = drawn.splice(0);
   syncControls(); hintNow();
+  if ((going || sheet === "menu") && t1 - goingAt > 500) paintGoing();
   programs?.show(sheet === "programs", t1);
   work.hud = performance.now() - t1;
   if (recording) meter.leave();
@@ -2075,7 +2293,9 @@ function frame(now) {
   }
   // The flight is stepped until it has reached the frame's time (never short of it), and drawn `alpha` of the way from
   // the tick before to the newest: 1 when the frame falls on a tick.
-  acc = paused || waiting ? 0 : (whole ? 0 : acc) + dt;
+  // Faster time (cruise.js) is more of the same ticks a frame, each flown as any other: the log cannot tell.
+  keepRate();
+  acc = paused || waiting ? 0 : (whole ? 0 : acc) + dt * rate;
   const hz = core.schema.tick_hz, ticks = Math.max(0, Math.ceil(acc * hz - 1e-6));
   acc -= ticks / hz;
   alpha = Math.min(1, Math.max(0, 1 + acc * hz));
@@ -2092,12 +2312,13 @@ function frame(now) {
     flyLive(budget, dt, keysFrom, keyWall);
   } else if (mode === "replay") stepReplay(ticks);
   if (++drawnFrames % 32 === 0) {
+    if (!paused) awake.want(document.visibilityState !== "hidden");
     land?.follow(core.get("lat") / DEG, core.get("lon") / DEG);
     // The autopilot's heading is shown magnetic: by the field here (the core's), not by the one the flight left.
     if (land) { const east = core.get("magnetic_variation") / DEG; if (Math.abs(east - (panelCfg.variationEast ?? 1e3)) > 1) panelCfg.variationEast = east; }
-    // A long flight's log goes to the device as it fills, so that leaving the page has only the end of it to write.
-    if (mode === "live" && !forked && recorder.parts.length > history_.parts && history_.save(recorder, core.get("tick"), core.fingerprint(), false)) history_.pack().catch(() => {});
   }
+  // A phone ends a page without a word: the flight is on the device every few seconds, and once more when it is over.
+  if (mode === "live" && !paused && !waiting && !keptOver && (performance.now() - keptAt > KEEP_EVERY || core.get("status") !== 0)) keepFlight(false);
   work.step = performance.now() - t0 - work.autopilot;
   if (recording) meter.leave();
   // "late" only while the loop is sure to run again on the next refresh: flying, paced, more than one refresh a frame.
@@ -2190,7 +2411,7 @@ async function boardPrograms() {
   paintPrograms();
 }
 /** The heading a program aboard says it holds, magnetic degrees, or null. */
-function headingBug() { const v = programs?.host.bus("heading_bug") ?? NaN; return Number.isFinite(v) ? v / DEG - (panelCfg.variationEast ?? 0) : null; }
+function headingBug() { if (cruise.on) return core.panel().heading_bug; const v = programs?.host.bus("heading_bug") ?? NaN; return Number.isFinite(v) ? v / DEG - (panelCfg.variationEast ?? 0) : null; }
 const drawModules = () => Promise.all([import("./lab/hero/renderer.js"), import("./lab/hero/world/index.js"), params.get("veg") !== "0" ? import("./lab/hero/veg/index.js") : null]);
 /** Let a frame be drawn, then go on. A hidden tab draws none: go on anyway. */
 const nextFrame = () => new Promise((done) => { const t = setTimeout(done, 100); requestAnimationFrame(() => setTimeout(() => { clearTimeout(t); done(); }, 0)); });
@@ -2255,9 +2476,10 @@ export async function bootFlight(scene, catalog = null) {
     const { airport, end, other } = elsewhere || !field ? runwayEnd(world.manifest, START.airport, START.runway) : field;
     // The auto-rudder's centrelines: the region's now, the country's when they have come.
     runways = runwayList(world.manifest);
-    if (land) bytes(COUNTRY.base + COUNTRY.airports, "low").then((b) => {
+    if (land) askCountryFields().then((all) => {
       const own = new Set(world.manifest.airports.map((a) => a.id));
-      runways = runwayList({ airports: [...world.manifest.airports, ...JSON.parse(new TextDecoder().decode(b)).filter((a) => !own.has(a.id))] });
+      runways = runwayList({ airports: [...world.manifest.airports, ...all.filter((a) => !own.has(a.id))] });
+      return askFields();
     }).catch(() => {});
     // The weather (web/wx/flight.js), fetched alongside the rest and resolved before the renderer exists, so no frame
     // runs against an unstarted core while it is fetched: today's at the station nearest the start for wx=live.
@@ -2446,10 +2668,12 @@ export async function bootFlight(scene, catalog = null) {
     const restored = scene.state ? restoreState(scene.state) : false;
     if (restored && land) await land.around(core.get("lat") / DEG, core.get("lon") / DEG).catch(() => {});   // the flight stands anywhere in the country
     // Too long for the link: this device may have how the flight got here. Then it is the whole flight again, Replay and Log too.
-    if (restored && forked && !stateNote) {
-      const kept = await history_.find(core.get("tick"), core.fingerprint()).catch(() => null);
-      if (kept) { Object.assign(recorder, kept); forked = false; }
+    if (restored && !stateNote) {
+      const last = history_.last(core.get("tick"), core.fingerprint()), log = await history_.find(core.get("tick"), core.fingerprint()).catch(() => null);
+      if (log) { Object.assign(recorder, log); forked = false; }
+      resumeKept(last);
     }
+    opened = true;
     noteFlight();
     if (sr71) setInstruments(false);
     // The Flight sheet, over the flight it describes. A state link shows its instant, or its refusal, instead.
@@ -2486,6 +2710,8 @@ export async function bootFlight(scene, catalog = null) {
     window.sim = {
       /** The programs aboard (programs/page.js): programs.load(bytes, name), programs.host.engage(program), programs.airspace. */
       programs,
+      /** The airplane's own autopilot as the Systems sheet has it (cruise.js), how many times as fast time runs, and the field the flight goes to. */
+      cruise: () => ({ ...cruise }), rate: () => rate, going: () => going,
       /** The aircraft's own autopilot: toggle it, and read what it is doing. */
       autopilot: () => toggleAutopilot(), ap: () => { const p = programs?.own() ?? null; return { loaded: p !== null, on: ap.on, calls: p?.calls ?? 0, ms: p?.ms ?? 0, heading: ap.heading, pitch: ap.pitch }; },
       sr71: () => sr71?.state() ?? null,

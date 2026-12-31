@@ -101,13 +101,14 @@
   .line select option { color: #14181e; background: #fff; }
   .line input[type="text"] { width: 8em; cursor: text; -webkit-user-select: text; user-select: text; }
   .line input::placeholder { color: var(--cyan); opacity: 1; }
+  .line button.value { min-width: 44px; }   /* "On" is 24 pt of text: a finger's target all the same */
   .line .value.on { background: transparent; }
   .line .off { color: var(--dim); }
   .line small { display: block; margin-top: 2px; font: 500 13px/1.3 var(--font); color: var(--dim); white-space: normal; }
   .lines p { padding: 8px 0; font: 500 13px/1.45 var(--font); }
   .acts { display: flex; flex-direction: column; gap: 12px; }
   .sheet .row h1 { flex: 1; }
-  .sheet .row > #settingsDone, .sheet .row > #helpClose, .sheet .row > #sysClose { flex: 0 0 88px; }
+  .sheet .row > #settingsDone, .sheet .row > #helpClose, .sheet .row > #sysClose, .sheet .row > #airportsDone { flex: 0 0 88px; }
   .sheet a.button { flex: 1 1 0; display: flex; align-items: center; justify-content: center; min-height: 44px; padding: 0 8px; text-align: center; border: 1px solid var(--hair); border-radius: var(--radius); background: var(--surface); color: var(--ink); font: 600 15px/1.15 var(--font); text-decoration: none; }
   .sheet summary { min-height: 44px; display: flex; align-items: center; justify-content: space-between; font: 600 16px/1.3 var(--font); cursor: pointer; list-style: none; }
   .sheet summary::-webkit-details-marker { display: none; }
@@ -115,6 +116,19 @@
   #about, #bindings { font: 500 13px/1.45 var(--font); }
   #weatherReport { max-height: 40vh; overflow: auto; }
   .line .knob { display: flex; align-items: center; gap: 12px; } .line .knob button { flex: 0 0 44px; min-height: 44px; } .line .knob span { min-width: 4ch; text-align: center; font: 600 15px var(--mono); }
+  .row .knob { flex: 1; display: flex; align-items: center; justify-content: space-between; } .row .knob button { flex: 0 0 64px; font-size: 20px; } .row .knob span { font: 600 17px var(--mono); }
+  #systems.flying #cruise { order: -1; } #systems.flying > .row:first-child { order: -2; }
+  #cruise p:empty { display: none; }
+  .seg button:disabled { color: var(--faint); }
+  #going { position: fixed; z-index: 3; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; padding: 0 4px; white-space: nowrap; font: 700 13px/1 var(--font); font-variant-numeric: tabular-nums; }
+  #going span { font: 600 12px/1 var(--font); color: var(--dim); } #going.low span { color: var(--amber); } #going[hidden], #goOn[hidden], #goOnWords:empty { display: none; }
+  body.before #going { display: none; }
+  #goOn small { display: block; margin-top: 4px; font: 500 13px/1.2 var(--font); opacity: .75; }
+  /* The list scrolls under a keyboard that takes the lower half of a phone, so the sheet stands at the top and is as tall as it can be. */
+  #airports { bottom: calc(env(safe-area-inset-bottom, 0px) + 8px); }
+  #airportSearch { box-sizing: border-box; width: 100%; min-height: 48px; flex: 0 0 auto; padding: 0 12px; border: 1px solid var(--hair); border-radius: var(--radius); background: transparent; color: var(--ink); font: 600 17px/1.2 var(--font); -webkit-user-select: text; user-select: text; }
+  #airportList button { display: flex; align-items: center; justify-content: space-between; gap: 12px; width: 100%; min-height: 56px; flex: 0 0 auto; padding: 4px 0; text-align: left; border: 0; border-bottom: 1px solid var(--hair); border-radius: 0; background: none; -webkit-backdrop-filter: none; backdrop-filter: none; font: 600 16px/1.3 var(--font); touch-action: pan-y; }
+  #airportList small { display: block; font: 500 13px/1.3 var(--font); color: var(--dim); } #airportList span:last-child { flex: 0 0 auto; color: var(--dim); font-weight: 500; }
   .line.sub { padding-left: 16px; min-height: 44px; font-weight: 500; }
   .line .say { flex: 1 1 0; width: auto; text-align: left; text-align-last: left; }
   #aboard .radio { white-space: pre-line; overflow-wrap: anywhere; }
@@ -236,7 +250,7 @@
     button, .sheet { border-width: 2px; }
   }
   /* The sky, orbit and a refused link hide the flight's controls before a module runs, so a phone never paints them first. */
-  html:not(.mode-flight) :is(#quick, #topright, #thumbs, #trims, #menu, #programs, #settings, #systems, #brief, #help, #inst) { display: none !important; }
+  html:not(.mode-flight) :is(#quick, #topright, #thumbs, #trims, #menu, #airports, #going, #programs, #settings, #systems, #brief, #help, #inst) { display: none !important; }
   html.mode-refused #boot { display: none; }
   /* The page for a browser without WebGPU (webgpu.js). */
   #unsupported { position: fixed; inset: 0; overflow-y: auto; touch-action: pan-y; display: grid; place-items: center; background: var(--bg);
@@ -367,6 +381,8 @@
 <div id="quick" class="group" role="toolbar" aria-label="Flight">
   <button id="menuBtn" aria-label="Flight: what you fly, from where, the weather and the time" aria-expanded="false">Flight</button>
 </div>
+<!-- Where the flight is going (airports.js): bearing, distance, time and fuel left there. Only while a field has been chosen. -->
+<button id="going" hidden aria-label="Where you are going: bearing, distance, time to go and fuel left there"><b id="goingTop"></b><span id="goingBelow"></span></button>
 <div id="topright" class="group" role="toolbar" aria-label="Systems, programs and pause">
   <button id="sysBtn" aria-label="Systems: mixture, carburettor heat, magnetos, fuel selector, starter, engine and electrical readings">SYS</button>
   <button id="programsBtn" aria-label="Programs: the autopilot, your own programs, the radio and the training displays" aria-expanded="false"><span class="wide">Programs</span><span class="narrow">{ }</span></button>
@@ -390,6 +406,15 @@
   <div class="row"><span class="lab">Starter</span><button id="sStart" aria-label="Turn the key to START while held">Hold to start</button></div>
   <div class="row"><span class="lab">Fuel</span><div class="seg" id="sFuel"><button data-v="left">Left</button><button data-v="both">Both</button><button data-v="right">Right</button><button data-v="off">Off</button></div></div>
   <div class="row"><button id="fillTanks" aria-label="Fill both fuel tanks">Fill the tanks</button></div>
+  <!-- The airplane's own autopilot (cruise.js) and the pace of time under it; first on the sheet once it flies. -->
+  <div id="cruise" class="acts">
+    <h2>Autopilot</h2>
+    <div class="row"><span class="lab">Steers</span><div class="seg" id="sSteer"><button data-v="off">Off</button><button data-v="heading">Heading</button><button data-v="course" id="steerCourse">Course</button></div></div>
+    <div class="row"><span class="lab">Heading</span><div class="knob"><button id="apHeadingDown" aria-label="Autopilot heading left">&minus;</button><span id="apHeading"></span><button id="apHeadingUp" aria-label="Autopilot heading right">+</button></div></div>
+    <div class="row"><span class="lab">Altitude</span><div class="knob"><button id="apAltitudeDown" aria-label="Autopilot altitude down">&minus;</button><span id="apAltitude"></span><button id="apAltitudeUp" aria-label="Autopilot altitude up">+</button></div></div>
+    <div class="row"><span class="lab">Time</span><div class="seg" id="sRate"><button data-v="1" aria-label="Time as it is">1&times;</button><button data-v="2" aria-label="Time twice as fast">2&times;</button><button data-v="4" aria-label="Time four times as fast">4&times;</button><button data-v="8" aria-label="Time eight times as fast">8&times;</button></div></div>
+    <p id="apNote" aria-live="polite"></p>
+  </div>
   <h2>Readings</h2>
   <div id="sysRead" style="display:grid; grid-template-columns: 1fr 1fr; gap: 6px 16px"></div>
 </div>
@@ -409,13 +434,22 @@
     <label class="line" id="weatherLine">Weather<select id="weather"></select></label>
     <div id="weatherReport" hidden></div>
     <label class="line">Time<select id="time"></select></label>
+    <div class="line" id="toLine"><span>Going to<small id="toWords" hidden></small></span><button id="toBtn" class="value" aria-label="Choose where you are going">Choose</button></div>
   </div>
   <div class="acts">
+    <!-- A flight this device still has, not over (flight-history.js unfinished). -->
+    <button id="goOn" class="primary before" hidden>Go on with your flight<small id="goOnWords"></small></button>
     <button id="fly" class="primary before">Fly</button>
     <div class="row after"><button id="reset" aria-label="Start this flight again (R)">Start over</button><button id="replay">Replay</button></div>
     <div class="row"><button id="share">Copy link</button><button id="settingsBtn">Settings</button></div>
     <div id="briefUsage" class="before"></div>
   </div>
+</div>
+<!-- Any field with ground under it, to start at or to go to (airports.js): the nearest, or what is typed. -->
+<div id="airports" class="sheet" role="dialog" aria-labelledby="airportsTitle">
+  <div class="row"><h1 id="airportsTitle">Start at</h1><button id="airportsDone">Done</button></div>
+  <input id="airportSearch" type="text" inputmode="search" enterkeyhint="search" autocomplete="off" autocorrect="off" autocapitalize="characters" spellcheck="false" placeholder="Identifier, name or town" aria-label="Search by identifier, name or town">
+  <div class="lines" id="airportList"></div>
 </div>
 <div id="programs" class="sheet under" role="dialog" aria-label="Programs">
   <h1>Programs</h1>

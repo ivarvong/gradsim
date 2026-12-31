@@ -387,6 +387,13 @@ export const ASSIST = {
   takeover: 0.03,
 };
 
+/**
+ * A finger has no pedals. Rolling slowly on the ground its sideways drag is the feet on the nosewheel: all of it to 15 kt, none from
+ * 35 kt, where the drag is the ailerons' alone, as into a crosswind on the take-off roll (CHOSEN between a fast taxi and the
+ * rudder's own grip on the air). `roll`: the drag past its dead centre, -1..1; `groundSpeed` m/s. The rudder it is, right positive.
+ */
+export const fingerSteer = (roll, groundSpeed) => handCurve(roll) * Math.max(0, Math.min(1, (18 - groundSpeed) / 10.3));
+
 export const createAssist = () => ({ integral: 0, hold: null, wasGround: null, rudder: 0, steadyYaw: 0 });
 
 /**

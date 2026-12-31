@@ -55,7 +55,7 @@ class Element {
   setAttribute() {} getAttribute() { return null; }
   append(...c) { this.children.push(...c); } appendChild(c) { this.children.push(c); return c; }
   replaceChildren(...c) { this.children = c; }
-  querySelectorAll() { return []; } querySelector() { return null; } closest() { return null; }
+  querySelectorAll(what) { return what === "button" ? ROWS.get(this.id) ?? [] : []; } querySelector() { return null; } closest() { return null; }
   getBoundingClientRect() { return { x: 0, y: 0, width: 100, height: 44 }; }
   setPointerCapture() {} remove() {} focus() {} select() {}
   /** Pointer lock is granted at once, as after a click in a browser. */
@@ -66,7 +66,10 @@ class Element {
   /** All text under this element, in order. */
   get text() { return [this.textContent, ...this.children.map((c) => (typeof c === "string" ? c : c.text))].filter(Boolean).join("\n"); }
 }
-const elements = new Map();
+// Of index.html, only the rows of choices are read (a `.seg` and its buttons, with what each is for): the page finds those by asking for a row's buttons.
+const ROWS = new Map([...readFileSync(new URL("index.html", WEB), "utf8").matchAll(/<div (?:id="(\w+)" class="seg"|class="seg" id="(\w+)")[^>]*>([\s\S]*?)<\/div>/g)].map(([, a, b, inside]) => [a ?? b,
+  [...inside.matchAll(/<button([^>]*)>([^<]*)</g)].map(([, attributes, text]) => { const e = new Element(/id="(\w+)"/.exec(attributes)?.[1] ?? ""); e.textContent = text; for (const [, k, v] of attributes.matchAll(/data-(\w+)="([^"]*)"/g)) e.dataset[k] = v; return e; })]));
+const elements = new Map([...ROWS.values()].flat().filter((e) => e.id).map((e) => [e.id, e]));
 /** The element with this id (made on first use: the page's elements all exist). */
 export const $ = (id) => { if (!elements.has(id)) elements.set(id, new Element(id)); return elements.get(id); };
 
@@ -83,7 +86,7 @@ export function install(width, height, coarse) {
   const set = (name, value) => Object.defineProperty(globalThis, name, { value, writable: true, configurable: true });
   set("window", globalThis);
   set("Element", Element); set("HTMLTextAreaElement", class extends Element {}); set("HTMLInputElement", class extends Element {});
-  set("document", { getElementById: $, createElement: (tag) => new Element(tag), addEventListener: listen(handlers.document), querySelectorAll: () => [],
+  set("document", { getElementById: $, createElement: (tag) => new Element(tag), addEventListener: listen(handlers.document), querySelectorAll: (what) => ROWS.get(/^#(\w+) button$/.exec(what)?.[1]) ?? [],
     head: new Element("head"), body: new Element("body"), documentElement: new Element("html"), visibilityState: "visible", pointerLockElement: null, title: "",
     exitPointerLock() { document.pointerLockElement = null; fire(handlers.document, "pointerlockchange", {}); } });
   set("addEventListener", listen(handlers.window)); set("dispatchEvent", () => true);

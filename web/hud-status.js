@@ -154,10 +154,13 @@ const pill = (ctx, x, y, text, fg, bg, h = 24, align = "left", font = "700 13px 
 };
 
 /** The mode line (as an FMA): the autopilot's modes and targets in magenta, PAUSED and REPLAY in white; returns rects. */
-export function drawModes(ctx, at, { ap, paused, replay }) {
+export function drawModes(ctx, at, { ap, cruise = null, rate = 1, paused, replay }) {
   const out = []; let x = at.x;
   const add = (r) => { out.push(r); x = r.x + r.w + 8; };
   if (ap?.on) add(pill(ctx, x, at.y, `AP  HDG ${String(Math.round(((ap.headingDeg % 360) + 360) % 360)).padStart(3, "0")}  PIT ${ap.pitchDeg >= 0 ? "+" : "−"}${Math.abs(Math.round(ap.pitchDeg))}°`, "#fff", "rgba(176,40,150,.88)"));
+  // The airplane's own autopilot (cruise.js): the heading or the field it steers for, and the height it holds or flies to.
+  if (cruise) add(pill(ctx, x, at.y, `AP  ${cruise.to ?? "HDG " + String(cruise.heading).padStart(3, "0")}  ${cruise.altitude.toLocaleString("en-US")} FT`, "#fff", "rgba(176,40,150,.88)"));
+  if (rate > 1) add(pill(ctx, x, at.y, rate + "×", "#071018", "rgba(63,208,255,.9)"));
   if (paused) add(pill(ctx, x, at.y, "PAUSED", "#071018", "rgba(244,246,248,.9)"));
   if (replay) add(pill(ctx, x, at.y, replay, "#071018", "rgba(63,208,255,.9)"));
   return out;

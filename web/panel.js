@@ -49,7 +49,7 @@ const GAP2 = 8;
  * clear for the runway on final, `cy` the boresight's height (45 % down), where the status caption, the mode line (FMA)
  * and the annunciation go.
  */
-export function layoutPanel({ width: W, height: H, inset = { top: 0, right: 0, bottom: 0, left: 0 }, instruments = true, sill: sillIn = null, panel3d = false, primary = null, dials = null, cy: cyIn = null, systems = false }) {
+export function layoutPanel({ width: W, height: H, inset = { top: 0, right: 0, bottom: 0, left: 0 }, instruments = true, sill: sillIn = null, panel3d = false, primary = null, dials = null, cy: cyIn = null, systems = false, going = false }) {
   const { top: T, right: R, bottom: B, left: L } = inset;
   const cy = cyIn ?? H * 0.45, cx = W / 2, portrait = H > W;
   const half = Math.min(90, W * 0.22);
@@ -102,7 +102,7 @@ export function layoutPanel({ width: W, height: H, inset = { top: 0, right: 0, b
   const speedTape = { x: L + GAP2, y: tapeY, w: 64, h: tapeH };
   let strip = { x: C.quick.x + C.quick.w + GAP2, y: C.quick.y, w: C.topright.x - GAP2 - (C.quick.x + C.quick.w + GAP2), h: 44 };
   if (strip.w > 320) strip = { ...strip, x: cx - 160, w: 320 };
-  const ownRow = strip.w < 150;
+  const ownRow = strip.w < 150 || (portrait && going);   // `going`: where the flight is going stands between the buttons
   if (ownRow) strip = { x: cx - 110, y: C.top + GAP2, w: 220, h: 40 };
   const fmaRow = ownRow ? { x: L + GAP2, y: strip.y + strip.h + GAP2 } : fma;
   const arcHalf = Math.max(40, Math.min(100, cx - (speedTape.x + speedTape.w + GAP2), altitudeTape.x - GAP2 - cx));
