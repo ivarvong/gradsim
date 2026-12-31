@@ -1,6 +1,6 @@
-import { askForFlight, bytes, COUNTRY, flightWorld, forget, json } from "./files.js";
+import { askForFlight, bytes, COUNTRY, flightWorld, forget, json, nearestWorld } from "./files.js";
 import { loadCore, quantise, Recorder, Replay, parseLog, c172Wire, GroundWanted } from "./sim-host.js";
-import { openCountry } from "./country.js";
+import { fieldOf, openCountry } from "./country.js";
 import { createHistory, database } from "./flight-history.js";
 import { loadWorld, runwayEnd, localFrame, relate, finalApproach, approachPlacement, runwayTerms, bearingAndDistance } from "./world.js";
 import { createSky } from "./sky.js";
@@ -1180,9 +1180,11 @@ function logFrame(now, ticks, cpu) {
 // first tick flown, is for the load budget and tools/flight_startup.py: it waits for the visitor's Fly, so it is not sent.
 let markedFrame = false, markedWorld = false, markedFlown = false, telFrames = 0;
 
+/** The ground at a place as the core has it, { height, geoid }: the country's where this flight is over it, else the region's tile. */
+const groundAt = (lat, lon) => land?.ground(lat, lon) ?? world.tile.ground(lat, lon);
 /** The core reports positions relative to the ground below its spawn point; the scene has its own anchor. */
 function useCoreAnchor(place) {
-  const g = world.tile.ground(place.lat, place.lon).height;
+  const g = groundAt(place.lat, place.lon).height;
   toScene = relate(localFrame(place.lat, place.lon, g), renderer.frame);
   feel.wasGround = null; feel.touchdowns = 0;
   if (landing) {
@@ -1217,7 +1219,7 @@ function reset(old = null) {
   const entry = downwind ? (old === "dec-24" ? DOWNWIND_DEC_24 : DOWNWIND) : old === "dec-9" ? APPROACH_DEC_9 : old === "dec-24" ? APPROACH_DEC_24 : APPROACH;
   if (!mission && PLACE.downwind) {
     core.setScenario(trimAir(scenarioText(scenarioId)));
-    const solve = () => ({ ...establishDownwind(core, landing, (lat, lon) => world.tile.ground(lat, lon).height, entry), scenario: scenarioId });
+    const solve = () => ({ ...establishDownwind(core, landing, (lat, lon) => groundAt(lat, lon).height, entry), scenario: scenarioId });
     if (!old && PLACE.established?.scenario !== scenarioId) PLACE.established = solve();
     approach = old ? solve() : PLACE.established;
     PLACE = approach.place;
@@ -1250,7 +1252,13 @@ function reset(old = null) {
   const scenario = sr71 ? "" : mission ? mission.scenario : scenarioText(scenarioId);
   if (!sr71 && core.setScenario) core.setScenario(scenario);
   flightWind = sceneryWind(scenario);
-  core.init(PLACE);
+  try { core.init(PLACE); } catch (err) {
+    // Asked for in the air somewhere (a link, a check) whose ground is not here: it starts when it is.
+    if (!(err instanceof GroundWanted) || !land) throw err;
+    const of = land; landWait = true;
+    of.wanted().then(() => { if (land === of) { reset(old); ensureFrame(); } }, () => showMsg("The ground there did not load.\nTap Reset to try again."));
+    return;
+  }
   if (!sr71) wxFlight?.started(core);
   useCoreAnchor(PLACE);
   epoch = sky.within(new Date());
@@ -1321,7 +1329,7 @@ function noteFlight(withState = paused) {
     if (state && !forked && mode === "live" && recorder.rows.length && !recorder.parts.length && !recorder.sets.length) { try { state.log = encodeLog(recorder.rows); } catch { /* the link goes without */ } }
   }
   const url = (st) => buildUrl({
-    kind: "flight", vehicle: flightScene.vehicle, installation: flightScene.installation, place: flightScene.place, wx: flightScene.wx, wxs: flightScene.wxs,
+    kind: "flight", vehicle: flightScene.vehicle, installation: flightScene.installation, place: flightScene.place, airport: flightScene.airport, wx: flightScene.wx, wxs: flightScene.wxs,
     start: where === "view" ? "runway" : where, scenario: sr71 ? "calm" : scenarioId, wet: flightScene.wet, view: viewChosen ? view.mode : null,
     hide: flightLayers().filter((l) => !l.on && layerDefault[l.id]).map((l) => l.id),
     show: flightLayers().filter((l) => l.on && layerDefault[l.id] === false).map((l) => l.id),
@@ -1845,7 +1853,7 @@ let pose = null;
 function posed(cam) {
   if (!pose) return cam;
   const D = Math.PI / 180, h = pose.heading * D, p = pose.pitch * D;
-  const ned = renderer.frame.toNed(pose.lat, pose.lon, world.tile.ground(pose.lat, pose.lon).height + pose.agl);
+  const ned = renderer.frame.toNed(pose.lat, pose.lon, groundAt(pose.lat, pose.lon).height + pose.agl);
   cam.eye.set(ned);
   cam.fwd.set([Math.cos(p) * Math.cos(h), Math.cos(p) * Math.sin(h), -Math.sin(p)]);
   cam.right.set([-Math.sin(h), Math.cos(h), 0]);
@@ -2093,6 +2101,8 @@ function frame(now) {
   if (++drawnFrames % 32 === 0) {
     land?.follow(core.get("lat") / DEG, core.get("lon") / DEG);
     $("fillTanks").hidden = !canFuel();
+    // The autopilot's heading is shown magnetic: by the field here (the core's), not by the one the flight left.
+    if (land) { const east = core.get("magnetic_variation") / DEG; if (Math.abs(east - (panelCfg.variationEast ?? 1e3)) > 1) panelCfg.variationEast = east; }
     // A long flight's log goes to the device as it fills, so that leaving the page has only the end of it to write.
     if (mode === "live" && !forked && recorder.parts.length > history_.parts && history_.save(recorder, core.get("tick"), core.fingerprint(), false)) history_.pack().catch(() => {});
   }
@@ -2192,7 +2202,10 @@ export async function bootFlight(scene, catalog = null) {
   try {
     // A region that can be flown, by `?place=<id>&mode=flight` (web/world/regions.json: its manifest and start runway);
     // without a place, Westchester exactly as before.
-    const { base: worldBase, start: from } = flightWorld(scene.place, scene.place ? await json("world/regions.json") : null);
+    // An airport of the country is flown from in the world of the region nearest to it: the picture counts metres from there.
+    const regions = scene.place || scene.airport ? await json("world/regions.json") : null;
+    const field = scene.airport ? fieldOf(await json(COUNTRY.base + COUNTRY.airports), scene.airport) : null;
+    const { base: worldBase, start: from } = flightWorld(field ? nearestWorld(regions, field.end) : scene.place, regions);
     if (from) { START.airport = from.airport; START.runway = from.runway; }
     askForFlight(worldBase, runtime.vehicle).catch(() => {});   // index.html has asked already; a file that fails is told by the loader that needs it
     // The renderer's hundred modules and the autopilot are asked for now, beside the core and the terrain, not after them.
@@ -2218,18 +2231,26 @@ export async function bootFlight(scene, catalog = null) {
     try { autopilot = createAutopilot(await pilotBytes); } catch (err) { console.warn("no autopilot: " + err); $("ap").hidden = true; }
     // The Cessna's ground is the whole country's where that has been made (country.js). A checkride's is the airport's own
     // tile, and so is that of a flight whose link was saved over it. A start on the runway waits for the tile it stands on.
-    const task = scene.tools?.mission || /[#&]c=/.test(location.hash), begin = runwayEnd(world.manifest, START.airport, START.runway).end;
+    const task = scene.tools?.mission || /[#&]c=/.test(location.hash), begun = field ?? runwayEnd(world.manifest, START.airport, START.runway), begin = scene.lat != null ? { ...begun.end, lat: scene.lat, lon: scene.lon } : begun.end;
     const flown = scene.state?.ok ? decodeState(scene.state.text) : null, overTile = flown?.ok && (() => {
       core.setTerrainTile(world.tileBytes); core.init({ lat: begin.lat, lon: begin.lon, heading: begin.true_heading });
       return readHeader(core.saveState()).header.terrain === flown.state.header.terrain;
     })();
     land = runtime.vehicle === "c172" && !task && !overTile
-      ? await openCountry(core, { country: COUNTRY, lat: begin.lat, lon: begin.lon, fetchBytes: bytes, ...(scene.start === "runway" && scene.lat == null ? { metres: 300 } : {}) })
+      ? await openCountry(core, { country: COUNTRY, lat: begin.lat, lon: begin.lon, fetchBytes: bytes, ...(scene.start === "runway" && scene.lat == null && !field ? { metres: 300 } : {}) })
         .catch((err) => { console.warn("the country's ground did not load, the airport's alone is flown: " + err); return null; }) : null;
     if (!land) core.setTerrainTile(world.tileBytes);
-    runways = runwayList(world.manifest);
     refreshPads();
-    const { airport, end, other } = runwayEnd(world.manifest, START.airport, START.runway);
+    // An airport nobody has made the ground for, or nobody knows, is said and the usual start is flown.
+    const elsewhere = scene.airport && !(field && land) ? `There is no start at ${scene.airport} yet. This is the usual one.` : null;
+    if (elsewhere) scene.airport = undefined; else if (field) START.airport = field.airport.id;
+    const { airport, end, other } = elsewhere || !field ? runwayEnd(world.manifest, START.airport, START.runway) : field;
+    // The auto-rudder's centrelines: the region's now, the country's when they have come.
+    runways = runwayList(world.manifest);
+    if (land) bytes(COUNTRY.base + COUNTRY.airports, "low").then((b) => {
+      const own = new Set(world.manifest.airports.map((a) => a.id));
+      runways = runwayList({ airports: [...world.manifest.airports, ...JSON.parse(new TextDecoder().decode(b)).filter((a) => !own.has(a.id))] });
+    }).catch(() => {});
     // The weather (web/wx/flight.js), fetched alongside the rest and resolved before the renderer exists, so no frame
     // runs against an unstarted core while it is fetched: today's at the station nearest the start for wx=live.
     const wxReady = runtime.aircraft.weather ? prepareFlightWeather(scene, { at: { lat: scene.lat ?? end.lat, lon: scene.lon ?? end.lon }, panel: document.body }) : null;
@@ -2238,7 +2259,7 @@ export async function bootFlight(scene, catalog = null) {
     // The landing distance available and the width, for the landing's verdict (feel.js gradeLanding).
     { const rw = airport.runways.find((r) => r.ends.includes(end)), thr = landing.threshold; landing.widthFt = rw?.width_ft ?? 0;
       landing.lengthFt = rw ? bearingAndDistance(thr.lat, thr.lon, other.lat, other.lon).distance / FT : 0; }
-    const ground = (lat, lon) => world.tile.ground(lat, lon).height;
+    const ground = (lat, lon) => groundAt(lat, lon).height;
     // The published visual glide path; 50 ft and 3 degrees where NASR gives none.
     const tch = (end.threshold_crossing_height_ft ?? 50) * FT, gpa = end.glide_path_angle?.degrees ?? 3;
     Object.assign(landing, { name: START.airport + " " + end.id, angle: gpa, crossing: tch,
@@ -2398,7 +2419,7 @@ export async function bootFlight(scene, catalog = null) {
     reset();
     performance.mark("sim:spawn-ready");
     if (scene.lat != null) {
-      const g = world.tile.ground(scene.lat, scene.lon);
+      const g = groundAt(scene.lat, scene.lon);
       const h = scene.h ?? 300;
       const ell = scene.ref === "msl" ? h + g.geoid : scene.ref === "ground" ? g.height + h : h;
       const agl = Math.max(2, ell - g.height);
@@ -2443,6 +2464,7 @@ export async function bootFlight(scene, catalog = null) {
     }
     if (!briefShown) showNotice({ above: $("thumbs") });   // a link to an instant, or a checkride's own sheet, has no briefing
     if (stateNote) showMsg(stateNote.text);
+    else if (elsewhere) showMsg(elsewhere);
     else if (noLayer.length) showMsg(`This place has no layer “${noLayer.join("”, “")}”. The rest of the link was opened.`);
     else setTimeout(() => { if (mode === "live" && core.get("status") === 0) showMsg(""); }, 7000);
     // The first picture: the airport, the land, the sky and the aircraft, and a flight from the runway can begin. Everything else comes in

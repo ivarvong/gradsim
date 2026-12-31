@@ -43,7 +43,7 @@ export const TOOL_KEYS = ["quality", "tier", "fps", "report", "bench", "count", 
 export const MEASURE_KEYS = ["rec", "hz", "split", "budget", "burn", "otlp", "plant"];
 /** The scene layers a link may switch (`hide`, `show`: against each mode's own defaults). The ids links have carried since the first renderer; lab/hero/renderer.js knows which of its own each one is. */
 export const LAYERS = ["sky", "globe", "horizon", "terrain", "imagery", "landcover", "water", "roads", "runways", "markings", "lights", "night", "clouds", "objects", "skyline"];
-const SCENE_KEYS = ["mode", "place", "preset", "vehicle", "installation", "start", "scenario", "wx", "wxs", "wet", "hide", "show", "paused", "lat", "lon", "h", "ref", "bearing", "el", "fov", "vis", "view", "t", "rate", "live", "alt", "spd", "fpa", "prop", "warp", "setup"];
+const SCENE_KEYS = ["mode", "place", "airport", "preset", "vehicle", "installation", "start", "scenario", "wx", "wxs", "wet", "hide", "show", "paused", "lat", "lon", "h", "ref", "bearing", "el", "fov", "vis", "view", "t", "rate", "live", "alt", "spd", "fpa", "prop", "warp", "setup"];
 const ENUM_TOOLS = { quality: ["low", "medium", "high"], tier: ["low", "medium", "high"] };
 
 const OHIO = { lat: 41.4993, lon: -81.6944, t: "2024-04-08T19:12:00Z", bearing: 222, el: 48.5, fov: 2, h: 200, rate: 20 };
@@ -339,6 +339,10 @@ function parseFlight(q, tools, catalog) {
   catch (error) { return fail("illegal-combination", error.message); }
   const start = q.get("start") ?? "runway";
   const practice = ["downwind", "power180", "ils"].includes(start);
+  // Any airport of the country whose ground has been made (docs/country.md): the page looks it up, by the FAA's name or ICAO's.
+  const airport = q.has("airport") ? q.get("airport").toUpperCase() : null;
+  if (airport !== null && !/^K?[A-Z0-9]{3,4}$/.test(airport)) return fail("bad-parameter", "airport is an airport's name, as KDXR or DXR.");
+  if (airport !== null && (vehicle !== "c172" || q.has("place") || q.has("lat") || q.has("mission") || start === "ils")) return fail("illegal-combination", "An airport start is a Cessna's, on its own: no place, position, mission or ILS with it.");
   if (!practice && start !== "runway" && start !== "final") return fail("bad-parameter", "Unknown start. Choose runway, final, downwind, power180 or ils.");
   if (practice && (vehicle !== "c172" || q.has("mission") || q.has("lat"))) return fail("illegal-combination", "Practice starts require a C172 at an airport without a mission.");
   const view = q.get("view");
@@ -373,6 +377,7 @@ function parseFlight(q, tools, catalog) {
   const scene = { kind: "flight", vehicle, ...(q.has("installation") ? { installation: selected.cockpit.id } : {}), place: placed.place.id, start, scenario, wet, view, time, lat: placed.lat, lon: placed.lon, h: placed.h, ref: placed.ref, tools };
   if (weather.wx) scene.wx = weather.wx;
   if (weather.wxs) scene.wxs = weather.wxs;
+  if (airport !== null) scene.airport = airport;
   return { ok: true, scene };
 }
 
@@ -545,6 +550,7 @@ export function buildUrl(scene, catalog = null) {
   else if (scene.kind === "flight") {
     put("mode", "flight");
     if (scene.place && scene.place !== catalog?.defaultPlace) put("place", scene.place);
+    put("airport", scene.airport);
     if (scene.vehicle && scene.vehicle !== "c172") put("vehicle", scene.vehicle);
     put("installation", scene.installation);
     if (scene.start && scene.start !== "runway") put("start", scene.start);

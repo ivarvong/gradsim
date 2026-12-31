@@ -93,6 +93,11 @@ pub trait Env<T: Scalar = f64> {
     fn atmosphere(&self, t: Time, pos: V<Inertial, T>) -> Atmosphere<T>;
     fn surface(&self, t: Time, pos: V<Inertial, T>) -> SurfaceProbe<T>;
     fn locate(&self, t: Time, pos: V<Inertial, T>) -> Local<T>;
+    /// `locate`'s local axes and the velocity of the planet-fixed frame: a question that asks nothing of the ground there.
+    fn axes(&self, t: Time, pos: V<Inertial, T>) -> (Rot<Ned, Inertial, T>, V<Inertial, T>) {
+        let local = self.locate(t, pos);
+        (local.ned, local.frame_velocity)
+    }
     /// Inverse of `locate`.
     fn place(&self, t: Time, at: Geodetic, altitude: T) -> V<Inertial, T>;
     /// Wind: velocity of the air relative to the planet-fixed frame at this point and time. An

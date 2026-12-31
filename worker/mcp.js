@@ -17,7 +17,7 @@ const TOOLS = [
       additionalProperties: false,
       properties: {
         kind: { type: "string", enum: ["home", "flight", "observe", "orbit"] },
-        place: { type: "string" }, preset: { type: "string" }, vehicle: { type: "string" },
+        place: { type: "string" }, airport: { type: "string" }, preset: { type: "string" }, vehicle: { type: "string" },
         start: { type: "string", enum: ["runway", "final", "downwind", "power180", "ils"] },
         scenario: { type: "string", description: "The Cessna's weather and failures: calm, xwind, gusty, hot, efato." },
         wx: { type: "string", description: "The Cessna's real or named weather: live, a station (KHPN), a station at an hour (KHPN@2024-07-24T00:00Z), or a preset (cavu, summer-thermals, marine-layer, cold-front-gusty, inversion-haze, microburst). Without time, the light is the weather's hour." },
@@ -94,7 +94,7 @@ function partsOf(url) {
 function specToSearch(spec) {
   const q = new URLSearchParams();
   if (spec.kind && spec.kind !== "home") q.set("mode", spec.kind);
-  const keys = ["place", "preset", "vehicle", "start", "scenario", "wx", "wxs", "wet", "hide", "show", "view", "lat", "lon", "h", "ref", "bearing", "el", "fov", "vis", "rate", "setup", "alt", "spd", "fpa", "prop", "warp"];
+  const keys = ["place", "airport", "preset", "vehicle", "start", "scenario", "wx", "wxs", "wet", "hide", "show", "view", "lat", "lon", "h", "ref", "bearing", "el", "fov", "vis", "rate", "setup", "alt", "spd", "fpa", "prop", "warp"];
   for (const k of keys) if (spec[k] !== undefined && spec[k] !== null && spec[k] !== "") q.set(k, String(spec[k]));
   if (spec.time) q.set("t", String(spec.time));
   if (spec.live === true) q.set("live", "1");

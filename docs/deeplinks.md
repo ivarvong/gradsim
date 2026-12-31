@@ -17,6 +17,7 @@ The launcher is the empty query. A query that is only a tool flag (`quality`, `c
 | `v` | The version of this contract. `1`, and absent means 1. Every URL the page or the tool builds carries it. Another number is `bad-version`. |
 | `mode` | `flight`, `observe` (alias `observer`), `orbit`. Absent with `vehicle`, `start`, `view`, `scenario` or `wet`: flight, also when there is a `place` (`?vehicle=sr71&place=kbab` is the SR-71 at Beale). Otherwise absent with `place` or `preset`: observe. |
 | `place` | `hpn`, `nyc`, `kbab`, `bkl`, `kjac`, `conus`. From `web/world/regions.json`. |
+| `airport` | A field to start at, by the FAA's name or ICAO's (`KDXR`, `44N`): the first end of its longest runway, over the country's ground (docs/country.md). Flight, C172, without `place`, `lat` or a mission. A field whose ground has not been made says so and the usual start opens. |
 | `preset` | A named sky scene in that file. |
 | `vehicle` | `c172` (default), `sr71`. Flight only. |
 | `start` | `runway` (default) or `final`. C172 airport practice also accepts `downwind`, `power180` and `ils` (HPN, KBAB, KJAC). Flight only. |
@@ -52,6 +53,9 @@ In the sky, Copy link writes the instant on the clock and `paused=1` when the cl
 The page writes this on pause, on Copy link (the Menu, or the `O` key), and when the tab is hidden. It does not write it per frame. Opening it restores the flight paused at that tick, with the same panel (gyros and compass), camera and light. Unpausing continues the same deterministic flight: the test `test/state-url.test.mjs` sends a C172 and an SR-71 instant through a URL into a fresh WebAssembly instance and gets the fingerprint of the uninterrupted flight.
 
 The fragment never reaches a server. The Worker stores nothing.
+
+While it fits (2,000 characters), the link also carries the flight's log (`&l=`), so that its reader can replay it from the start. A longer flight's log
+stays on the device that flew it (`web/flight-history.js`): opened there, the link is the whole flight again; elsewhere it goes on from the instant without its history.
 
 What is in `s` (`web/state-url.js`), base64url:
 

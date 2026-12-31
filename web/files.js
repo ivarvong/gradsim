@@ -53,6 +53,12 @@ export function flightWorld(place, regions) {
   return { base: k < 0 ? "world/" : "world/" + r.manifest.slice(0, k + 1), start: r.start };
 }
 
+/** The region a flight can be flown in whose start is nearest to a place: its id. */
+export function nearestWorld(regions, { lat, lon }) {
+  const far = (r) => Math.hypot(r.focus.lat - lat, (r.focus.lon - lon) * Math.cos(lat * Math.PI / 180));
+  return regions.regions.filter((r) => r.modes.includes("flight")).reduce((a, b) => (far(b) < far(a) ? b : a)).id;
+}
+
 /** Ask for a flight's files (`base`: flightWorld's), once. A file that fails is left to the loader that needs it. */
 export function askForFlight(base, vehicle = "c172") { if (!flights.has(base)) flights.set(base, askAll(base, vehicle)); return flights.get(base); }
 async function askAll(base, vehicle) {

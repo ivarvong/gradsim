@@ -255,7 +255,7 @@ export function logText(hash) {
 
 /** `rows`: [{ tick, controls: [integers] }] in tick order, the first at the spawn. Returns the text. */
 export const encodeLog = (rows) => toBase64Url(encodeRows(rows));
-/** The same as bytes: about five to a row, where the rows themselves take a page a hundred and fifty (sim-host.js Recorder). */
+/** The same as bytes: about five to a row, where the rows themselves take a page two hundred (sim-host.js Recorder). */
 export function encodeRows(rows) {
   const n = rows[0]?.controls.length ?? 0, maskBytes = Math.ceil(n / 8), out = [0x47, 0x4c, 1, n];
   const varint = (v) => { while (v >= 0x80) { out.push((v % 0x80) | 0x80); v = Math.floor(v / 0x80); } out.push(v); };

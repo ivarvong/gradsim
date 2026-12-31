@@ -176,14 +176,15 @@ fn touchdown_terms<E: Env>(env: &E, anchor: &Anchor, dt: Dt, td: &c172::systems:
     // The anchor where it was at that instant (the inertial frame does not turn with the Earth).
     let t = Time::at(crate::time::Tick((td.time / dt.seconds()).round() as u64), dt, 0.0);
     let anchor_pos = env.place(t, anchor.at, anchor.elevation);
-    let to_anchor = env.locate(t, anchor_pos).ned.inverse();
+    let to_anchor = env.axes(t, anchor_pos).0.inverse(); // wherever the flight has got to, the start's own ground is not needed
     let pos = crate::frames::v(td.pos[0], td.pos[1], td.pos[2]);
     let vel = crate::frames::v(td.vel[0], td.vel[1], td.vel[2]);
-    let local = env.locate(t, pos);
-    let over_ground = local.ned.inverse().apply(vel - local.frame_velocity);
+    // Nor is the ground of the last touchdown, a hundred miles back.
+    let (ned, frame_velocity) = env.axes(t, pos);
+    let over_ground = ned.inverse().apply(vel - frame_velocity);
     let at = to_anchor.apply(pos - anchor_pos);
     let att: Rot<Body, crate::frames::Inertial> = Rot::from_wxyz(td.att)?;
-    let (roll, pitch, yaw) = att.then(local.ned.inverse()).euler();
+    let (roll, pitch, yaw) = att.then(ned.inverse()).euler();
     let h = anchor.heading.radians();
     let (c, sn) = (num::cos(h), num::sin(h));
     let track = num::atan2(over_ground.y, over_ground.x);
@@ -333,7 +334,7 @@ fn frame<E: Env>(
     };
 
     let anchor_pos = env.place(t, anchor.at, anchor.elevation);
-    let to_anchor = env.locate(t, anchor_pos).ned.inverse();
+    let to_anchor = env.axes(t, anchor_pos).0.inverse(); // wherever the flight has got to, the start's own ground is not needed
     let from_anchor = to_anchor.apply(m.pos - anchor_pos);
     let eye = to_anchor.apply(m.pos + m.att.apply(eye_body) - anchor_pos);
     Snapshot {

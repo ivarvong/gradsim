@@ -309,3 +309,56 @@ fn a_tile_alone_and_the_same_tile_in_the_country_are_the_same_ground() {
         assert_eq!(alone.ground(lat, lon), c.ground(lat, lon));
     }
 }
+
+/// A flight far from home needs nothing of the ground it began on: not to step, and not to say where it is. (The snapshot's
+/// north and east are from the start; asking for the geoid there held up every flight that had let go of its first tile.)
+#[test]
+fn the_ground_a_flight_began_on_can_be_let_go() {
+    let all = land();
+    let c = country(&all);
+    for (_, t) in &all {
+        c.load(t).unwrap();
+    }
+    let mut s = start(Terrain::Country(c.clone())).unwrap();
+    // Straight on, both wings past the edge.
+    let on = Controls::parse_legacy([0, 12, 0, 0, 700, 0]).unwrap();
+    s.advance(&on, 600).unwrap();
+    assert!(s.snapshot().at.lon().degrees() > -73.4997, "past the edge: {}", s.snapshot().at.lon().degrees());
+    let before = s.snapshot();
+    // The start's column of tiles goes; the flight is in the next.
+    c.keep_around(Cell { row: 164, column: -293 }, 1);
+    assert!(c.loaded() < all.len());
+    let after = s.snapshot();
+    assert_eq!((before.north, before.east, before.agl), (after.north, after.east, after.agl));
+    assert_eq!(c.wanted(), [], "looking asks for nothing");
+    s.advance(&on, 120).unwrap();
+    s.snapshot();
+    assert_eq!(c.wanted(), []);
+}
+
+/// Nor of the ground it last touched: a landing is told from its own record, however far behind it lies.
+#[test]
+fn the_ground_of_the_last_touchdown_can_be_let_go() {
+    let all = land();
+    let c = country(&all);
+    for (_, t) in &all {
+        c.load(t).unwrap();
+    }
+    // Down a hundred metres short of a cell's edge, and rolling on over it.
+    let at = Geodetic::parse(41.12, -73.5015).unwrap();
+    let ground = Terrain::Country(c.clone());
+    let mut s =
+        Session::new(ground, at, Angle::from_degrees(85.0), Spawn::airborne(2.0, 30.0).unwrap(), HZ, Provenance::Integrated).unwrap();
+    let on = Controls::parse_legacy([0, 60, 0, 0, 500, 0]).unwrap();
+    while s.snapshot().at.lon().degrees() < -73.4998 && s.tick().0 < 3000 {
+        s.advance(&on, 20).unwrap();
+    }
+    let told = s.snapshot();
+    let landing = told.touchdown.expect("it touched the ground");
+    assert!(told.at.lon().degrees() > -73.4999 && landing.along < 100.0, "{} {}", told.at.lon().degrees(), landing.along);
+    c.keep_around(Cell { row: 164, column: -293 }, 1);
+    let again = s.snapshot();
+    let same = again.touchdown.unwrap();
+    assert_eq!((landing.along, landing.sink_rate, landing.pitch, told.agl), (same.along, same.sink_rate, same.pitch, again.agl));
+    assert_eq!(c.wanted(), [], "telling of it asks for nothing");
+}

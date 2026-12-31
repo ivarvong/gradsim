@@ -323,6 +323,10 @@ impl<T: Scalar> Env<T> for Earth {
         }
     }
 
+    fn axes(&self, t: Time, pos: V<Inertial, T>) -> (Rot<Ned, Inertial, T>, V<Inertial, T>) {
+        (self.fix(t, pos).ned, Self::spin().cross(pos))
+    }
+
     fn locate(&self, t: Time, pos: V<Inertial, T>) -> Local<T> {
         let Fix { lat, lon, altitude, ned } = self.fix(t, pos);
         Local {

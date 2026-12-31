@@ -277,7 +277,7 @@ export const PART = 4000;
 /**
  * Records a flight as control changes, and writes the self-describing log text the core's tools read. `rows` are the
  * newest; what came before lies in `parts`, PART rows each as bytes (state-url.js encodeRows): a hand moves the yoke at
- * every frame, and an hour of that as objects is 40 MB.
+ * every frame, and an hour of that as objects is 44 MB.
  */
 export class Recorder {
   /** `epoch` is the UTC Date of tick zero, or null when the flight has no place in real time. */

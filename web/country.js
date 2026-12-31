@@ -44,6 +44,16 @@ export async function gunzip(bytes) {
 }
 
 /**
+ * The field called `name` ("KDXR", "DXR", "44N") among the country's airports, and the end to start from: { airport, runway, end,
+ * other } as world.js runwayEnd gives a region's, its longest runway's first end. Null when it is not there.
+ */
+export function fieldOf(airports, name) {
+  const plain = name.replace(/^K(?=[A-Z0-9]{3}$)/, ""), airport = airports.find((a) => a.id === name) ?? airports.find((a) => a.id === plain);
+  const runway = airport?.runways.reduce((a, b) => (b.length_ft > a.length_ft ? b : a));
+  return runway ? { airport: { name: airport.city, ...airport }, runway, end: runway.ends[0], other: runway.ends[1] } : null;
+}
+
+/**
  * The ground a flight needs, kept ahead of it. `fetchBytes(file)` resolves to an ArrayBuffer; `core` has had
  * `setCountry(index)`. `ahead` cells are kept loaded on every side of the aircraft and `keep` let go beyond.
  * What this does and when never changes the flight: the core refuses a step it has no ground for (GroundWanted), and
@@ -105,7 +115,7 @@ export class GroundStream {
     this.at = at; this.again = performance.now() + 5000;
     this.around(lat, lon).catch(() => {});
     const [r, c] = this.cell(lat, lon);
-    for (const key of this.tiles.keys()) { const [i, j] = key.split(",").map(Number); if (Math.abs(i - r) > this.keep || Math.abs(j - c) > this.keep) this.tiles.delete(key); }
+    for (const key of this.tiles.keys()) { const [i, j] = key.split(",").map(Number); if (!this.pins?.has(key) && (Math.abs(i - r) > this.keep || Math.abs(j - c) > this.keep)) this.tiles.delete(key); }
     this.core.keepGround(lat, lon, this.keep);
   }
   /** The core has refused a step: bring what it asked for. Resolves to whether all of it exists. */
@@ -126,7 +136,7 @@ export function overCountry(core, { index, coarse, tiles }) {
  * that no tile has been made for. `country`: files.js COUNTRY; `fetchBytes(url, priority)`. Resolves when the flight can
  * start: the tiles within `metres` of the start are here. Those within `later` follow by themselves and are kept too.
  */
-export async function openCountry(core, { country, lat, lon, fetchBytes, metres = 8000, later = 8000 }) {
+export async function openCountry(core, { country, lat, lon, fetchBytes, metres = 8000, later = 20000 }) {
   if (!core.hasCountry) return null;
   const [index, coarse] = await Promise.all([fetchBytes(country.base + country.index), fetchBytes(country.coarse)]);
   const stream = new GroundStream(core, index, (file, priority) => fetchBytes(country.base + file, priority));
