@@ -123,6 +123,7 @@ async def main():
     ap.add_argument("--override", help="Worker version id to pin with Cloudflare-Workers-Version-Overrides (a deployed target)")
     ap.add_argument("--worker", default="gradsim", help="Worker name for --override")
     ap.add_argument("--shots", default=R.out("ship-smoke"), help="directory for screenshots ('' for none)")
+    ap.add_argument("--only", help="only the scenes whose name holds this")
     ap.add_argument("--timeout", type=float, default=120, help="seconds allowed for each scene to report ready")
     args = ap.parse_args()
     server = None
@@ -144,8 +145,8 @@ async def main():
                 await context.route(base + "/**", pinned)
             print(f"ship smoke: {args.target}{' pinned to ' + args.override if args.override else ''} (Chrome {browser.version}, this machine's GPU)")
             passed = []
-            for s in SCENES: passed.append(await scene(context, base, args.shots, *s, args.timeout * 1000))
-            for name, gone in WITHOUT: passed.append(await scene(context, base, args.shots, name, "?mode=flight&" + NOON, TOLD, False, args.timeout * 1000, gone))
+            for s in [s for s in SCENES if (args.only or '') in s[0]]: passed.append(await scene(context, base, args.shots, *s, args.timeout * 1000))
+            for name, gone in [w for w in WITHOUT if (args.only or '') in w[0]]: passed.append(await scene(context, base, args.shots, name, "?mode=flight&" + NOON, TOLD, False, args.timeout * 1000, gone))
             await browser.close()
     finally:
         if server: server.terminate()
