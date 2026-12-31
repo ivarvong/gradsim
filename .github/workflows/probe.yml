@@ -6,7 +6,7 @@ jobs:
   probe:
     strategy:
       fail-fast: false
-      matrix: { extra: ["", "&acaodirs=16", "&acaodirs=16&acao=0", "&veg=0"] }
+      matrix: { extra: ["&fit=phone", "&acao=0"] }
     runs-on: macos-15
     timeout-minutes: 30
     steps:
