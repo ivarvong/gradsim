@@ -1225,7 +1225,7 @@ const COMPOSITE_FS = FRAME_WGSL + ATMOS_WGSL + /* wgsl */`
   return vec4f(Lc, 1.0 - A * frac);
 }`;
 
-export const WGSL = { ...Object.fromEntries(Object.entries(NOISE_WGSL).map(([k, v]) => ["noise-" + k, v])), "weather-gen": WX_WGSL.gen, "weather-tops": WX_WGSL.tops, shadow: SHADOW_CS, march: MARCH_CS, resolve: RESOLVE_FS, composite: COMPOSITE_FS };
+export const WGSL = { ...Object.fromEntries(Object.entries(NOISE_WGSL).map(([k, v]) => ["noise-" + k, v])), "weather-place": WX_WGSL.place, "weather-gen": WX_WGSL.gen, "weather-tops": WX_WGSL.tops, shadow: SHADOW_CS, march: MARCH_CS, resolve: RESOLVE_FS, composite: COMPOSITE_FS };
 // Light and normals kept over three lit steps behind the first two of a cloud, coarser looks toward the sun far away,
 // and the march done at 2 % transmittance: a quarter fewer density looks, and slightly further from the converged
 // picture (FLIP 0.064 against 0.060 for high), so high goes without. Each tier states all of it: setTier is live.
