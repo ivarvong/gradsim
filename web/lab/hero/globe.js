@@ -398,7 +398,7 @@ export async function createFarField(gpu, mipper, far, frame, { travel = false, 
     return changed;
   };
   const texelOf = (b) => (b.north - b.south) * mNorth / S;
-  /** The world's origin moved (data/frame.js moveOrigin): every box is where it was on the globe. */
+  /** The world's origin moved (follow.js): every box is where it was on the globe. */
   function rebase() {
     uniforms[0] = tierW(inner.box); uniforms[1] = tierW(cur.box); uniforms[8] = tierW((next ?? cur).box);
     uniforms[2].splice(0, 3, frame.lat0 * Math.PI / 180, frame.mNorth * 180 / Math.PI, frame.mEast * 180 / Math.PI);

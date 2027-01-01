@@ -18,9 +18,21 @@ ends on the same bits in the page and in `core/target/release/replay <log> --cou
 What the page does with it: brings the squares around the airplane ahead of time, at low priority, and lets go of those behind; at most
 25 stay in the page, the core holds what it was given within two squares. The start waits for one: the one the Cessna stands on.
 
-**The picture** (`web/lab/hero/data/near.js`): outside the regions, two boxes half a degree on a side about the airplane, from the same tiles and a Sentinel-2
-image, faded into each other as it moves (a phone has room for one: the next is written over it, the same posts where both reach); an airport is built when it is 18 km away (`world/country-airport.js`). Its runways are the USGS transport
-data's: where markings and lights are not known, basic markings are painted and no light is lit.
+**What is drawn.** Inside a baked region, the region. Two kilometres before its edge its roads, houses, water and photograph are let go of, and the land is a square a quarter of a
+degree on a side about the airplane, made in a worker (`web/lab/hero/data/made.js`) from four files a cell and moved on every 5 km (`web/lab/hero/follow.js`):
+
+| File | From | Gives |
+|---|---|---|
+| `.land.gz` | USGS 3DEP | the ground the wheels feel, drawn from the same posts |
+| `.cover.gz` (`bake/country_cover.py`) | ESA WorldCover 2021 | a byte an arc second: the share under trees, and what the rest is. Woods tree by tree, fields, grass, lakes, where a town is |
+| `.webp` (`bake/country_colour.py`) | Sentinel-2, 22 by 39 m | the ground's colour, here and out to 20 km (`data/near.js`) |
+| `.roads.gz` (`bake/country_roads.py`) | USGS National Transportation Dataset | roads, drawn into the ground as wide as they are (`data/road-map.js`) |
+
+Cells are numbered on the whole globe and a tree, a house or a road comes from its cell's number, so a move changes nothing but the far edge. The houses are not the
+real ones: they stand along the real local roads where the cover says built-up (`data/houses.js`). Heights of woods, and how much of a wood is evergreen, are by region, chosen.
+Everything is drawn on a flat chart true at its origin; the origin goes along every 40 km (`follow.js` moveOrigin), with the trees, clouds and airport on it. An airport is built when it is
+18 km away (`world/country-airport.js`). Its runways are the USGS transport data's: where markings and lights are not known, basic markings are painted and no light is lit.
+Farther out the far field moves as it does for the SR-71 (`data/fartravel.js`). Where a square's files are missing the last square stays, and beyond it the far field alone.
 
 **Starts**: `?mode=flight&airport=KDXR` begins at any airport of `airports-*.json` whose square has been made, at the end of its longest runway; the picture
 counts its metres from the nearest region. Programs aboard read the runways of that region and of the field they started from, not the whole
@@ -48,4 +60,8 @@ address of the flight (a tab still open at it, a copied link) opens it, at its i
     python3 -I bake/country.py tiles <work> --cells cells.json      # made where missing, from USGS 3DEP
     python3 -I bake/country.py index <work> web/world/country       # country-<root>.simland; put its name in web/files.js
     python3 -I bake/country.py publish <work> web/world/country --cells cells.json
+    python3 -I bake/country_cover.py <cover> --cells cells.json
+    python3 -I bake/country_colour.py <pictures> --cells cells.json --pick 2022 2023 2024
+    python3 -I bake/country_roads.py <roads> --cells cells.json --states TRAN_*_State_Shape.zip
+    python3 -I bake/country_picture.py web/world/country --pictures <pictures> --cover <cover> --roads <roads>      # picture-<sum>.json; its name too in web/files.js
     node tools/cross-country/fly.mjs <work> <out> 1                 # a program flies a leg of tools/cross-country/route.json over them

@@ -2,7 +2,7 @@
 // the aircraft, wherever its ground has been made. The heights are the posts the wheels feel (web/country.js); what stands on
 // them comes from ESA WorldCover (bake/country_cover.py): trees by their share of every arc second, and what the rest of it is.
 //
-// The square moves with the aircraft (renderer.js follow). Its posts and cells are the arc seconds of the whole globe, counted from the
+// The square moves with the aircraft (follow.js). Its posts and cells are the arc seconds of the whole globe, counted from the
 // equator and Greenwich (`i0`, `j0`), and a tree is drawn from the number of its cell (veg/place.js): the same tree stands in the same
 // place in every square that holds it, so a move shows only at the far edge. Pure but for the fetches; runs in a worker
 // (gfx/jobkinds.js "made").
@@ -10,18 +10,10 @@ import { parseCountry, tileFile, unpackTile, gunzip, NOT_MADE } from "../../../c
 import { parseTile } from "../../../world.js";
 import { terrainMaps } from "../terrain-maps.js";
 import { makeFrame } from "./frame.js";
-import { noFine } from "./region.js";
+import { noFine, latticeAt, SIDE, HOUR } from "./region.js";
 import { noise2, canopyBytes } from "../veg/place.js";
 import { unpackRoads, roadMap, FINE } from "./road-map.js";
 import { placeHouses } from "./houses.js";
-
-/** Cells along a side: a quarter of a degree, as a baked region. The square is moved in whole blocks of STEP cells, so that the trees' tiles stay whole, once the aircraft is DRIFT of them from its middle. */
-export const SIDE = 900, STEP = 16, DRIFT = 11;
-const HOUR = 3600;
-/** The square about a place: { south, west } in arc seconds, whole blocks. */
-export const squareAt = (lat, lon) => { const s = (v) => Math.round((v * HOUR - SIDE / 2) / STEP) * STEP; return { south: s(lat), west: s(lon) }; };
-/** Whether the aircraft has gone far enough from the middle for another square. */
-export const left = (q, lat, lon) => Math.abs(lat * HOUR - q.south - SIDE / 2) > DRIFT * STEP || Math.abs(lon * HOUR - q.west - SIDE / 2) > DRIFT * STEP;
 
 /** bake/country_cover.py `pack` undone: SIDE x SIDE bytes, row 0 south. */
 export function unpackCover(d) {
@@ -122,8 +114,3 @@ export async function buildMade(input, { fetchBytes = async (u) => { const r = a
   const houses = map && placeHouses({ lines, map: map.levels[0], side: SIDE, built: (i, j) => CLASS[cover[i * SIDE + j] & 15] === 22 && clear(i, j), ground: lift, south, west, mx: dx, mz: -dz });
   return { south, west, roads, houses, woods: await canopyBytes(canopy), terrain, canopy, landcover: { rows: n, cols: n, classes }, lattice, strips, maps: terrainMaps({ terrain, fine: noFine(terrain), canopy }) };
 }
-/** Bilinear over an L x L lattice at (a, b), each 0..1. */
-export const latticeAt = (v, L = Math.sqrt(v.length)) => (a, b) => {
-  const p = Math.min(Math.max(a, 0), 1) * (L - 1), q = Math.min(Math.max(b, 0), 1) * (L - 1), i = Math.min(p | 0, L - 2), j = Math.min(q | 0, L - 2), y = p - i, x = q - j, k = i * L + j;
-  return (v[k] * (1 - x) + v[k + 1] * x) * (1 - y) + (v[k + L] * (1 - x) + v[k + L + 1] * x) * y;
-};

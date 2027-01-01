@@ -257,7 +257,7 @@ export async function createVegetation(ctx, prepared = null) {
   /**
    * The region is another one. A made grid's cells are the globe's (data/made.js), so where both are made a tile that is standing keeps its trees and only its
    * number changes; else every tile goes and those about the eye are planted again. `was`: the last grid's { i0, j0 }, or null.
-   * `moved`: W's origin has gone elsewhere (data/frame.js moveOrigin), and every tree that stays is written again where it stands now.
+   * `moved`: W's origin has gone elsewhere (follow.js), and every tree that stays is written again where it stands now.
    */
   function replant(was, moved) {
     const C = world.canopy;
@@ -335,7 +335,7 @@ export async function createVegetation(ctx, prepared = null) {
     name: "veg", stats, state, forms, impostors, grass,
     set host(h) { host = h; },
     setTier(name) { tier = reachOf[name] ?? tier; },
-    /** The region is another one (renderer.js follow): `can` as place.js canopyBytes, `was` as replant's. */
+    /** The region is another one (follow.js): `can` as place.js canopyBytes, `was` as replant's. */
     setRegion(can, was, moved = null) { canopy?.setRegion(can); replant(was, moved); grass?.setRegion(); },
     setDate(iso) { state.day = seasonDay(iso, site.lat); },
     /** The trees for the reference path tracer (README "Reference mode", trace(); veg/trace.js). ?vegPtLod=0 traces L0. */

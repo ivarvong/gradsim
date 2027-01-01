@@ -1228,7 +1228,7 @@ export async function createTerrain(gpu, frameBuffer, shadowFrameBuffers, world,
   const holders = [];      // whoever holds a bind group of the height textures (onRegion)
   /**
    * The region is another one: `world`'s terrain, fine, canopy and imagery already hold it (renderer.js), `maps` are its terrain-maps.js. The far shadow goes
-   * on from what is known of the ground both have, and is marched again behind it. `moved`: the world's origin has moved with it (data/frame.js moveOrigin).
+   * on from what is known of the ground both have, and is marched again behind it. `moved`: the world's origin has moved with it (follow.js).
    */
   function setRegion(maps, moved = null) {
     const was = [farMap, farMap2].map((m) => (moved ? moved.rect(m) : m.slice()));

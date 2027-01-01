@@ -96,7 +96,7 @@ export async function createSkyVis(gpu, terrain, { bounce = true, prof } = {}) {
   const pipe = await fullscreenPipeline(gpu, "sky visibility", SKYVIS_FS, ["rgba16float"], { layout: device.createPipelineLayout({ bindGroupLayouts: [layout] }) });
   const bind = () => device.createBindGroup({ layout, entries: [...terrain.heightEntries, { binding: 6, resource: terrain.farShadowT.createView() }] });
   let group = bind(), tile = 0, key = null, built = false;
-  terrain.onRegion((was) => { group = bind(); terrain.slide(t, was, terrain.farMap); tile = 0; });      // (worked out again over what it was)
+  terrain.onRegion?.((was) => { group = bind(); terrain.slide(t, was, terrain.farMap); tile = 0; });      // (worked out again over what it was)
   return {
     view,
     done: () => built,

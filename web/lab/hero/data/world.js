@@ -9,10 +9,9 @@ import { LAT0, LON0, M_NORTH, M_EAST, toGeo, makeFrame, setOrigin } from "./fram
 import { parseTile } from "../../../world.js";
 import { parseVectors, parseGrid, waterMask, NLCD } from "../../../surroundings.js";
 import { loadFarField } from "./farfield.js";
-import { noFine, canopyFromCover, oneCover, noWater } from "./region.js";
+import { noFine, canopyFromCover, oneCover, noWater, squareAt, latticeAt, SIDE } from "./region.js";
 import { FIT } from "../fit.js";
 import { job } from "../../../gfx/jobs.js";
-import { squareAt, latticeAt, SIDE } from "./made.js";
 
 const text = (buf) => new TextDecoder().decode(buf);
 const X = (lon) => (lon - LON0) * M_EAST, Z = (lat) => -(lat - LAT0) * M_NORTH;

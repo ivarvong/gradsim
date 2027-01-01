@@ -3,8 +3,10 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { COUNTRY } from "../web/files.js";
-import { buildMade, squareAt, left, unpackCover, SIDE, STEP } from "../web/lab/hero/data/made.js";
-import { makeFrame, moveOrigin, setOrigin, toW, FRAME_HPN } from "../web/lab/hero/data/frame.js";
+import { buildMade, unpackCover } from "../web/lab/hero/data/made.js";
+import { squareAt, left, SIDE, STEP } from "../web/lab/hero/data/region.js";
+import { moveOrigin } from "../web/lab/hero/follow.js";
+import { makeFrame, setOrigin, toW, FRAME_HPN } from "../web/lab/hero/data/frame.js";
 import { makeTileSource, INST_FLOATS, TILE_CAP } from "../web/lab/hero/veg/place.js";
 
 // (Node 22 has no Float16Array; the packed slopes are not looked at here.)

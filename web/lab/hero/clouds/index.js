@@ -1563,7 +1563,7 @@ export async function createClouds(gpu, frameBuffer, atmo, { depthView, hdrView 
     /** The HDR target to composite into, when it did not exist yet at creation. */
     setTarget(view) { hdrView = view; },
     resetHistory() { histValid = false; cut = true; },
-    /** W's origin moved (data/frame.js moveOrigin): the eye is (x, z) metres from where it was written, and the clouds about it are the same ones. */
+    /** W's origin moved (follow.js): the eye is (x, z) metres from where it was written, and the clouds about it are the same ones. */
     slide(x, z) { slid[0] += x; slid[1] += z; lastAdv[0] += x; lastAdv[1] += z; },
     shadow: { view: shadowView, buffer: csBuf, extents: SHADOW_EXTENT },
     cover: () => Math.min(1, state.cover * 0.8 + state.deck),

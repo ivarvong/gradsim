@@ -10,7 +10,7 @@ classes say where cloud, its shadow or snow is). What is there already is skippe
 Each image is 960 x 720, row 0 north: red, green, blue the surface reflectance in sRGB bytes, alpha the share of open
 water (NDWI of the green and near infrared bands). WebP, the alpha lossless.
 """
-import argparse, io, json, math, os, re, urllib.request
+import argparse, io, json, math, os, re, time, urllib.error, urllib.request
 import numpy as np
 
 W, H, PER = 960, 720, 4
@@ -42,15 +42,24 @@ def squares(row, column):
     return out
 
 
+def get(url):
+    for tries in range(5):
+        try: return urllib.request.urlopen(url, timeout=60).read()
+        except urllib.error.HTTPError: raise
+        except Exception:
+            if tries == 4: raise
+            time.sleep(2 ** tries)
+
+
 def passes(square, years):
     """A square's passes, the clearest first: [(score, scene id)]."""
     m = re.match(r"(\d+)(\w)(\w\w)", square); found = []
     for y in years:
         for month in MONTHS:
             at = f"sentinel-s2-l2a-cogs/{int(m[1])}/{m[2]}/{m[3]}/{y}/{month}/"
-            listing = urllib.request.urlopen(f"{BUCKET}?list-type=2&delimiter=/&prefix={at}", timeout=60).read().decode()
+            listing = get(f"{BUCKET}?list-type=2&delimiter=/&prefix={at}").decode()
             for name in re.findall(r"/(S2._\w+_L2A)/</Prefix></CommonPrefixes>", listing):
-                try: q = json.load(urllib.request.urlopen(f"{BUCKET}{at}{name}/{name}.json", timeout=60))["properties"]
+                try: q = json.loads(get(f"{BUCKET}{at}{name}/{name}.json"))["properties"]
                 except Exception: continue
                 if q.get("eo:cloud_cover", 100) < 30: found.append((q["eo:cloud_cover"] + .25 * q.get("s2:nodata_pixel_percentage", 0), name))
     return sorted(found)[:10]

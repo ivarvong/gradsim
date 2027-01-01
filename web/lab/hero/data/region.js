@@ -59,3 +59,19 @@ export function airportFromRunways(airport, frame) {
 
 /** The bounds of no trees at all (min and max x, y, z), so that "outside the measured trees" is everywhere. */
 export const NO_TREES = { count: 0, bounds: [1e9, 0, 1e9, 1e9, 0, 1e9] };
+
+// ---- the square of a region made on the way (data/made.js, which only a worker reads): where it lies
+/** Cells along a side: a quarter of a degree, as a baked region. The square is moved in whole blocks of STEP cells, so that the trees' tiles stay whole, once the aircraft is DRIFT of them from its middle. */
+export const SIDE = 900, STEP = 16, DRIFT = 11;
+/** Arc seconds a degree. */
+export const HOUR = 3600;
+/** The square about a place: { south, west } in arc seconds, whole blocks. */
+export const squareAt = (lat, lon) => { const s = (v) => Math.round((v * HOUR - SIDE / 2) / STEP) * STEP; return { south: s(lat), west: s(lon) }; };
+/** Whether the aircraft has gone far enough from the middle for another square. */
+export const left = (q, lat, lon) => Math.abs(lat * HOUR - q.south - SIDE / 2) > DRIFT * STEP || Math.abs(lon * HOUR - q.west - SIDE / 2) > DRIFT * STEP;
+
+/** Bilinear over an L x L lattice at (a, b), each 0..1. */
+export const latticeAt = (v, L = Math.sqrt(v.length)) => (a, b) => {
+  const p = Math.min(Math.max(a, 0), 1) * (L - 1), q = Math.min(Math.max(b, 0), 1) * (L - 1), i = Math.min(p | 0, L - 2), j = Math.min(q | 0, L - 2), y = p - i, x = q - j, k = i * L + j;
+  return (v[k] * (1 - x) + v[k + 1] * x) * (1 - y) + (v[k + L] * (1 - x) + v[k + L + 1] * x) * y;
+};
