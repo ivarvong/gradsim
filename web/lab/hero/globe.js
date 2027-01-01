@@ -297,8 +297,8 @@ fn farSurface(xz: vec2f, gx: vec2f, gy: vec2f, hgt: f32) -> FarS {
  * two layers more, for the box about it (data/near.js) and the next, or on a phone one (fit.js nearLayers). fit.js farTravel: what a phone keeps of the three.
  */
 export async function createFarField(gpu, mipper, far, frame, { travel = false, near: country = null, later = false } = {}) {
-  // `later`: the layers of a flight across the country only when it leaves its region (grow): till then a phone holds the photograph.
-  const all = (travel ? 3 : 2) + (country ? FIT.nearLayers : 0), held = later && country && FIT.nearLayers === 1 ? 2 : all; let grown = held === all;
+  // `later`: the layers of a flight across the country only when it leaves its region (grow): till then there is the photograph to hold.
+  const all = (travel ? 3 : 2) + (country ? FIT.nearLayers : 0), held = later && country ? 2 : all; let grown = held === all;
   const { device } = gpu;
   // W rectangle of a lat-lon box as [west x, south z, 1/width, 1/height] (the world's frame: README "World interface").
   const { lat0, lon0, mNorth } = frame;      // where the page began; the origin itself can move (rebase)
