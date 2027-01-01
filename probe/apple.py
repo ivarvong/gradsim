@@ -21,6 +21,18 @@ class H(http.server.SimpleHTTPRequestHandler):
         b = json.loads(s.rfile.read(int(s.headers["content-length"])) or b"{}"); s.send_response(204); s.send_header("content-length", "0"); s.end_headers()
         with lock: print(f"@{b.get('run')} {b.get('at')} {b.get('k')} {json.dumps(b.get('d'))}", flush=True)
         if b.get("k") == "done": done[b.get("run")] = True
+        if b.get("k") == "stall": threading.Thread(target=look, args=(b.get("run"),), daemon=True).start()
+def look(run):
+    """Apple's own sampler on Safari's page and graphics processes while the page stands still: where the time goes."""
+    jobs = []
+    for line in subprocess.run(["pgrep", "-lf", "WebKit.GPU|WebKit.WebContent"], capture_output=True, text=True).stdout.splitlines():
+        pid, rest = line.split(" ", 1); kind = "GPU" if "WebKit.GPU" in rest else "WebContent"
+        jobs.append((kind, pid, subprocess.Popen(["sudo", "-n", "sample", pid, "2", "2", "-mayDie"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)))
+    for kind, pid, j in jobs:
+        out = j.communicate()[0]
+        with lock:
+            print(f"#### sample {run} {kind} {pid} {len(out)}")
+            for l in out.split("Binary Images")[0].splitlines()[:900 if kind == "GPU" else 260]: print("S| " + l[:210])
 srv = http.server.ThreadingHTTPServer(("127.0.0.1", 8123), H); threading.Thread(target=srv.serve_forever, daemon=True).start()
 sh = lambda *a, **k: subprocess.run(a, capture_output=True, text=True, **k)
 stop = threading.Event()

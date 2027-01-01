@@ -26,7 +26,7 @@
   let dev0 = null; const mark = (l) => { if (!on || !dev0 || marks.length > 9000) return; const m = [l, performance.now(), 0]; marks.push(m); push.call(dev0, "internal"); pop.call(dev0).then(() => { m[2] = performance.now(); }); };
   const push = GPUDevice.prototype.pushErrorScope, pop = GPUDevice.prototype.popErrorScope;
   for (const c of [GPURenderPassEncoder, GPUComputePassEncoder]) {
-    P(c, "setPipeline", (w) => function (p) { const r = w.call(this, p); lastP = pipe.get(p) ?? "?"; if (lastP === "cloud places") on = true; mark("set " + lastP); return r; });
+    P(c, "setPipeline", (w) => function (p) { const r = w.call(this, p); lastP = pipe.get(p) ?? "?"; if (lastP === "cloud places") on = true; if (lastP === "transmittance" && on && !window.saidStall) { window.saidStall = true; post("stall", ""); } mark("set " + lastP); return r; });
     for (const k of ["draw", "drawIndexed", "drawIndirect", "drawIndexedIndirect", "dispatchWorkgroups", "dispatchWorkgroupsIndirect", "executeBundles", "end"]) P(c, k, (w) => function (...a) { const r = w.apply(this, a); mark(k + " " + lastP); return r; });
   }
   P(GPUCommandEncoder, "finish", (w) => function (...a) { const r = w.apply(this, a); mark("finish after " + lastP); return r; });
