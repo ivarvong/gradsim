@@ -32,6 +32,9 @@ Cells are numbered on the whole globe and a tree, a house or a road comes from i
 real ones: they stand along the real local roads where the cover says built-up (`data/houses.js`). Heights of woods, and how much of a wood is evergreen, are by region, chosen.
 Everything is drawn on a flat chart true at its origin; the origin goes along every 40 km (`follow.js` moveOrigin), with the trees, clouds and airport on it. An airport is built when it is
 18 km away (`world/country-airport.js`). Its runways are the USGS transport data's: where markings and lights are not known, basic markings are painted and no light is lit.
+A phone keeps the picture about the aircraft whole in the texture that held the region's photograph (`web/lab/hero/near-tier.js`), and no layer for the country is made before a flight
+leaves its region. Brush on open ground is made up, by the land cover (`data/made.js` BRUSH). The autopilot holds a height and a heading and looks at neither: ground ahead that it would
+pass less than 500 ft over is said, and time goes back to the pilot's own pace (`web/cruise.js` risingGround).
 Farther out the far field moves as it does for the SR-71 (`data/fartravel.js`). Where a square's files are missing the last square stays, and beyond it the far field alone.
 
 **Starts**: `?mode=flight&airport=KDXR` begins at any airport of `airports-*.json` whose square has been made, at the end of its longest runway; the picture
@@ -64,4 +67,5 @@ address of the flight (a tab still open at it, a copied link) opens it, at its i
     python3 -I bake/country_colour.py <pictures> --cells cells.json --pick 2022 2023 2024
     python3 -I bake/country_roads.py <roads> --cells cells.json --states TRAN_*_State_Shape.zip
     python3 -I bake/country_picture.py web/world/country --pictures <pictures> --cover <cover> --roads <roads>      # picture-<sum>.json; its name too in web/files.js
+    node tools/cross-country/touch.mjs [leg]      # a leg on the page by pointer events alone, at a phone's size, nothing drawn
     node tools/cross-country/fly.mjs <work> <out> 1                 # a program flies a leg of tools/cross-country/route.json over them
