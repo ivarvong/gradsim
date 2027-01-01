@@ -51,14 +51,15 @@ export function look(c, s, at, course) {
 }
 /**
  * High ground on the way the airplane is going, or null: the first within eight miles that it passes less than 500 ft over, the
- * climb or descent it is in going on. `{ ft, nm }`: that ground's height and how far off it is. `ground(lat, lon)`: radians, its
+ * climb or descent it is in going on to `to` (m, the height asked for). `{ ft, nm }`: that ground's height and how far off it is. `ground(lat, lon)`: radians, its
  * height in m, or null where it is not known. The autopilot holds a height and a heading, and looks at neither.
  */
-export function risingGround(s, ground) {
+export function risingGround(s, to, ground) {
+  const level = s.vertical_speed < 0 ? Math.max : Math.min, end = s.vertical_speed < 0 ? Math.min(to, s.altitude_msl) : Math.max(to, s.altitude_msl);
   if (!(s.ground_speed > 15)) return null;
   for (let nm = 0.5; nm <= 8; nm += 0.5) {
     const d = nm * 1852, lat = s.lat + d * Math.cos(s.ground_track) / 6.371e6, h = ground(lat, s.lon + d * Math.sin(s.ground_track) / (6.371e6 * Math.cos(lat)));
-    if (h !== null && s.altitude_msl + Math.min(0.5 * d / s.ground_speed, 180) * s.vertical_speed - h < 500 * FT) return { ft: Math.round(h / FT / 100) * 100, nm };
+    if (h !== null && level(end, s.altitude_msl + d / s.ground_speed * s.vertical_speed) - h < 500 * FT) return { ft: Math.round(h / FT / 100) * 100, nm };
   }
   return null;
 }

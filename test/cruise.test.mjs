@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import * as page from "./support/page.mjs";
-import { createCruise, engage, look, nextStop, refuses, slowly, createAwake, HDG, HOLD, CLIMB, RULE } from "../web/cruise.js";
+import { createCruise, engage, look, nextStop, refuses, slowly, risingGround, createAwake, HDG, HOLD, CLIMB, RULE } from "../web/cruise.js";
 import { createHistory } from "../web/flight-history.js";
 import { parseLog, Replay } from "../web/sim-host.js";
 
@@ -65,6 +65,16 @@ test("back to the pilot's own pace at once: a hand, low, no autopilot, late grou
   fast(); const land = sim.ground(), fetch = globalThis.fetch; let let_go; globalThis.fetch = (u) => (/land\.gz/.test(u) ? new Promise((ok) => { let_go = () => ok(fetch(u)); }) : fetch(u)); land.tiles.clear(); sim.core.keepGround(0, 0, 0);
   frames(2); await page.idle(20); frames(2); const stood = get("tick"); assert.equal(sim.rate(), 1); frames(30); assert.equal(get("tick"), stood); globalThis.fetch = fetch; let_go(); for (let i = 0; i < 50 && get("tick") === stood; i++) { await page.idle(50); frames(1); } assert.ok(get("tick") > stood);
   assert.equal(sim.core.get("status"), 0);
+});
+
+test("ground ahead that the autopilot would pass too low over is said, and the clock is the pilot's own", { skip }, async () => {
+  const s = { ground_speed: 55, ground_track: 0, lat: 0.7, lon: -2, altitude_msl: 2000, vertical_speed: 0 }, hill = (lat) => (lat > 0.7 + 5 * 1852 / 6.371e6 ? 2500 : 1000);
+  assert.deepEqual(risingGround(s, 2000, hill), { ft: 8200, nm: 5.5 }); assert.equal(risingGround(s, 2000, () => 1000), null); assert.equal(risingGround(s, 2000, () => null), null); const down = { ...s, vertical_speed: -4 }; assert.equal(risingGround(down, 1100, () => 1000)?.nm, 6.5, "a descent goes on"); assert.equal(risingGround(down, 1300, () => 1000), null, "to the height asked for");
+  assert.equal(risingGround({ ...s, vertical_speed: 5 }, 2700, hill), null, "climbed over in time");
+  // On the page: the real land, raised 1,000 m under everything.
+  const land = sim.ground(), real = land.ground; row("sSteer", "heading").fire("click"); fly(2); row("sRate", "8").fire("click"); assert.equal(sim.rate(), 8, shown()); fly(0.5); assert.doesNotMatch(shown(), /GROUND AHEAD \d/);
+  land.ground = (lat, lon) => { const g = real.call(land, lat, lon); return g && { ...g, height: g.height + 1000 + get("altitude_msl") }; };
+  fly(0.5); assert.match(shown(), /GROUND AHEAD [\d,]+ FT/); assert.equal(sim.rate(), 1); land.ground = real; fly(2); assert.ok(!sim.annunciations().some((k) => k.startsWith("high:")));
 });
 
 test("the whole of it, faster and slower, in one log that a plain core replays", { skip }, async () => {

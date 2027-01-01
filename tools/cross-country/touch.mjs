@@ -55,7 +55,7 @@ export async function flyByTouch(leg, { to = leg.to, say = () => {}, address = "
     const b = !on || Math.abs(load) < (fast() ? rocker ? 0.15 : 0.3 : rocker ? 0.08 : 0.2) ? null : load > 0 ? "trimUp" : "trimDn"; if (b === rocker) return;
     if (rocker) $(rocker).fire("pointerup", finger(6, 0, 0)); rocker = b; if (b) $(b).fire("pointerdown", finger(6, 0, 0));
   };
-  const pilot = createPilot(core, leg); let wire = null, hands = true, braking = false, phase = "", taken = false, down = false, told = "", trace = "", lean = "1";
+  const pilot = createPilot(core, leg); let wire = null, hands = true, braking = false, phase = "", taken = false, down = false, told = "", climbed = -1e9, trace = "", lean = "1";
   /** The Systems sheet's mixture: full rich, or its one step of lean. */
   const mixture = () => { const v = wire.mixture < 0.92 ? "0.85" : "1"; if (v !== lean) choose("sMix", lean = v); };
   // Down at 500 ft a minute to the three degree line eight miles out.
@@ -84,7 +84,9 @@ export async function flyByTouch(leg, { to = leg.to, say = () => {}, address = "
       if (wire.brake > 0 && !braking) { braking = true; $("brake").fire("pointerdown", finger(7, 0, 0)); }
     }
     frames(1); if (i % 30 === 0) await page.idle(0);
-    for (const a of sim.annunciationsShown()) if (/AHEAD/.test(a.text) && a.text !== told) say(`${told = a.text} (${sim.rate()}x)`);
+    for (const a of sim.annunciationsShown()) if (/^GROUND AHEAD/.test(a.text) && a.text !== told) say(`${told = a.text} (${sim.rate()}x)`);
+    // Told of ground ahead it climbs, as a pilot would: two stops of the altitude knob, and again in two minutes if it is still said.
+    if (!hands && get("tick") > climbed + 120 * 120 && sim.annunciations().some((k) => k.startsWith("high:"))) { climbed = get("tick"); tap("apAltitudeUp"); tap("apAltitudeUp"); say(`climbing to ${sim.cruise().altitude} ft`); }
     if (process.env.TRACE && phase !== trace && hands && wire) { const f = flown(); if (i % 60 === 0) say(JSON.stringify({ phase, nm: +nm().toFixed(1), ft: Math.round(get("altitude_msl") / FT), kt: Math.round(get("indicated_airspeed") / KT), fpm: Math.round(get("vertical_speed") / FT * 60), pitch: +(get("pitch") / D).toFixed(1), want: wire, flown: f, thumb, rocker })); }
     done.card ??= phase === "flare" || phase === "rollout" ? sim.feel().card : undefined;
   }

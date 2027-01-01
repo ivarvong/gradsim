@@ -839,7 +839,7 @@ function stepCruise(tick, hand) {
   if (programs?.flies("pitch", "roll", "trim")) return setCruise(false);
   if (tick - engagedAt > core.schema.tick_hz && core.get("autopilot_engaged") < 0.5) return setCruise(false, "THE AUTOPILOT LET GO: NO POWER TO IT");
   for (const [name, value] of lookAhead(cruise, core.snapshot(), core.panel(), going && way(hereNow(), going).course)) setItem(name, value);
-  high = risingGround(core.snapshot(), (lat, lon) => land?.ground(lat, lon)?.height ?? null);
+  high = risingGround(core.snapshot(), cruise.altitude * FT, (lat, lon) => { const g = land?.ground(lat / DEG, lon / DEG); return g ? g.height - g.geoid : null; });
 }
 function steer(v) {
   if (v === "course" && !going) return openAirports("going");
