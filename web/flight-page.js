@@ -2069,7 +2069,7 @@ function frame(now) {
       every: pacing?.every, target: pacing?.targetMs, refresh: pacing?.periodMs, loaded: markedWorld || renderer.settled(),
     });
   }
-  if (!markedFrame) {
+  if (!markedFrame && renderer.drew?.() !== false) {
     markedFrame = true; performance.mark("sim:frame1");
     Promise.resolve(renderer.caughtUp?.()).then(() => window.gradsimBoot?.frame());   // the loading picture stays until the chip has drawn this one: seconds on a slow one, black meanwhile
   }
@@ -2378,8 +2378,9 @@ export async function bootFlight(scene, catalog = null) {
     if (renderer.finish) {
       const s = core.snapshot();
       arriving = true; waiting = !!navigator.webdriver || (!(s.contacts > 0) && s.agl < LOW);
-      last = performance.now(); ensureFrame();
-      await nextFrame();
+      last = performance.now();
+      do { ensureFrame(); await nextFrame(); } while (renderer.drew?.() === false);   // the first frame itself waits for the clouds' map
+      await nextFrame();   // the flight's first tick, before anything else is asked for
       if (!atOnce) await boardPrograms();
       // While nothing is flown (the briefing, a pause) a part may take its time; in flight its work is cut so that a frame keeps its rate.
       await renderer.finish(nextFrame, { slice: () => (paused || waiting ? 24 : 5) });

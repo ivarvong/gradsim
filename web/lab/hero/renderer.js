@@ -661,8 +661,16 @@ export async function createHeroRenderer(canvas, opts = {}) {
   // Frames the chip has not finished, and when a new part last came in (`arrivals` below).
   let drawing = 0, arrivedAt = -Infinity, arrivedWas = 0;
   const WARM = 4, MOST = 4;   // CHOSEN. frames in pieces; frames in hand when all goes well (one to three in every browser measured)
-  /** Whether to leave this frame out: the chip is behind, and another would only wait in the queue. While a part is new, one at a time. */
-  function behindHand() {
+  // Before the very first: the clouds' map for its view, a small job at a time. Handed over together with that frame it was a burst of seventy
+  // submissions, and Safari on a slow chip still lost its graphics over it in a tenth of the starts.
+  let weather = late && opts.page ? "due" : "in";
+  /** Whether to leave this frame, of view `v`, out: the chip is behind, and another would only wait in the queue. While a part is new, one at a time. */
+  function behindHand(v) {
+    if (weather === "due") {
+      weather = "coming";
+      clouds.prepare({ eye: v.cam.eye, seaY: world.terrain.geoid, time: S.time }, () => gpu0.flight?.idle(1)).catch((e) => console.warn("hero renderer: the clouds' map comes with the first frame:", e)).then(() => { weather = "in"; });
+    }
+    if (weather === "coming") return true;
     if (arrivals !== arrivedWas) { arrivedWas = arrivals; arrivedAt = S.frame; }
     return drawing >= (S.frame < WARM || S.frame - arrivedAt < WARM ? 1 : MOST);
   }
@@ -1054,7 +1062,7 @@ function pageSide(core, canvas, opts, inner) {
     try {
       const sample = timing ? onSample : null, frameId = sourceFrame;
       core.prof.enabled = traceGPU || !!sample;
-      if (core.behindHand()) return;
+      if (core.behindHand(last)) return;
       core.render(last); core.meterAndAdapt();
       if (traceGPU || sample) core.prof.read().then(t => {
         if (!(t?.$span > 0)) return;
@@ -1156,6 +1164,8 @@ function pageSide(core, canvas, opts, inner) {
     counters: () => ({ tiles: 0, cells: 0, inFlight: 0, decoded: 0, uploaded: 0, worstUploadMs: 0 }),
     timing: () => ({}),
     lightSeen: () => core.lightSeen(),
+    /** Whether a frame has gone to the chip yet, or none will: the first waits for the clouds' map. */
+    drew: () => core.S.frame > 0 || !!failed,
     /** When the chip has done all it was sent until now (at most 8 s). */
     caughtUp: () => core.caughtUp(),
   };
