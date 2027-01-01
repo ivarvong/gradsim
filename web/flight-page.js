@@ -77,7 +77,9 @@ let flownControls = null;
 const canvas = document.getElementById("c");
 let ctx = null;
 const $ = (id) => document.getElementById(id);
-const showMsg = (t) => { $("msg").textContent = t; $("msg").style.display = t ? "block" : "none"; };
+const showMsg = (t, graphics = false) => { $("msg").textContent = t; $("msg").style.display = t ? "block" : "none"; $("msg").classList.toggle("graphics", graphics); };
+/** About the graphics: a small line under the buttons, clear of every control and behind an open sheet. The instruments fly on. */
+const showGraphicsMsg = (t) => showMsg(t, true);
 // What the page tells the pilot in passing (a hint for the start, a controller plugged in, a lever moved by a key) is
 // an annunciation: one short line on the mode row at the top edge, gone in a few seconds. Never a box over the view.
 const said = [];
@@ -2135,7 +2137,7 @@ export async function bootFlight(scene, catalog = null) {
   const device = deviceClass({ coarse: matchMedia("(pointer: coarse)").matches, anyCoarse: matchMedia("(any-pointer: coarse)").matches,
     touchPoints: navigator.maxTouchPoints ?? 0, ua: navigator.userAgent, shortSide: Math.min(screen.width || Infinity, screen.height || Infinity) });
   deviceKind = device;
-  const again = watchGraphics({ save: () => noteFlight(true), say: showMsg, phone: device !== "desktop" });
+  const again = watchGraphics({ save: () => noteFlight(true), say: showGraphicsMsg, phone: device !== "desktop" });
   resize();
   // Observer mode is started by index.html, which loads this module only for a flight. The splash (gradsimBoot) is already painted.
   window.gradsimBoot?.mark("modules");
@@ -2362,9 +2364,9 @@ export async function bootFlight(scene, catalog = null) {
     if (checkride && (checkride.verifyHash() || checkride.briefing())) { /* the checkride's own sheet */ }
     else if (!scene.state) openFlight(exercise);
     if (!briefShown) before(false);
-    if (!briefShown) showNotice({ above: $("thumbs") });   // a link to an instant, or a checkride's own sheet, has no briefing
+    if (!briefShown) showNotice(hands === "touch" ? { below: $("quick") } : { above: $("thumbs") });   // a link to an instant, or a checkride's own sheet, has no briefing
     if (stateNote) showMsg(stateNote.text);
-    else if (again) showMsg(again);
+    else if (again) showGraphicsMsg(again);
     else if (noLayer.length) showMsg(`This place has no layer “${noLayer.join("”, “")}”. The rest of the link was opened.`);
     else setTimeout(() => { if (mode === "live" && core.get("status") === 0) showMsg(""); }, 7000);
     // The first picture: the airport, the land, the sky and the aircraft, and a flight from the runway can begin. Everything else comes in
@@ -2513,7 +2515,7 @@ export async function bootFlight(scene, catalog = null) {
       checkride: () => checkride,
       count: () => { const c = gpuCounts; if (!c) return null; const was = sceneOn; sceneOn = true; c.beginFrame(); paint(); sceneOn = was; return { ...c.frame, memory: c.memory() }; },
       /** What draws the scene: always "hero" (lab/hero). Kept for the checks and the telemetry that ask. */
-      renderer: () => "hero",
+      renderer: () => "hero", lightSeen: () => renderer.lightSeen?.() ?? "",
       /** The GPU's family as WebGPU names it ({ vendor, architecture }: "apple", "metal-3"). */
       adapter: () => ({ vendor: renderer.gpu?.info?.vendor ?? "", architecture: renderer.gpu?.info?.architecture ?? "", maxTexture: renderer.gpu?.adapter?.limits.maxTextureDimension2D, max3d: renderer.gpu?.adapter?.limits.maxTextureDimension3D }),
       benchReport: () => window.__benchReport ?? null, visualStub: (o) => { if (o) Object.assign(visualStub, o); return { ...visualStub }; },

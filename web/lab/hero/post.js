@@ -909,7 +909,8 @@ export async function createPost(gpu, frameBuffer, sizes) {
       await incBuf.mapAsync(GPUMapMode.READ, 0, 16);
       const v = new Float32Array(incBuf.getMappedRange(0, 16).slice(0));
       incBuf.unmap();
-      if (Number.isFinite(v[0] + v[1])) incident = { direct: v[0], sky: v[1], lux: v[0] + v[1], cloudT: v[2] };
+      const lux = v[0] + v[1];   // not a number: as good as none (camera.js lightLost)
+      incident = Number.isFinite(lux) ? { direct: v[0], sky: v[1], lux, cloudT: v[2] } : { direct: 0, sky: 0, lux: 0, cloudT: 1 };
     } finally { incBusy = false; }
     return incident;
   }

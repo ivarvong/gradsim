@@ -59,16 +59,25 @@ export function noticeLine() {
   return line;
 }
 
-/** The same as a card over the scene, until it is answered: `above`, an element it must not cover. */
-export function showNotice({ above = null } = {}) {
+/**
+ * The same as a card over the scene, until it is answered. `above`: an element at the bottom it must not cover. `below`: the buttons at the
+ * top, for a page whose lower half is all controls (a flight on a phone): it goes under them and the row beneath.
+ */
+export function showNotice({ above = null, below = null } = {}) {
   if (seen() || document.getElementById("usageCard")) return null;
   const card = el("aside"), ok = el("button", "OK", "primary"), line = noticeLine();
   card.id = "usageCard"; card.setAttribute("aria-label", "Usage data");
   ok.type = "button";
-  ok.addEventListener("click", (e) => { e.preventDefault(); see(); card.remove(); });
+  ok.addEventListener("click", (e) => { e.preventDefault(); see(); card.remove(); foot(0); });
   card.append(line, ok);
+  const root = document.documentElement, foot = (y) => root?.style?.setProperty?.("--notice-foot", y + "px");   // what else stands at the top goes under it
   const place = () => {
     card.hidden = line.hidden;
+    const b = below?.getBoundingClientRect?.();
+    if (b && b.height) {
+      card.style.top = Math.round(b.bottom + 40) + "px"; card.style.bottom = "auto"; card.style.zIndex = "9";   // behind an open sheet
+      return foot(card.isConnected === false || card.hidden ? 0 : Math.round(card.getBoundingClientRect?.().bottom ?? 0));
+    }
     const r = above?.getBoundingClientRect?.();
     if (r && r.height) card.style.bottom = Math.max(8, Math.round(innerHeight - r.top + 8)) + "px"; else card.style.bottom = "";
   };

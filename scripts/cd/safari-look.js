@@ -23,6 +23,8 @@
     const device = await ask.call(this, d);
     device.addEventListener("uncapturederror", (e) => fault("GPU error " + e.error.message.slice(0, 300)));
     device.lost.then((i) => fault(`the graphics stopped (${i.reason}) ${i.message}`));
+    // Taken away once, a moment after the first picture: the page has to start itself again, and then draw.
+    if (plant === "lost once" && +starts === 1) { const t = setInterval(() => { if (passed("frame1")) { clearInterval(t); setTimeout(() => device.destroy(), 1500); } }, 100); }
     return device;
   };
   // A planted fault: the light's tables are never drawn. The world is black, and nothing reports an error: the check has to see it.
@@ -43,7 +45,8 @@
       done({ lit: +(lit / n).toFixed(3), spread: +Math.sqrt(Math.max(0, squares / n - (sum / n) ** 2)).toFixed(1), jpg: c.toDataURL("image/jpeg", 0.6).slice(23) });
     } catch (e) { done({ lit: 0, spread: 0, jpg: "", why: String(e) }); }
   }));
-  const passed = (mark) => performance.getEntriesByName("sim:" + mark).length > 0, sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  function passed(mark) { return performance.getEntriesByName("sim:" + mark).length > 0; }
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   const look = async (when) => { const p = await picture(); pictures.push(p); await tell("picture", { when, ...p }); };
   // How far the start has come, for a view that never gets to its end.
   let last = ""; setInterval(() => { const m = performance.getEntriesByType("mark").at(-1)?.name.replace("sim:", ""); if (m && m !== last) tell("stage", { stage: last = m }); }, 1000);
@@ -54,6 +57,7 @@
     while (!passed("ready")) await sleep(200);
     for (let t = 0; t < 30000 && !passed("world"); t += 200) await sleep(200);   // the ground's photograph may still be coming
     await sleep(3000); await look("3 s after everything is in");
-    await tell("done", { wrong });
+    const story = (mark) => performance.getEntriesByName("sim:hero-" + mark).at(-1)?.detail ?? "";
+    await tell("done", { wrong, first: story("frame1-gpu"), end: story("finished") });
   })();
 })();
