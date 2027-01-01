@@ -8,8 +8,8 @@ import * as page from "../../test/support/page.mjs";
 import { COUNTRY } from "../../web/files.js";
 import { createPilot } from "./pilot.mjs";
 
-/** The airports a leg goes by: along the railway over the Laramie Mountains, the Humboldt, Donner Pass. */
-const BY = { "SNY-RKS": ["LAR", "RWL"], "ENV-RNO": ["EKO", "BAM", "LOL"], "RNO-HAF": ["TRK", "AUN", "LVK"] };
+/** The airports a leg goes by: the railway's way round Elk Mountain, the Humboldt, Donner Pass. */
+const BY = { "SNY-RKS": ["LAR", "80V", "RWL"], "ENV-RNO": ["EKO", "BAM", "LOL"], "RNO-HAF": ["TRK", "AUN", "LVK"] };
 const KT = 0.514444, FT = 0.3048, D = Math.PI / 180, clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 const { $, frames } = page, AT = [150, 640], STICK = 1, LEVER = 5;
 const finger = (id, x, y) => ({ pointerId: id, pointerType: "touch", button: 0, clientX: x, clientY: y });
@@ -39,31 +39,33 @@ export async function flyByTouch(leg, { to = leg.to, say = () => {}, address = "
     held.y = clamp(held.y - clamp((want - flown().throttle) * 120, -40, 40), 2, 798); $("c").fire("pointermove", finger(LEVER, r.x + r.w / 2, held.y));
   };
   const letGo = () => { if (held) $("c").fire("pointerup", finger(LEVER, 380, held.y)); held = null; };
-  // ---- the stick: the thumb goes where the stick does what was wanted
-  let thumb = null;
-  const stick = (pitch, roll) => {
-    if (!thumb) { thumb = [0, 0]; $("c").fire("pointerdown", finger(STICK, ...AT)); }
-    const f = flown(); thumb = [clamp(thumb[0] + 12 * (roll - f.roll), -70, 70), clamp(thumb[1] + 12 * (pitch - f.pitch), -70, 70)];
+  // ---- the stick: a thumb that holds an attitude. Its whole circle is less of the elevator the faster the airplane goes, so the gains stay.
+  const fast = () => get("indicated_airspeed") > 95 * KT;      // (the trim is then worth more than the whole circle: seldom and a little)
+  let thumb = null, was = null, load = 0;
+  const stick = (pitch, bank, k = 7) => {
+    if (!thumb) { $("c").fire("pointerdown", finger(STICK, ...AT)); was = null; load = 0; }
+    const p = get("pitch"), r = get("roll"), q = was ? (p - was[0]) * 60 : 0, w = was ? (r - was[1]) * 60 : 0, out = (v) => clamp(v + 0.06 * Math.sign(v), -1, 1); was = [p, r];
+    thumb = [70 * out(3 * (bank - r) - 0.9 * w), 70 * out(k * (pitch - p) - 2.2 * q)]; load += (thumb[1] / 70 - load) / (fast() ? 90 : 40);
     $("c").fire("pointermove", finger(STICK, AT[0] + thumb[0], AT[1] + thumb[1]));
   };
   const lift = () => { if (thumb) $("c").fire("pointerup", finger(STICK, ...AT)); thumb = null; };
-  // ---- the trim rocker, held while the trim is not what was wanted
+  // ---- the trim rocker, held while the thumb is holding something
   let rocker = null;
-  const trim = (want) => {
-    const off = want - flown().trim, b = Math.abs(off) < (rocker ? 0.005 : 0.02) ? null : off > 0 ? "trimUp" : "trimDn"; if (b === rocker) return;
+  const trim = (on = true) => {
+    const b = !on || Math.abs(load) < (fast() ? rocker ? 0.15 : 0.3 : rocker ? 0.08 : 0.2) ? null : load > 0 ? "trimUp" : "trimDn"; if (b === rocker) return;
     if (rocker) $(rocker).fire("pointerup", finger(6, 0, 0)); rocker = b; if (b) $(b).fire("pointerdown", finger(6, 0, 0));
   };
-  const pilot = createPilot(core, leg); let wire = null, hands = true, braking = false, phase = "", taken = false, lean = "1";
+  const pilot = createPilot(core, leg); let wire = null, hands = true, braking = false, phase = "", taken = false, down = false, told = "", trace = "", lean = "1";
   /** The Systems sheet's mixture: full rich, or its one step of lean. */
   const mixture = () => { const v = wire.mixture < 0.92 ? "0.85" : "1"; if (v !== lean) choose("sMix", lean = v); };
   // Down at 500 ft a minute to the three degree line eight miles out.
   const bottom = () => 9 + Math.max(0, (get("altitude_msl") / FT - leg.arrival.elevation_ft - 2500) / 500 * get("ground_speed") / KT / 60);
   const nm = () => Math.hypot(leg.arrival.lat - get("lat") / D, (leg.arrival.lon - get("lon") / D) * Math.cos(get("lat"))) * 60;
   for (let i = 0; i < 400000 && !pilot.done && get("status") === 0; i++) {
-    if (i % 6 === 0 && hands) { const w = pilot.fly(core.snapshot()), S = core.schema.control_scale; wire = { pitch: w[0] / S, roll: w[1] / S, trim: w[3] / S, throttle: w[4] / S, brake: w[5] / S, flaps: w[7], mixture: w[8] / S }; if (phase !== pilot.phase) { phase = pilot.phase; say(`${phase}: ${Math.round(get("altitude_msl") / FT)} ft, ${Math.round(get("indicated_airspeed") / KT)} kt, ${nm().toFixed(1)} NM to go`); if (phase === "climb") done.liftoff = get("indicated_airspeed") / KT; } }
+    if (i % 6 === 0 && hands) { const w = pilot.fly(core.snapshot()), S = core.schema.control_scale; wire = { ...pilot.want, throttle: w[4] / S, brake: w[5] / S, flaps: w[7], mixture: w[8] / S }; if (phase !== pilot.phase) { phase = pilot.phase; say(`${phase}: ${Math.round(get("altitude_msl") / FT)} ft, ${Math.round(get("indicated_airspeed") / KT)} kt, ${nm().toFixed(1)} NM to go`); if (phase === "climb") done.liftoff = get("indicated_airspeed") / KT; } }
     // The long part is the autopilot's, at eight times the clock.
     if (hands && !taken && (phase === "cruise" || !BY[leg.from + "-" + leg.to] && phase === "climb" && get("agl") > 1200 * FT && flown().throttle > 0.99) && nm() > 14) {
-      lift(); letGo(); trim(flown().trim); hands = false; taken = true; tap("sysBtn"); choose("sSteer", "course"); frames(60);
+      lift(); letGo(); trim(false); hands = false; taken = true; tap("sysBtn"); choose("sSteer", "course"); frames(60);
       for (let k = 0; k < 40 && sim.cruise().altitude < leg.cruise_ft; k++) tap("apAltitudeUp");
       choose("sRate", "8"); say(`the autopilot has it, to ${sim.cruise().altitude} ft, ${sim.rate()} times as fast`);
     }
@@ -72,13 +74,16 @@ export async function flyByTouch(leg, { to = leg.to, say = () => {}, address = "
       if (Math.hypot(a.lat - get("lat") / D, (a.lon - get("lon") / D) * Math.cos(get("lat"))) * 60 < 10.5) { await next(to1 = list.shift()); tap("sysBtn"); choose("sSteer", "course"); choose("sRate", "8"); }
     }
     if (!hands) {
-      if (i % 30 === 0) { done.lowest = Math.min(done.lowest ?? Infinity, Math.round(get("agl") / FT)); if (sim.rate() < 8) choose("sRate", "8"); mixture(); } done.autopilot = Math.max(done.autopilot ?? 0, get("autopilot_engaged")); done.fastest = Math.max(done.fastest ?? 1, sim.rate()); if (nm() < 11 || nm() < bottom()) { choose("sRate", "1"); choose("sSteer", "off"); tap("sysClose"); hands = true; pilot.take(core.snapshot(), "descent", flown()); say("my airplane again"); } }
+      if (!list.length && !down && nm() < bottom()) { down = true; for (let k = 0; k < 40 && sim.cruise().altitude > leg.arrival.elevation_ft + 2400; k++) tap("apAltitudeDown"); choose("sRate", "1"); say(`down to ${sim.cruise().altitude} ft`); }
+      if (i % 30 === 0) { done.lowest = Math.min(done.lowest ?? Infinity, Math.round(get("agl") / FT)); if (sim.rate() < 8 && !down) choose("sRate", "8"); mixture(); } done.autopilot = Math.max(done.autopilot ?? 0, get("autopilot_engaged")); done.fastest = Math.max(done.fastest ?? 1, sim.rate()); if (nm() < 9) { choose("sRate", "1"); choose("sSteer", "off"); tap("sysClose"); hands = true; pilot.take(core.snapshot(), "descent", flown()); say("my airplane again"); } }
     if (hands) {
-      stick(wire.pitch, wire.roll); if (Math.abs(wire.throttle - flown().throttle) > 0.01) power(wire.throttle); else letGo();
-      trim(wire.trim); if (i % 60 === 0) mixture(); if (i % 30 === 0 && wire.flaps * 10 !== flown().flaps) document.querySelectorAll("#flaps button")[wire.flaps].fire("pointerdown", finger(8, 0, 0));
+      if (phase === "roll" || phase === "rollout") stick(get("pitch") + (phase === "roll" && wire.pitch ? 0.05 : 0), 0); else stick(wire.sink === null ? wire.pitch : get("pitch") + clamp(1.2 * (wire.sink - get("vertical_speed")) / get("ground_speed"), -0.1, 0.1), wire.bank, phase === "flare" ? 12 : 7); if (Math.abs(wire.throttle - flown().throttle) > 0.01) power(wire.throttle); else letGo();
+      trim(phase !== "flare"); if (i % 60 === 0) mixture(); if (i % 30 === 0 && wire.flaps * 10 !== flown().flaps) document.querySelectorAll("#flaps button")[wire.flaps].fire("pointerdown", finger(8, 0, 0));
       if (wire.brake > 0 && !braking) { braking = true; $("brake").fire("pointerdown", finger(7, 0, 0)); }
     }
     frames(1); if (i % 30 === 0) await page.idle(0);
+    for (const a of sim.annunciationsShown()) if (/AHEAD/.test(a.text) && a.text !== told) say(`${told = a.text} (${sim.rate()}x)`);
+    if (process.env.TRACE && phase !== trace && hands && wire) { const f = flown(); if (i % 60 === 0) say(JSON.stringify({ phase, nm: +nm().toFixed(1), ft: Math.round(get("altitude_msl") / FT), kt: Math.round(get("indicated_airspeed") / KT), fpm: Math.round(get("vertical_speed") / FT * 60), pitch: +(get("pitch") / D).toFixed(1), want: wire, flown: f, thumb, rocker })); }
     done.card ??= phase === "flare" || phase === "rollout" ? sim.feel().card : undefined;
   }
   done.touchdown = pilot.touch ?? null; done.status = core.statusLabel(get("status")); lift(); letGo(); frames(150);
@@ -89,9 +94,11 @@ export async function flyByTouch(leg, { to = leg.to, say = () => {}, address = "
   tap("sysBtn"); choose("sMix", "0"); done.cut = await wait(() => get("engine_rpm") < 1, 30); done.used = fuel(); tap("fillTanks"); frames(5); done.filled = fuel();
   choose("sMix", "1"); choose("sMags", "both"); $("sStart").fire("pointerdown", finger(3, 0, 0)); done.running = await wait(() => get("engine_rpm") > 500, 15); $("sStart").fire("pointerup", finger(3, 0, 0)); frames(120); done.idles = Math.round(get("engine_rpm"));
   tap("sysClose"); $("brake").fire("pointerdown", finger(7, 0, 0)); $("brake").fire("pointerup", finger(7, 0, 0)); frames(5); done.released = $("brake").textContent;
+  // The trim for take-off, as the checklist has it.
+  const t = flown().trim < 0 ? "trimUp" : "trimDn"; $(t).fire("pointerdown", finger(6, 0, 0)); await wait(() => Math.abs(flown().trim) < 0.03, 10); $(t).fire("pointerup", finger(6, 0, 0));
   const away = () => get("contacts") === 0 && get("agl") > 15; document.querySelectorAll("#flaps button")[0].fire("pointerdown", finger(8, 0, 0));
   for (let i = 0; i < 90 * 60 && !away() && get("status") === 0; i++) {
-    const kt = get("indicated_airspeed") / KT, up = (kt > 55 ? 8 : 0) * D - get("pitch"); power(1); stick(kt > 50 ? clamp(4 * up, -0.5, 0.6) : 0, clamp(-2 * get("roll"), -0.5, 0.5)); frames(1); if (i % 30 === 0) await page.idle(0);
+    const kt = get("indicated_airspeed") / KT; power(1); stick(kt > 55 ? 8 * D : get("pitch"), 0); frames(1); if (i % 30 === 0) await page.idle(0);
   }
   done.again = away(); lift(); letGo(); done.ends = core.statusLabel(get("status")); say(`filled ${done.used} to ${done.filled} kg, off again: ${done.again}`);
   return { done, sim };

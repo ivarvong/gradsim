@@ -53,7 +53,7 @@ export function createPilot(core, leg, { every = 12, cruiseRpm = 2500 } = {}) {
     const wanted = final ? into : line.length - line.along > 3000 ? here.bearing + clamp(-line.right / 1500, -0.6, 0.6) : line.back + Math.PI + clamp(-line.right / 1500, -0.6, 0.6);
     const onto = final ? into + clamp(-line.right / (home.distance > 2500 ? 600 : 220), -0.7, 0.7) : wanted;
     const ground = x.ground_speed > 15 ? x.ground_track : x.heading, off = wrap(onto - ground);
-    let bank = clamp(1.4 * off, -25 * D, 25 * D), pitch = 0, brake = 0, power = throttle, steer = null;
+    let aim = null, bank = clamp(1.4 * off, -25 * D, 25 * D), pitch = 0, brake = 0, power = throttle, steer = null;
     const toGo = way.slice(me.leg + 1, -1).reduce((sum, p, i, a) => sum + (i ? course(a[i - 1][0], a[i - 1][1], p[0], p[1]).distance : here.distance), 0) + (final ? home.distance : course(way[last][0], way[last][1], threshold[0], threshold[1]).distance);
     const glide = field + 15 * FT * 3 + (final ? Math.max(0, home.distance) : toGo) * tan3;
     const density = x.density_altitude / FT;
@@ -86,7 +86,7 @@ export function createPilot(core, leg, { every = 12, cruiseRpm = 2500 } = {}) {
         break;
       }
       case "descent": {
-        const floor = Math.max(field + 1500 * FT, Math.min(high, glide)), want = high > floor + 30 ? -2.54 : clamp((floor - high) * 0.08, -2.5, 1);
+        const floor = Math.max(field + 1500 * FT, Math.min(high, glide)), want = high > floor + 30 ? -2.54 : clamp((floor - high) * 0.08, -2.5, 1); aim = want;
         sinkI = clamp(sinkI + 0.0035 * (want - vs) * dt, -6 * D, 10 * D); pitch = clamp(sinkI + 0.02 * (want - vs), -7 * D, 9 * D);
         const speed = toGo < 7 * NM ? 85 : 115;
         power = clamp(throttle + clamp((speed - kias) * 0.004, -0.02, 0.02) * dt, toGo < 7 * NM ? 0.2 : 0.45, 0.85); lean(x, density < 3000 ? 1 : best(x));
@@ -119,6 +119,7 @@ export function createPilot(core, leg, { every = 12, cruiseRpm = 2500 } = {}) {
         break;
       }
     }
+    me.want = { pitch, bank, sink: aim };      // for a hand that is not a yoke's (touch.mjs)
     // ---- The hand on the yoke.
     throttle += clamp(power - throttle, -0.25 * dt, 0.35 * dt);
     const soft = clamp((70 / Math.max(40, kias)) ** 2, 0.35, 1.5);
