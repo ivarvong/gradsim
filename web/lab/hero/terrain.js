@@ -1154,13 +1154,13 @@ export async function createTerrain(gpu, frameBuffer, shadowFrameBuffers, world,
   const dummy = (format, viewDimension) => device.createTexture({ format, size: [1, 1, 1], usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST }).createView(viewDimension ? { dimension: viewDimension } : undefined);
   const S = { photo: null, mats: null, pages: null, detailView: dummy("rgba8unorm", "2d-array"), wfieldView: dummy("rgba16float"), view: null, tier: 0, park: null };
   let g1, g1F, g2;
-  let hEntries;
+  let hEntries, bound = null;      // `bound`: the near ground's colour (globe.js sharp), in the photograph's place
   const rebind = () => {
     hEntries = [{ binding: 0, resource: { buffer: tbuf } }, { binding: 1, resource: T.region.createView() }, { binding: 2, resource: T.fine.createView() }, { binding: 3, resource: far.heights.createView({ dimension: "2d-array" }) }, { binding: 4, resource: T.canopy.createView() }, { binding: 5, resource: linC }, { binding: 6, resource: S.wfieldView }];
     g1 = device.createBindGroup({ layout: bgl1, entries: hEntries }); g1F = device.createBindGroup({ layout: bgl1F, entries: hEntries });
     const views = [T.derRegion, T.derFine, far.slopes, T.derShell, citySkyT, far.colour].map((t) => t?.createView(t.depthOrArrayLayers > 1 || t === far.slopes || t === far.colour ? { dimension: "2d-array" } : undefined));
     g2 = device.createBindGroup({ layout: bgl2, entries: [...views.map((v, k) => ({ binding: k, resource: v })).filter((e) => e.resource),
-      { binding: 6, resource: S.pages ? S.pages.view : dummy("r32uint") }, { binding: 7, resource: S.photo ? S.photo.view : dummy("rgba8unorm-srgb", "2d-array") },
+      { binding: 6, resource: S.pages ? S.pages.view : dummy("r32uint") }, { binding: 7, resource: S.photo ? S.photo.view : (bound = far.sharp)?.createView({ dimension: "2d-array" }) ?? dummy("rgba8unorm-srgb", "2d-array") },
       { binding: 8, resource: S.mats ? S.mats.view : dummy("rgba8unorm", "2d-array") }, { binding: 9, resource: S.detailView },
       { binding: 10, resource: aniso }, { binding: 11, resource: rep }, { binding: 12, resource: { buffer: mbuf } }, { binding: 13, resource: far.detail.createView() }, { binding: 14, resource: far.wrapS },
       { binding: 15, resource: S.park?.idx ?? dummy("r32uint") }, { binding: 16, resource: S.park?.lots ?? dummy("rgba32float") }, { binding: 17, resource: S.park?.cells ?? dummy("rgba8unorm") }] });
@@ -1208,7 +1208,7 @@ export async function createTerrain(gpu, frameBuffer, shadowFrameBuffers, world,
   function setRegion(maps, moved, { moreLayers, slide }) {
     const was = [farMap, farMap2].map((m) => (moved ? moved.rect(m) : m.slice()));
     if (moved) { far.rebase(); far.uniforms.forEach((u, k) => set(U.clip + 12 + k, u)); }
-    const more = world.made && far.grow(moreLayers);
+    const more = world.made ? far.grow(moreLayers) : (far.noNear(), true);
     if (upload(maps) || more) rebind();
     place(); setTreeBox(world.made ? null : objects.trees?.bounds); if (world.made) setRoads(world.made.roads);
     slide(farShadowT, was[0], farMap); slide(farShadow2T, was[1], farMap2);
@@ -1218,7 +1218,7 @@ export async function createTerrain(gpu, frameBuffer, shadowFrameBuffers, world,
   /** The roads of a made square (data/road-map.js), or null: in the binding of the water's field, which only a baked region has. */
   let roadT = null;
   function setRoads(r) {
-    TU[U.wfield2 * 4 + 1] = r ? -1 : 0;
+    TU[U.wfield2 * 4 + 1] = r ? bound ? -2 : -1 : 0;
     if (!r) return;
     if (!roadT) { roadT = device.createTexture({ label: "roads", format: "r8unorm", size: [r.size, r.size], mipLevelCount: r.levels.length, usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST }); S.wfieldView = roadT.createView(); rebind(); }
     r.levels.forEach((d, k) => device.queue.writeTexture({ texture: roadT, mipLevel: k }, d, { bytesPerRow: r.size >> k }, [r.size >> k, r.size >> k]));
@@ -1303,6 +1303,7 @@ export async function createTerrain(gpu, frameBuffer, shadowFrameBuffers, world,
       if (far.update) {
         const { lat0, lon0, mNorth, mEast } = world.frame;
         if (far.update(lat0 - cam[2] / mNorth, lon0 + cam[0] / mEast, Math.max(60e3, horizon + 40e3))) far.uniforms.forEach((u, k) => set(U.clip + 12 + k, u));
+        if (world.made && far.sharp !== bound) { rebind(); TU[U.wfield2 * 4 + 1] = -2; }
         // A near box is the country's own ground: what stands on it is placed in W as at home (world/country-airport.js).
         if (far.travels) {
         // Away from the region nothing stands on W's flat chart, whose metres are the airport's: the true ellipsoid from

@@ -20,7 +20,6 @@
 import { tex, mipCount } from "./gpu.js";
 import { FIT } from "./fit.js";
 import { boxAbout, covers, fewerPosts, HOME_FADE } from "./data/fartravel.js";
-import { nearBox, outgrown } from "./data/near.js";
 import { job } from "../../gfx/jobs.js";
 import { SPECIES, BIOMES, SPECIES_INDEX, seasonDay } from "./veg/species.js";
 
@@ -233,6 +232,11 @@ fn farTier(xz: vec2f, g: vec4f, layer: i32, gx: vec2f, gy: vec2f, s: ptr<functio
   *s = textureSampleGrad(derFarT, aniso, uv, layer, ux, uy).rg;
   return textureSampleGrad(farColorT, aniso, uv, layer, ux, uy);
 }
+/** A near box's: on a phone its colour comes whole in the texture that held the region's photograph (terrain.js, T.wfield2.y), its layer has every second pixel. */
+fn nearTier(xz: vec2f, g: vec4f, layer: i32, gx: vec2f, gy: vec2f, s: ptr<function, vec2f>) -> vec4f {
+  let c = farTier(xz, g, layer, gx, gy, s); if (T.wfield2.y > -1.5) { return c; }
+  return textureSampleGrad(imgA, aniso, tierUv(xz, g), 0, vec2f(gx.x * g.z, -gx.y * g.w), vec2f(gy.x * g.z, -gy.y * g.w));
+}
 fn farSurface(xz: vec2f, gx: vec2f, gy: vec2f, hgt: f32) -> FarS {
   let wi = innerW(xz);
   // c.rgb: albedo (the baked tiers' Blue Marble x its gain; a travelled box holds albedo). home: how much of this place the
@@ -255,8 +259,8 @@ fn farSurface(xz: vec2f, gx: vec2f, gy: vec2f, hgt: f32) -> FarS {
     c = mix(c, vec4f(n.rgb * T.gGain.rgb, n.a), wi); sl = mix(sl, si, wi); home = mix(home, 1.0, wi);
   }
   let na = nearFirst(xz); let nb = nearW(xz, T.gNearB, T.gNearP.z);
-  if (na > 0.0) { var sn = vec2f(0.0); let n = farTier(xz, T.gNearA, i32(T.gNearP.y), gx, gy, &sn); c = mix(c, n, na); sl = mix(sl, sn, na); }
-  if (nb > 0.0) { var sn = vec2f(0.0); let n = farTier(xz, T.gNearB, i32(T.gNearP.w), gx, gy, &sn); c = mix(c, n, nb); sl = mix(sl, sn, nb); }
+  if (na > 0.0) { var sn = vec2f(0.0); let n = nearTier(xz, T.gNearA, i32(T.gNearP.y), gx, gy, &sn); c = mix(c, n, na); sl = mix(sl, sn, na); }
+  if (nb > 0.0) { var sn = vec2f(0.0); let n = nearTier(xz, T.gNearB, i32(T.gNearP.w), gx, gy, &sn); c = mix(c, n, nb); sl = mix(sl, sn, nb); }
   var o: FarS;
   o.near = 1.0 - (1.0 - na) * (1.0 - nb); home *= 1.0 - o.near;
   o.water = smoothstep(0.35, 0.65, c.a);
@@ -294,7 +298,7 @@ fn farSurface(xz: vec2f, gx: vec2f, gy: vec2f, hgt: f32) -> FarS {
  */
 export async function createFarField(gpu, mipper, far, frame, { travel = false, near: country = null, later = false } = {}) {
   // `later`: the layers of a flight across the country only when it leaves its region (grow): till then a phone holds the photograph.
-  const all = (travel ? 3 : 2) + (country ? FIT.nearLayers : 0), held = later && country ? 2 : all; let grown = held === all;
+  const all = (travel ? 3 : 2) + (country ? FIT.nearLayers : 0), held = later && country && FIT.nearLayers === 1 ? 2 : all; let grown = held === all;
   const { device } = gpu;
   // W rectangle of a lat-lon box as [west x, south z, 1/width, 1/height] (the world's frame: README "World interface").
   const { lat0, lon0, mNorth } = frame;      // where the page began; the origin itself can move (rebase)
@@ -368,36 +372,11 @@ export async function createFarField(gpu, mipper, far, frame, { travel = false, 
     }
     return changed;
   };
-  // ---- the near boxes: the same way of moving, on two layers of their own
-  const NL = travel ? 3 : 2, over = FIT.nearLayers === 1, near2 = { a: null, b: null, t0: 0, writing: null, asking: false, none: new Set(), again: 0 };
-  const nearUpdate = (lat, lon, now = performance.now()) => {
-    const S2 = near2, top = S2.b ?? S2.a;
-    let changed = false;
-    if (S2.b && !S2.writing) {
-      const f = Math.min(1, (now - S2.t0) / FADE_MS); changed = true;
-      if (over && S2.a) { uniforms[11] = tierW(S2.b.box); uniforms[12] = tierW(S2.a.box); uniforms[13] = [1, NL, f - 1, NL]; }
-      if (f >= 1) { S2.a = S2.b; S2.b = null; uniforms[11] = tierW(S2.a.box); uniforms[13] = [1, S2.a.layer, 0, S2.a.layer]; }
-      else if (!(over && S2.a)) { uniforms[12] = tierW(S2.b.box); uniforms[13] = [S2.a ? 1 : 0, S2.a?.layer ?? 0, f, S2.b.layer]; }
-    }
-    if (!S2.b && !S2.asking && !S2.writing && now > S2.again && (!top || outgrown(top.box, lat, lon))) {
-      const box = nearBox(lat, lon), key = box.south + "," + box.west;
-      if (!S2.none.has(key) && !(top && top.key === key)) {
-        S2.asking = true;
-        job("nearbox", [{ country, box, every: F }]).then((d) => { S2.asking = false; if (d) S2.writing = { d, key, layer: NL + (S2.a && !over ? 1 - (S2.a.layer - NL) : 0), part: 0, row: 0 }; else S2.none.add(key); },
-          (e) => { S2.asking = false; S2.again = performance.now() + 5000; console.warn("near ground:", e.message); });
-      }
-    }
-    if (S2.writing) {
-      const w = S2.writing, d = w.d, maps = [[heights, d.heights, S, S, 1, 2], [slopes, d.slopes, SS, SS, 2, 4], [colour, d.colour.data, C.width, C.height, 4, 4]], first = !S2.a, whole = first || over;   // over the layer that is in the picture: all of it before the next frame
-      do {
-        const [t, src, W, H, items, bpp] = maps[w.part], n = whole ? H - w.row : Math.min(ROWS, H - w.row);
-        device.queue.writeTexture({ texture: t, origin: [0, w.row, w.layer] }, src.subarray(w.row * W * items, (w.row + n) * W * items), { bytesPerRow: W * bpp }, [W, n, 1]);
-        w.row += n;
-        if (w.row >= H) { mipper.generate(t, w.layer); w.row = 0; w.part++; }
-      } while (whole && w.part < 3);
-      if (w.part === 3) { S2.b = { box: d.box, key: w.key, layer: w.layer }; S2.writing = null; S2.t0 = first ? now - FADE_MS : now; uniforms[10][3] = texelOf(d.box); if (over && !first) { uniforms[11] = tierW(d.box); uniforms[12] = tierW(S2.a.box); uniforms[13] = [1, NL, -1, NL]; changed = true; } }
-    }
-    return changed;
+  // ---- the near boxes: the same way of moving, on layers of their own (near-tier.js, fetched once a flight is over the country)
+  let near1 = null, nearAsked = false;
+  const nearUpdate = (lat, lon) => {
+    if (!nearAsked) { nearAsked = true; import("./near-tier.js").then((m) => { near1 = m.createNear({ gpu, mipper, country, uniforms, tierW, texelOf, textures: () => [heights, slopes, colour], NL: travel ? 3 : 2, F, S, SS, C }); }, () => { nearAsked = false; }); }
+    return near1?.update(lat, lon);
   };
   const texelOf = (b) => (b.north - b.south) * mNorth / S;
   /** The layers left for later (`more`: follow.js moreLayers); whoever bound the textures binds them again. */
@@ -410,15 +389,13 @@ export async function createFarField(gpu, mipper, far, frame, { travel = false, 
   function rebase() {
     uniforms[0] = tierW(inner.box); uniforms[1] = tierW(cur.box); uniforms[8] = tierW((next ?? cur).box);
     uniforms[2].splice(0, 3, frame.lat0 * Math.PI / 180, frame.mNorth * 180 / Math.PI, frame.mEast * 180 / Math.PI);
-    const S2 = near2, over1 = over && S2.a && S2.b;
-    if (S2.a) uniforms[11] = tierW((over1 ? S2.b : S2.a).box);
-    if (S2.b) uniforms[12] = tierW((over1 ? S2.a : S2.b).box);
+    near1?.rebase();
   }
   const wrapS = device.createSampler({ minFilter: "linear", magFilter: "linear", mipmapFilter: "linear", maxAnisotropy: 16, addressModeU: "repeat", addressModeV: "repeat" });
   return { get heights() { return heights; }, get slopes() { return slopes; }, get colour() { return colour; }, grow, detail, wrapS, uniforms, boxes: { inner: inner.box, outer: outer.box }, get travels() { return travel && grown; }, rebase,
     update: travel || country ? (lat, lon, reach) => { if (!grown) return false; const a = travel ? update(lat, lon, reach) : false, b = country ? nearUpdate(lat, lon) : false; return a || b; } : null,
-    /** The box about the aircraft that is in the picture ({ south, west, north, east }), or null; whether another is on its way. */
-    near: () => (near2.b ?? near2.a)?.box ?? null, nearComing: () => near2.asking || !!near2.writing || !!near2.b,
+    /** The near ground's (near-tier.js): its colour whole, a phone's, or null; the box that is in the picture; whether another is on its way; gone, over a region. */
+    get sharp() { return near1?.sharp ?? null; }, noNear: () => near1?.leave(), near: () => near1?.box() ?? null, nearComing: () => nearAsked && (near1?.coming() ?? true),
     /** Whether the drawn boxes cover the view (a still waits for it). */
-    settled: () => !next && !asked && !near2.asking && !near2.writing && !near2.b, box: () => cur.box };
+    settled: () => !next && !asked && !(near1 ? near1.coming() : nearAsked), box: () => cur.box };
 }

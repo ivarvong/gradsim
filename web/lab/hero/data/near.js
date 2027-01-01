@@ -22,7 +22,7 @@ export const outgrown = (b, lat, lon) => Math.abs(lat - b.south - SPAN / 2) > KE
 /**
  * Build a box: as fartravel.js buildBox gives it, the colour albedo in sRGB bytes and the share of water in alpha. Null
  * where any of its ground or picture has not been made: the far field stays there. Where the index has no tile it is open sea.
- * input: { country (files.js COUNTRY, its `base` a whole URL), box, every? }.
+ * input: { country (files.js COUNTRY, its `base` a whole URL), box, every?, sharp? }: every k-th post of the maps, and with `sharp` the colour whole beside them.
  */
 export async function buildNear(input, { fetchBytes = async (u) => { const r = await fetch(u); if (!r.ok) throw new Error(`${u}: HTTP ${r.status}`); return r.arrayBuffer(); }, decode } = {}) {
   decode ??= (await import("./world.js")).decodeRGBA;
@@ -69,5 +69,5 @@ export async function buildNear(input, { fetchBytes = async (u) => { const r = a
   }
   const made = fewerPosts({ size: n, heights, slopes: slope, colour: { width: W, height: H, data } }, every ?? { heights: 1, slopes: 1, colour: 1 });
   const half = (a) => { const o = new Float16Array(a.length); o.set(a); return o; };
-  return { box, heights: half(made.heights), slopes: half(made.slopes), colour: made.colour };
+  return { box, heights: half(made.heights), slopes: half(made.slopes), colour: made.colour, sharp: input.sharp && made.colour.data !== data ? { width: W, height: H, data } : null };
 }

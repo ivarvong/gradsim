@@ -49,6 +49,19 @@ export function look(c, s, at, course) {
   put("ap_vs", Math.min(want, c.lid)); put("ap_vertical", CLIMB);
   return out;
 }
+/**
+ * High ground on the way the airplane is going, or null: the first within eight miles that it passes less than 500 ft over, the
+ * climb or descent it is in going on. `{ ft, nm }`: that ground's height and how far off it is. `ground(lat, lon)`: radians, its
+ * height in m, or null where it is not known. The autopilot holds a height and a heading, and looks at neither.
+ */
+export function risingGround(s, ground) {
+  if (!(s.ground_speed > 15)) return null;
+  for (let nm = 0.5; nm <= 8; nm += 0.5) {
+    const d = nm * 1852, lat = s.lat + d * Math.cos(s.ground_track) / 6.371e6, h = ground(lat, s.lon + d * Math.sin(s.ground_track) / (6.371e6 * Math.cos(lat)));
+    if (h !== null && s.altitude_msl + Math.min(0.5 * d / s.ground_speed, 180) * s.vertical_speed - h < 500 * FT) return { ft: Math.round(h / FT / 100) * 100, nm };
+  }
+  return null;
+}
 /** A knob's next stop from where it is, `by` steps on: 042 goes to 045 and then 050. */
 export const nextStop = (value, step, by) => (by > 0 ? Math.floor(value / step + 1e-9) + by : Math.ceil(value / step - 1e-9) + by) * step;
 
@@ -57,12 +70,13 @@ export const RATES = Object.freeze([1, 2, 4, 8]);
 export const LOW = 1000 * FT;
 /**
  * Why time runs as it is, in words, or null when it may run faster. `f`: { live, flown (an autopilot has the stick), agl (m), contacts,
- * waiting (the ground ahead is late), hands (somebody is on the controls), engine (it runs), near (nautical miles to the field, or null) }.
+ * high (risingGround), waiting (the ground ahead is late), hands (somebody is on the controls), engine (it runs), near (nautical miles to the field, or null) }.
  */
 export function slowly(f) {
   if (!f.live) return "Time runs faster only in a flight.";
   if (!f.flown) return "Time runs faster while an autopilot flies: switch one on first.";
   if (f.contacts > 0 || f.agl < LOW) return "Time runs faster above 1,000 ft over the ground.";
+  if (f.high) return "High ground ahead: time as it is.";
   if (f.waiting) return "Waiting for the ground ahead: time as it is.";
   if (f.hands) return "You have the controls: time as it is.";
   if (!f.engine) return "The engine has stopped: time as it is.";

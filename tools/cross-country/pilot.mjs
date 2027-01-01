@@ -129,6 +129,10 @@ export function createPilot(core, leg, { every = 12, cruiseRpm = 2500 } = {}) {
     return [Math.round(elevator * scale), Math.round(aileron * scale), Math.round(rudder * scale), Math.round(trim * scale), Math.round(throttle * scale),
       Math.round(brake * scale), Math.round(brake * scale), flaps, Math.round(mixture * scale), 0, both, tanks, 2992];
   };
+  /** In the air already, from another's hands (an autopilot's): `as` the phase to go on in, with the airplane's own trim and lever. */
+  me.take = (x, as, { trim: t, throttle: lever }) => {
+    trim = t; throttle = lever; sinkI = x.pitch; rollI = 0; rudder = 0; before = null; vs = x.vertical_speed; me.leg = way.length - 3; say(as, x);
+  };
   // The lever for best power: the core's mixture thickens as the air thins (phi = full rich x lever x sqrt(rho0/rho)); a pilot
   // finds the same lever by leaning to the peak engine speed. `charge_phi` stands in for the ear.
   const best = (x) => clamp(mixture * 1.12 / Math.max(0.5, x.charge_phi), 0.3, 1);

@@ -3,7 +3,7 @@ import { loadCore, quantise, Recorder, Replay, parseLog, c172Wire, GroundWanted 
 import { fieldOf, openCountry, parseCountry, NOT_MADE } from "./country.js";
 import { createHistory, database } from "./flight-history.js";
 import { fieldList, findFields, icao, route, routeLines, routeWords, way, whereabouts, ago } from "./airports.js";
-import { createCruise, engage, release as letGo, look as lookAhead, refuses, nextStop, slowly, createAwake, RULE } from "./cruise.js";
+import { createCruise, engage, release as letGo, look as lookAhead, refuses, nextStop, slowly, risingGround, createAwake, RULE } from "./cruise.js";
 import { loadWorld, runwayEnd, localFrame, relate, finalApproach, approachPlacement, runwayTerms, bearingAndDistance } from "./world.js";
 import { createSky } from "./sky.js";
 import { createSr71Page } from "./sr71-page.js";
@@ -813,8 +813,9 @@ let cruise = createCruise(), rate = 1, engagedAt = 0;
 const hasCruise = () => !sr71 && !!core?.settable.includes("ap_vertical");
 /** Whether an autopilot has the stick: the airplane's own, or a program. */
 const autopilotFlies = () => (cruise.on && core.get("autopilot_engaged") > 0.5) || !!(programs?.flies("pitch") && programs.flies("roll"));
+let high = null;                      // the ground ahead that it would pass too low over (cruise.js risingGround)
 function setCruise(on, why = "") {
-  if (on === cruise.on) return;
+  high = null; if (on === cruise.on) return;
   if (on) {
     const no = refuses(core.snapshot());
     if (no) return say(no);
@@ -838,6 +839,7 @@ function stepCruise(tick, hand) {
   if (programs?.flies("pitch", "roll", "trim")) return setCruise(false);
   if (tick - engagedAt > core.schema.tick_hz && core.get("autopilot_engaged") < 0.5) return setCruise(false, "THE AUTOPILOT LET GO: NO POWER TO IT");
   for (const [name, value] of lookAhead(cruise, core.snapshot(), core.panel(), going && way(hereNow(), going).course)) setItem(name, value);
+  high = risingGround(core.snapshot(), (lat, lon) => land?.ground(lat, lon)?.height ?? null);
 }
 function steer(v) {
   if (v === "course" && !going) return openAirports("going");
@@ -858,7 +860,7 @@ dial("apHeadingDown", () => turnHeading(-1)); dial("apHeadingUp", () => turnHead
 /** Why time can't run faster now, or null. A hand on the stick, the yoke's keys or the trim is the pilot flying; the throttle is only set. */
 function whySlowly() {
   const f = travelToHand(stick), k = heldValues(keys, runtime.vehicle);
-  return slowly({ live: mode === "live" && !modelSeat, flown: autopilotFlies(), agl: core.get("agl"), contacts: core.get("contacts"), waiting: landWait || waiting,
+  return slowly({ live: mode === "live" && !modelSeat, flown: autopilotFlies(), agl: core.get("agl"), contacts: core.get("contacts"), high, waiting: landWait || waiting,
     hands: (stick.id !== null && (f.pitch !== 0 || f.roll !== 0)) || !!(k.pitch || k.roll || k.rudder || k.trim || trimBtn), engine: sr71 || core.get("engine_running") > 0.5, near: going ? way(hereNow(), going).nm : null });
 }
 function askRate(n) {
@@ -1990,6 +1992,7 @@ function hud(s, ys) {
   if (mode === "live") {
     for (const p of programs?.host.programs ?? []) if (p.engaged && p !== programs.own()) own.push({ key: "program:" + p.name, text: p.name.toUpperCase().replaceAll("_", " ") + " IS FLYING", level: "info" });
     if (assistSay) own.push({ key: "assist:" + assistSay, text: assistIsOn() ? "AUTO RUDDER ON" : "AUTO RUDDER OFF", level: "info" });
+    if (high) own.push({ key: "high:" + Math.ceil(high.nm / 2), text: `GROUND AHEAD ${high.ft.toLocaleString("en-US")} FT, ${high.nm} NM`, level: high.nm > 3 ? "caution" : "warning" });
     if (parking) own.push({ key: "park", text: "PARK BRAKE", level: "caution" });
     else if (braking) own.push({ key: "brakes", text: "BRAKES", level: "info" });
     if (parking && s.contacts > 0 && input.throttle > 0.25) own.push({ key: "parkroll", text: "PARKING BRAKE SET", level: "warning" });
