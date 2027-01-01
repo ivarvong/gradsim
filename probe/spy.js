@@ -38,6 +38,11 @@
   for (const c of [GPURenderPassEncoder, GPUComputePassEncoder]) P(c, "setBindGroup", (w) => function (...a) { const r = w.apply(this, a); mark("setBindGroup " + a[0] + " for " + lastP); return r; });
   P(GPUTexture, "createView", (w) => function (d) { const r = w.call(this, d); mark("createView " + (names.get(this) ?? "")); return r; });
   P(GPUBuffer, "mapAsync", (w) => function (...a) { const r = w.apply(this, a); mark("mapAsync " + (names.get(this) ?? "")); return r; });
+  for (const c of [GPUBuffer, GPUTexture]) P(c, "destroy", (w) => function () { mark("before destroy " + (names.get(this) ?? "")); const r = w.call(this); mark("destroy " + (names.get(this) ?? "")); return r; });
+  for (const k of ["createBindGroupLayout", "createPipelineLayout", "createSampler"]) P(GPUDevice, k, (w) => function (d) { const r = w.call(this, d); mark(k); return r; });
+  P(GPUCanvasContext, "getCurrentTexture", (w) => function () { mark("before getCurrentTexture"); const r = w.call(this); mark("getCurrentTexture"); return r; });
+  P(GPUCanvasContext, "configure", (w) => function (d) { mark("before configure"); const r = w.call(this, d); mark("configure"); return r; });
+  setInterval(() => mark("beat"), 20); { const raf = window.requestAnimationFrame; window.requestAnimationFrame = (f) => raf.call(window, (t) => { mark("frame begins"); f(t); mark("frame ends"); }); }
   const gaps = () => { const o = []; let was = 0; for (const [l, t, e] of marks) { const from = Math.max(was, t); if (!e) { o.push(`never ${l}`); break; } if (e - from > 25) o.push((marks[marks.findIndex((q) => q[1] === t && q[0] === l) - 1]?.[0] ?? '') + ' THEN ' + `${(e - from).toFixed(0)}ms @${(e / 1000).toFixed(2)} (sent ${(t / 1000).toFixed(2)}) ${l}`); was = Math.max(was, e); } return o.slice(0, 120); };
   const name = (m) => m.l + " [" + m.p.slice(0, 9).join(", ") + "]";
   // What was handed over from a second before the first frame until five after it: when, when done, and what.
