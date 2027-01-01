@@ -60,7 +60,7 @@ if which != "sim":
     print(sh("defaults", "read", "/Applications/Safari.app/Contents/Info", "CFBundleShortVersionString").stdout.strip(), sh("sw_vers").stdout.replace("\n", " "))
     allow(); got = {}
     print(sh("sysctl", "hw.memsize", "iogpu.wired_limit_mb").stdout, sh("bash", "-c", "system_profiler SPDisplaysDataType | head -20").stdout)
-    kind = {"a": "full", "b": "full", "c": "full-cut", "d": "phone", "e": "full"}[which[-1]]; began = time.time(); k = 0
+    kind = {"a": "full", "b": "full", "c": "phone", "d": "phone", "e": "full"}[which[-1]]; began = time.time(); k = 0
     while time.time() - began < 150:
         k += 1; name = f"{kind}-{k}"; go(name, mac, "mode=flight&" + NOON, 60); sh("osascript", "-e", 'quit app "Safari"'); time.sleep(1.5)
     print("reports", sh("bash", "-c", "ls -t ~/Library/Logs/DiagnosticReports /Library/Logs/DiagnosticReports | head -20").stdout)

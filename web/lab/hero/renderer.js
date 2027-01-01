@@ -749,14 +749,14 @@ export async function createHeroRenderer(canvas, opts = {}) {
       if (ac && !SKIP.has("shadow")) aircraft.drawShadow(pass, AC_FRAME);
       pass.end();
     }
-    if (split) {
+    if (split || warm) {
       // Same order as below, one pass per drawer; later passes load what the earlier ones wrote.
       const load = (a) => ({ colorAttachments: a.colorAttachments.map((c) => ({ ...c, loadOp: "load" })), depthStencilAttachment: { ...a.depthStencilAttachment, depthLoadOp: "load" } });
       const planes = st.planes.map((p) => [p[0], p[1], p[2], p[3] - (p[0] * st.eye[0] + p[1] * st.eye[1] + p[2] * st.eye[2])]);
       const mods = MODS.map((m, i) => ["m" + i, (p) => m.drawGBuffer?.(p, st), occluder(m)]);
       const subs = [["aircraft", (p) => { if (ac) aircraft.draw(p, v.mode); }], ...mods.filter((x) => x[2]), ["terrain", (p) => { if (!SKIP.has("terrain")) terrain.draw(p); }],
         ["scenery", (p) => { if (!SKIP.has("scenery")) scenery.draw(p, st.eye, planes); }], ...mods.filter((x) => !x[2])];
-      subs.forEach(([name, draw], i) => { const a = gbufAttach(g); const p = enc.beginRenderPass({ ...(i ? load(a) : a), timestampWrites: prof.writes("gb:" + name) }); draw(p); p.end(); });
+      subs.forEach(([name, draw], i) => { const a = gbufAttach(g); const p = enc.beginRenderPass({ ...(i ? load(a) : a), timestampWrites: prof.writes("gb:" + name) }); draw(p); p.end(); if (warm) piece(); });
     } else {
       const pass = enc.beginRenderPass({ ...gbufAttach(g), timestampWrites: prof.writes("gbuffer") });
       // Planes are camera-relative: hand the scenery a camera at the origin's equivalent by shifting the test.
