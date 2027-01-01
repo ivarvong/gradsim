@@ -9,7 +9,7 @@ async def main():
         for name, w, h in (("upright", 440, 760), ("side", 850, 380)):
             c = await b.new_context(viewport={"width": w, "height": h}, device_scale_factor=1, has_touch=True, is_mobile=True)
             g = await c.new_page(); await g.goto(f"http://127.0.0.1:{S.server_port}/?mode=flight&t=2026-06-21T16:00:00Z")
-            await g.wait_for_function("performance.getEntriesByName('sim:frame1').length > 0", timeout=120000); await asyncio.sleep(3)
+            await g.wait_for_function("performance.getEntriesByName('sim:ready').length > 0", timeout=120000); await asyncio.sleep(3)
             await g.evaluate("""async () => { for (const b of document.querySelectorAll('button')) if (b.offsetParent && /^(fly|start)/i.test(b.textContent.trim())) { b.click(); break; } localStorage.removeItem('gradsim.usage-notice.v1');
               const A = await import('./again.js'); const m = document.getElementById('msg'); m.textContent = A.SAID; m.style.display = 'block'; m.classList.add('graphics'); }""")
             await asyncio.sleep(1)
@@ -21,6 +21,6 @@ async def main():
               const box = r(c), hit = [...document.querySelectorAll('button, .seg')].filter((e) => e.offsetParent && !c.contains(e)).filter((e) => { const q = r(e); return q[0] < box[2] && q[2] > box[0] && q[1] < box[3] && q[3] > box[1]; }).map((e) => e.id || e.textContent.trim().slice(0, 20));
               return JSON.stringify({ notice: box, message: r(document.getElementById('msg')), quick: r(document.getElementById('quick')), covers: hit }); }"""), flush=True)
             await asyncio.sleep(.5); await shot(2)
-            await g.evaluate("document.getElementById('sysBtn')?.click()"); await asyncio.sleep(.5); await shot(3); await c.close()
+            await g.click("#sysBtn"); await asyncio.sleep(.5); await shot(3); await c.close()
         await b.close()
 asyncio.run(main())

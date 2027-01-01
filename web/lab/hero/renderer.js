@@ -921,6 +921,7 @@ export async function createHeroRenderer(canvas, opts = {}) {
   const core = {
     finish, finished: () => finished,
     /** Whether the meter finds light in the world: "lit", "dark" (a black picture), or "unread" before its first reading. */
+    caughtUp: () => gpu0.flight?.caughtUp(),
     lightSeen: () => (dark ? "dark" : luxSeen === null ? "unread" : "lit"),
     S, gpu, world, objects, get model() { return model; }, scenery, terrain, clouds, stars, skyVis, hiz, prof, groundAt, imageryReady, PASSES, night: N, modules: MODS, moduleNames: () => MODS.map((m, i) => m.name ?? "m" + i),
     /** The reference mode: { state: off | building | on | failed, ...pt.js stats() }. */
@@ -1155,6 +1156,8 @@ function pageSide(core, canvas, opts, inner) {
     counters: () => ({ tiles: 0, cells: 0, inFlight: 0, decoded: 0, uploaded: 0, worstUploadMs: 0 }),
     timing: () => ({}),
     lightSeen: () => core.lightSeen(),
+    /** When the chip has done all it was sent until now (at most 8 s). */
+    caughtUp: () => core.caughtUp(),
   };
   // Anything else the page asks of its renderer is answered by a no-op.
   // The gates' inspect ids (gate-hooks.js: aircraft, lights, pipeline, shadows, counts) from the last frame drawn.

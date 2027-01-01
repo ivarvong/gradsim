@@ -220,7 +220,7 @@
   @keyframes impact { 0% { opacity: 1; } 12% { opacity: .85; } 100% { opacity: .35; } }
   #volume { flex: 0 1 180px; min-width: 0; accent-color: var(--cyan); }
   @media (prefers-reduced-motion: reduce) { #result, #result.open { transition: none; } #impact.on { animation: none; opacity: .35; } }
-  #msg { position: fixed; left: 50%; top: 40%; transform: translate(-50%, -50%); z-index: 11; text-align: center; background: var(--surface-strong);
+  #msg { position: fixed; left: 50%; top: max(40%, calc(var(--notice-foot, 0px) + 52px)); transform: translate(-50%, -50%); z-index: 11; text-align: center; background: var(--surface-strong);
     border: 1px solid var(--hair); border-radius: 16px; padding: 16px 20px; width: max-content; max-width: 82%; display: none; white-space: pre-line;
     pointer-events: none; font: 600 15px/1.4 var(--font); -webkit-backdrop-filter: blur(24px); backdrop-filter: blur(24px); box-shadow: 0 12px 40px rgba(0,0,0,.45); }
   /* About the graphics (again.js): under the buttons and the status row, below the data notice when that is up, and behind an open sheet. */

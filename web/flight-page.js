@@ -2069,7 +2069,10 @@ function frame(now) {
       every: pacing?.every, target: pacing?.targetMs, refresh: pacing?.periodMs, loaded: markedWorld || renderer.settled(),
     });
   }
-  if (!markedFrame) { markedFrame = true; performance.mark("sim:frame1"); window.gradsimBoot?.frame(); }
+  if (!markedFrame) {
+    markedFrame = true; performance.mark("sim:frame1");
+    Promise.resolve(renderer.caughtUp?.()).then(() => window.gradsimBoot?.frame());   // the loading picture stays until the chip has drawn this one: seconds on a slow one, black meanwhile
+  }
   if (!markedWorld && (++telFrames & 31) === 0 && renderer.settled()) { markedWorld = true; performance.mark("sim:world"); }
   // The pacer judges nothing until the world is in (or 30 s have gone): loading frames are not flying frames.
   if (pacing && !markedWorld && telFrames < 3600 && sceneOn) pacing.rest(now);
