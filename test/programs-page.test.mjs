@@ -103,3 +103,42 @@ test("a flight put away here goes on another day with its programs where they we
   assert.equal(out.knob, knob); // The page's own help with the rudder starts afresh, so this is close and not to the bit; programs alone are (programs.test.mjs).
   assert.ok(Math.abs(out.after[0] - then[0]) < 0.5 && Math.abs(out.after[1] - then[1]) < 0.01, `${out.after} and ${then}`);
 });
+
+/** What index.html's stylesheet says of a canvas `within` (an element's id, or null for the page itself) with this `id`: its declarations, the strongest rule's last. */
+function styled(id, within) {
+  const css = [...readFileSync(new URL("../web/index.html", import.meta.url), "utf8").matchAll(/<style>([\s\S]*?)<\/style>/g)].map((m) => m[1]).join("\n").replace(/\/\*[\s\S]*?\*\//g, "");
+  const is = (part, names) => names.includes(part.replace(/:.*/, "")), hits = [];
+  for (const [, selectors, body] of css.matchAll(/([^{}]+)\{([^{}]*)\}/g)) for (const one of selectors.split(",")) {
+    const parts = one.trim().split(/[\s>]+/), last = parts.pop();
+    if (!is(last, ["*", "canvas", ...(id ? ["#" + id] : ["canvas.picture", ".picture"])]) || !parts.every((p) => is(p, ["html", "body", ...(within ? ["#" + within] : [])]))) continue;
+    hits.push([(one.match(/#/g) ?? []).length * 100 + (one.match(/[.:]/g) ?? []).length * 10 + parts.length + 1, body]);
+  }
+  return Object.fromEntries(hits.sort((a, b) => a[0] - b[0]).flatMap(([, body]) => body.split(";").map((d) => d.split(/:(.*)/s).slice(0, 2).map((t) => t?.trim())).filter(([k, v]) => k && v)));
+}
+
+test("a program's picture has the shape the program gave it, on a laptop and on a phone, and only the view fills the window", { skip }, async () => {
+  sim.start("final"); fly(0.5); if (!aboard("display")) { click("example-display"); await until(() => aboard("display"), "display"); }
+  const slab = program({ imports: [["draw", "frame", [f64, f64], []]], body: [f64.const(10), f64.const(4000), ["call", 0], i32.const(4)] });
+  await sim.programs.load(slab, "slab"); fly(0.5);
+  const css = styled(null, "pictures"), was = [globalThis.innerWidth, globalThis.innerHeight];
+  assert.ok(!css.position && !css.inset, "it stands in its place among the pictures"); assert.ok(!css.height || css.height === "auto", `its height is its own, not ${css.height}`);
+  const [, vw, px] = css.width.match(/^min\((\d+)vw, (\d+)px\)$/), tallest = Number(css["max-height"].match(/^(\d+)vh$/)[1]) / 100;
+  assert.equal(css["object-fit"], "contain", "where its height is cut, it is made smaller, not squeezed");
+  try {
+    for (const [w, h] of [[1440, 900], [390, 844]]) {
+      globalThis.innerWidth = w; globalThis.innerHeight = h;
+      const wide = Math.min(vw / 100 * w, Number(px)); for (const c of $("pictures").children) Object.defineProperty(c, "clientWidth", { value: wide, configurable: true });
+      fly(0.5);
+      for (const p of [aboard("display"), aboard("slab")]) {
+        const { width, height } = p.picture, c = $("pictures").children.findLast((e) => e.style.aspectRatio === `${width} / ${height}`);
+        assert.ok(c, `${p.name} is ${width} to ${height} on the page`);
+        assert.ok(c.width <= wide + 1 && c.height <= tallest * h + 1, `${p.name} is ${c.width} by ${c.height} in a window of ${w} by ${h}`);
+        assert.ok(Math.abs(c.height - c.width * height / width) <= Math.max(1, height / width), `${p.name} is ${c.width} by ${c.height}`);
+      }
+    }
+  } finally { [globalThis.innerWidth, globalThis.innerHeight] = was; }
+  // The frame-budget view makes a canvas with only a width of its own, put on the page itself.
+  assert.equal(styled(null, null).height, undefined, "no other canvas is told to fill the window");
+  for (const id of ["scene", "inst", "c"]) assert.deepEqual([styled(id, null).position, styled(id, null).height, styled(id, null).width], ["fixed", "100%", "100%"], id);
+  sim.programs.remove(aboard("slab")); assert.equal(aboard("slab"), undefined);
+});

@@ -28,16 +28,17 @@ export default async function createCountryAirports(ctx, shared) {
     return part && { o, part, held };
   }
   /** All it put on the graphics chip goes with it: a crossing comes by a hundred airports. */
-  function drop() { for (const o of here?.held ?? []) o.destroy(); here = null; }
+  const free = (m) => { const held = m?.held ?? []; if (held.length) ctx.caughtUp().then(() => { for (const o of held) o.destroy(); }); };   // a frame that is going over may draw with it still
+  function drop() { free(here); here = null; }
   const each = (m) => (...args) => { if (here) here.part[m]?.(...args); };
   /** What it is made for is the nearest. */
   const nearest = (eye) => { let best = null, d = COME; for (const o of list) { const k = far(o, eye); if (k < d && !failed.has(o.a.id) && !baked(o)) { best = o; d = k; } } return [best, d]; };
   return {
-    /** The one that is there made again for W about another origin, `at` (data/frame.js makeFrame): a function that puts it in the place of this one, once W is that. */
+    /** The one that is there made again for W about another origin, `at` (data/frame.js makeFrame): a function that puts it in the place of this one, once W is that, and says whether there is one. */
     async ahead(at) {
       while (making) await new Promise((r) => setTimeout(r, 20));
       const o = here?.o, next = o && await make(o, at).catch(() => null);
-      return () => { turn++; const same = here?.o === o; drop(); for (const q of list) q.at = frame.toW(q.a.lat, q.a.lon); if (same) here = next; else for (const b of next?.held ?? []) b.destroy(); };
+      return () => { turn++; const same = here?.o === o; drop(); for (const q of list) q.at = frame.toW(q.a.lat, q.a.lon); if (same) here = next; else free(next); return !!here; };
     },
     /** For checks: which airport is there, and whether one is on its way. */
     get stats() { return { airport: here?.o.a.id ?? null, making: making?.a.id ?? null }; },
@@ -45,7 +46,8 @@ export default async function createCountryAirports(ctx, shared) {
       const eye = st.eye, [best, d] = nearest(eye), asked = turn;
       if (best && best !== here?.o && !making && !(here && far(here.o, eye) < d + 3000)) {
         making = best;
-        make(best).then((m) => { if (asked !== turn) { for (const o of m?.held ?? []) o.destroy(); return; } drop(); here = m; }, (e) => { failed.add(best.a.id); console.warn(`country airport ${best.a.id}:`, e); }).finally(() => { making = null; });
+        // It comes in as any new part does, so that the chip gets the first use of its pipelines one at a time (renderer.js join).
+        make(best).then((m) => m && ctx.join(async () => { if (asked !== turn) return free(m); drop(); here = m; }), (e) => { failed.add(best.a.id); console.warn(`country airport ${best.a.id}:`, e); }).finally(() => { making = null; });
       }
       if (here && (baked(here.o) || far(here.o, eye) > GO)) drop();
       if (here) here.part.update?.(st);

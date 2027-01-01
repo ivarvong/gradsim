@@ -87,7 +87,9 @@ let flownControls = null;
 const canvas = document.getElementById("c");
 let ctx = null;
 const $ = (id) => document.getElementById(id);
-const showMsg = (t) => { $("msg").textContent = t; $("msg").style.display = t ? "block" : "none"; };
+const showMsg = (t, graphics = false) => { $("msg").textContent = t; $("msg").style.display = t ? "block" : "none"; $("msg").classList.toggle("graphics", graphics); };
+/** About the graphics: a small line under the buttons, clear of every control and behind an open sheet. The instruments fly on. */
+const showGraphicsMsg = (t) => showMsg(t, true);
 // What the page tells the pilot in passing (a hint for the start, a controller plugged in, a lever moved by a key) is
 // an annunciation: one short line on the mode row at the top edge, gone in a few seconds. Never a box over the view.
 const said = [];
@@ -2369,7 +2371,10 @@ function frame(now) {
       every: pacing?.every, target: pacing?.targetMs, refresh: pacing?.periodMs, loaded: markedWorld || renderer.settled(),
     });
   }
-  if (!markedFrame) { markedFrame = true; performance.mark("sim:frame1"); window.gradsimBoot?.frame(); }
+  if (!markedFrame && renderer.drew?.() !== false) {
+    markedFrame = true; performance.mark("sim:frame1");
+    Promise.resolve(renderer.caughtUp?.()).then(() => window.gradsimBoot?.frame());   // the loading picture stays until the chip has drawn this one: seconds on a slow one, black meanwhile
+  }
   if (!markedWorld && (++telFrames & 31) === 0 && renderer.settled()) { markedWorld = true; performance.mark("sim:world"); }
   // The pacer judges nothing until the world is in (or 30 s have gone): loading frames are not flying frames.
   if (pacing && !markedWorld && telFrames < 3600 && sceneOn) pacing.rest(now);
@@ -2424,8 +2429,10 @@ async function boardPrograms() {
 /** The heading a program aboard says it holds, magnetic degrees, or null. */
 function headingBug() { if (cruise.on) return core.panel().heading_bug; const v = programs?.host.bus("heading_bug") ?? NaN; return Number.isFinite(v) ? v / DEG - (panelCfg.variationEast ?? 0) : null; }
 const drawModules = () => Promise.all([import("./lab/hero/renderer.js"), import("./lab/hero/world/index.js"), params.get("veg") !== "0" ? import("./lab/hero/veg/index.js") : null]);
-/** Let a frame be drawn, then go on. A hidden tab draws none: go on anyway. */
-const nextFrame = () => new Promise((done) => { const t = setTimeout(done, 100); requestAnimationFrame(() => setTimeout(() => { clearTimeout(t); done(); }, 0)); });
+/** Let a frame be drawn, then go on. A hidden tab draws none: go on anyway. True if one was. */
+const nextFrame = () => new Promise((done) => { const t = setTimeout(done, 100, false); requestAnimationFrame(() => setTimeout(() => { clearTimeout(t); done(true); }, 0)); });
+/** Wait for the first picture: it comes after the clouds' map and a frame that isn't shown (lab/hero/renderer.js). Where no frames are drawn at all, go on after 2 s. */
+async function firstPicture() { for (let none = 0; none < 20 && renderer.drew?.() === false;) { ensureFrame(); none = (await nextFrame()) ? 0 : none + 1; } }
 
 export async function bootFlight(scene, catalog = null) {
   runtime = flightRuntime(scene.vehicle, scene.installation);
@@ -2437,7 +2444,7 @@ export async function bootFlight(scene, catalog = null) {
   const device = deviceClass({ coarse: matchMedia("(pointer: coarse)").matches, anyCoarse: matchMedia("(any-pointer: coarse)").matches,
     touchPoints: navigator.maxTouchPoints ?? 0, ua: navigator.userAgent, shortSide: Math.min(screen.width || Infinity, screen.height || Infinity) });
   deviceKind = device;
-  const again = watchGraphics({ save: () => noteFlight(true), say: showMsg, phone: device !== "desktop" });
+  const again = watchGraphics({ save: () => noteFlight(true), say: showGraphicsMsg, phone: device !== "desktop" });
   resize();
   // Observer mode is started by index.html, which loads this module only for a flight. The splash (gradsimBoot) is already painted.
   window.gradsimBoot?.mark("modules");
@@ -2698,10 +2705,10 @@ export async function bootFlight(scene, catalog = null) {
     if (checkride && (checkride.verifyHash() || checkride.briefing())) { /* the checkride's own sheet */ }
     else if (!scene.state) openFlight(exercise);
     if (!briefShown) before(false);
-    if (!briefShown) showNotice({ above: $("thumbs") });   // a link to an instant, or a checkride's own sheet, has no briefing
+    if (!briefShown) showNotice(hands === "touch" ? { below: $("quick") } : { above: $("thumbs") });   // a link to an instant, or a checkride's own sheet, has no briefing
     if (stateNote) showMsg(stateNote.text);
     else if (elsewhere) showMsg(elsewhere);
-    else if (again) showMsg(again);
+    else if (again) showGraphicsMsg(again);
     else if (noLayer.length) showMsg(`This place has no layer “${noLayer.join("”, “")}”. The rest of the link was opened.`);
     else setTimeout(() => { if (mode === "live" && core.get("status") === 0) showMsg(""); }, 7000);
     // The first picture: the airport, the land, the sky and the aircraft, and a flight from the runway can begin. Everything else comes in
@@ -2710,8 +2717,9 @@ export async function bootFlight(scene, catalog = null) {
     if (renderer.finish) {
       const s = core.snapshot();
       arriving = true; waiting = !!navigator.webdriver || (!(s.contacts > 0) && s.agl < LOW);
-      last = performance.now(); ensureFrame();
-      await nextFrame();
+      last = performance.now();
+      ensureFrame(); await nextFrame(); await firstPicture();
+      await nextFrame();   // the flight's first tick, before anything else is asked for
       if (!atOnce) await boardPrograms();
       // While nothing is flown (the briefing, a pause) a part may take its time; in flight its work is cut so that a frame keeps its rate.
       await renderer.finish(nextFrame, { slice: () => (paused || waiting ? 24 : 5) });
@@ -2852,7 +2860,7 @@ export async function bootFlight(scene, catalog = null) {
       checkride: () => checkride,
       count: () => { const c = gpuCounts; if (!c) return null; const was = sceneOn; sceneOn = true; c.beginFrame(); paint(); sceneOn = was; return { ...c.frame, memory: c.memory() }; },
       /** What draws the scene: always "hero" (lab/hero). Kept for the checks and the telemetry that ask. */
-      renderer: () => "hero",
+      renderer: () => "hero", lightSeen: () => renderer.lightSeen?.() ?? "",
       /** The GPU's family as WebGPU names it ({ vendor, architecture }: "apple", "metal-3"). */
       adapter: () => ({ vendor: renderer.gpu?.info?.vendor ?? "", architecture: renderer.gpu?.info?.architecture ?? "", maxTexture: renderer.gpu?.adapter?.limits.maxTextureDimension2D, max3d: renderer.gpu?.adapter?.limits.maxTextureDimension3D }),
       benchReport: () => window.__benchReport ?? null, visualStub: (o) => { if (o) Object.assign(visualStub, o); return { ...visualStub }; },

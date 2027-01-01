@@ -54,6 +54,27 @@ SAMPLE = """() => new Promise((done) => requestAnimationFrame(() => {
   done({ lit: lit / (d.length / 4), colours: seen.size, w: s.width, h: s.height, webgpu: !!s.getContext("webgpu") });
 }))"""
 
+# The example flight display, put up as a visitor does: it stands in its place, in the program's own shape, with something on it.
+DISPLAY = """async () => {
+  const own = () => sim.programs.host.programs.find((p) => p.name === "display");
+  document.getElementById("example-display").click();
+  for (let i = 0; i < 300 && !(own()?.picture && document.querySelector("#pictures canvas")?.width); i++) await new Promise((r) => setTimeout(r, 100));
+  await new Promise((r) => setTimeout(r, 1500));
+  const c = document.querySelector("#pictures canvas"), p = own()?.picture;
+  if (!c || !p) return null;
+  const r = c.getBoundingClientRect(), d = c.getContext("2d").getImageData(0, 0, c.width, c.height).data, seen = new Set();
+  for (let i = 0; i < d.length; i += 4) seen.add((d[i] >> 4) << 8 | (d[i + 1] >> 4) << 4 | d[i + 2] >> 4);
+  return { own: p.width / p.height, page: r.width / r.height, drawn: c.width / c.height, x: r.x, y: r.y, w: r.width, h: r.height, share: r.height / innerHeight, colours: seen.size };
+}"""
+async def display(page, faults, path):
+    got = await page.evaluate(DISPLAY)
+    if not got: faults.append("the flight display put up no picture"); return "no flight display"
+    said = f"flight display {got['w']:.0f}x{got['h']:.0f} at {got['x']:.0f},{got['y']:.0f}, shape {got['page']:.3f} on the page, {got['drawn']:.3f} drawn, {got['own']:.3f} its own, {got['colours']} colours"
+    if abs(got["page"] / got["own"] - 1) > 0.02 or abs(got["drawn"] / got["own"] - 1) > 0.02: faults.append("the flight display is out of shape: " + said)
+    if got["share"] > 0.61 or got["y"] < 20 or got["colours"] < 8: faults.append("the flight display is not in its place, or empty: " + said)
+    if path: R.save_png(await page.screenshot(), path)
+    return said
+
 def serve(directory):
     with socket.socket() as probe:
         probe.bind(("127.0.0.1", 0))
@@ -108,6 +129,7 @@ async def scene(context, base, shots, name, query, ready, draws, timeout, gone=N
         lit, levels = lit_fraction(png)
         notes += ("; " if notes else "") + f"page {lit * 100:.0f} % lit"
         if lit < (0.02 if draws else 0.003) or levels < 4: faults.append(f"the page is black or flat ({lit * 100:.1f} % lit, {levels} grey levels)")
+        if "flight, Cessna" in name: notes += "; " + await display(page, faults, os.path.join(shots, name.replace(",", "").replace(":", "").replace(" ", "-") + "-display.png") if shots else None)
         if await page.evaluate("!!document.getElementById('msg') && getComputedStyle(document.getElementById('msg')).display !== 'none' && /Could not start/.test(document.getElementById('msg').textContent)"):
             faults.append("the page says: " + await page.evaluate("document.getElementById('msg').textContent"))
     except Exception as err:

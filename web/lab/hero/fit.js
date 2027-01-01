@@ -83,6 +83,11 @@ export const SMALLER = { maxPixels: 7e5, workers: 1, shadow: 1024, photo: 96, ma
   occlusion: { directions: 64, size: 1536, cabin: 1024 } };
 export const SMALLER_KEY = "gradsim.smaller";
 const smaller = () => { try { return new URLSearchParams(here().search).has("smaller") || sessionStorage.getItem(SMALLER_KEY) === "1"; } catch { return false; } };
+/** The starts of this tab that failed lately (again.js). */
+export const AGAIN_KEY = "gradsim.again";
+/** What comes in behind the first picture (renderer.js finish), and which of it this start does without because it ended the graphics before (again.js). */
+export const PARTS = ["occlusion", "clouds", "objects", "surface", "vegetation"], WITHOUT_KEY = "gradsim.without";
+export const WITHOUT = new Set((() => { try { return (sessionStorage.getItem(WITHOUT_KEY) ?? "").split(",").filter((p) => PARTS.includes(p)); } catch { return []; } })());
 const own = fitName(here());
 export const IS_SMALLER = smaller(), FIT_NAME = IS_SMALLER ? "phone" : own, FIT = IS_SMALLER && own === "phone" ? { ...FITS.phone, ...SMALLER } : FITS[FIT_NAME];
 

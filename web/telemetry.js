@@ -98,7 +98,7 @@
     const e = { t: "perf", frames: fn, p50: pct(0.5), p95: pct(0.95), p99: pct(0.99), over33: o33, over50: o50, fps: fsum ? r1(fn * 1000 / fsum) : 0, max: r1(fmax),
       secs: r1(fsum / 1000), seq: ++seq, heap: m ? r1(m.usedJSHeapSize / 1e6) : 0, heapLimit: m ? r1(m.jsHeapSizeLimit / 1e6) : 0,
       hz: o.hz, due: o.due, late: o.late, minutes: o.minutes, goodMin: o.good, gaps250: gaps,
-      tier: tryv(() => s.tier(), ""), view: tryv(() => s.camera().mode, ""), renderer: tryv(() => s.renderer(), "") };
+      tier: tryv(() => s.tier(), ""), view: tryv(() => s.camera().mode, ""), renderer: [tryv(() => s.renderer(), ""), tryv(() => s.lightSeen(), "")].filter(Boolean).join(" ") };
     H.fill(0); fn = fsum = fmax = o33 = o50 = gaps = 0;
     return e;
   }
@@ -147,6 +147,7 @@
   addEventListener("error", (e) => { if (e instanceof ErrorEvent) err("error", e.message, e.filename && e.filename + ":" + e.lineno + ":" + e.colno); });
   addEventListener("unhandledrejection", (e) => err("rejection", e.reason?.message ?? e.reason, at(e.reason?.stack)));
   addEventListener("sim:gpulost", (e) => err("contextlost", String(e.detail || ""), ""));
+  addEventListener("sim:gpuerror", (e) => err("gpuerror", String(e.detail || ""), ""));
   addEventListener("sim:gpudropped", (e) => err("gpudropped", String(e.detail || ""), ""));
   // Turned away or failed to start: nothing is drawn, so its animation frames are not gradsim's pictures and none is counted.
   addEventListener("sim:fatal", () => { dead = true; if (rafId) { cancelAnimationFrame(rafId); rafId = 0; } H.fill(0); fn = fsum = fmax = o33 = o50 = gaps = 0; });

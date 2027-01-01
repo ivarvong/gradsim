@@ -7,6 +7,7 @@ import { terrainMaps } from "./terrain-maps.js";
 import { canopyBytes } from "./veg/place.js";
 import { loadPlaced } from "./data/objects.js";
 import { makeFrame, setOrigin } from "./data/frame.js";
+import { WITHOUT } from "./fit.js";
 
 const RAD = Math.PI / 180;
 /** The square made on the way (data/made.js) is moved once the aircraft is this many blocks from its middle. */
@@ -59,8 +60,9 @@ function createSlide(device) {
   };
 }
 
-/** rebuilding(), eyeNow(): the renderer's, as they are; cut(): drop the picture's history; dropped(): the region's own parts are gone; arrived(): other things stand. */
-export function createFollow({ world, frame, opts, base, MODS, terrain, clouds, objects, objectOpts, jobs, join, device, Q, rebuilding, eyeNow, cut, dropped, arrived }) {
+/** rebuilding(), eyeNow(): the renderer's, as they are; cut(): drop the picture's history; dropped(): the region's own parts are gone; arrived(fresh): other things stand, `fresh` if
+ *  some of them have never been drawn. parts, caughtUp: what is coming in, for a report of a failure, and when the chip has drawn it (gpu.js). */
+export function createFollow({ world, frame, opts, base, MODS, terrain, clouds, objects, objectOpts, jobs, join, device, Q, rebuilding, eyeNow, cut, dropped, arrived, parts, caughtUp }) {
   const HOME = { ...world.manifest.terrain }, KM = 1 / 111.32, START = { at: world.made ? [world.manifest.airports[0].lat, world.manifest.airports[0].lon] : [frame.lat0, frame.lon0] };
   /** How far (km) a place is inside the baked region's edge; negative outside. */
   const inside = (lat, lon) => Math.min(lat - HOME.south, HOME.north - lat, (lon - HOME.west) * Math.cos(lat * RAD), (HOME.east - lon) * Math.cos(lat * RAD)) / KM;
@@ -87,9 +89,10 @@ export function createFollow({ world, frame, opts, base, MODS, terrain, clouds, 
       const maps = next.made?.maps ?? await prepareAsset("terrain", (({ geoidAt, ...terrain }) => ({ terrain, fine: next.fine, canopy: next.canopy }))(next.terrain)) ?? terrainMaps(next), woods = next.made?.woods ?? await canopyBytes(next.canopy);
       const swap = to && await MODS.find((m) => m.leave)?.shared.parts.country?.ahead(to);
       while (rebuilding()) await new Promise((r) => setTimeout(r, 4));
-      land(next, maps, woods, to, swap);
+      parts.add("land"); land(next, maps, woods, to, swap);
       if (want.home) await comeHome();
-    })().catch((e) => { tryAgain = now + 10000; console.warn("the land ahead did not come:", e); }).finally(() => { coming = false; });
+      await caughtUp();
+    })().catch((e) => { tryAgain = now + 10000; console.warn("the land ahead did not come:", e); }).finally(() => { coming = false; parts.delete("land"); });
   }
   /** Between two frames: the world is `next`, and W's origin that of `to`, if given (`swap`: then the country's airport goes with it). */
   function land(next, maps, woods, to, swap) {
@@ -97,21 +100,21 @@ export function createFollow({ world, frame, opts, base, MODS, terrain, clouds, 
     for (const k of ["terrain", "fine", "canopy", "landcover", "water", "imagery"]) become(world[k], next[k]);
     world.made = next.made && { ...next.made, maps: null, woods: null }; world.surveyed = next.surveyed; world.city = next.city;
     if (next.made && !was) { surface?.leave(); dropped(); terrain.dropPhoto(); }
-    let moved = null;
+    let moved = null, fresh = !was || !next.made;
     if (to) {
       const eye = eyeNow() ?? [0, 0, 0]; moved = moveOrigin(frame, to.lat0, to.lon0);
-      clouds.slide(moved.x(eye[0]) - eye[0], moved.z(eye[2]) - eye[2]); swap?.(); cut();
+      clouds.slide(moved.x(eye[0]) - eye[0], moved.z(eye[2]) - eye[2]); if (swap?.()) fresh = true; cut();
     }
     terrain.setRegion(maps, moved, { moreLayers, slide }); veg?.setRegion(woods, was, moved);
-    arrived();      // the shadows' kept cascades are drawn again
+    arrived(fresh);      // the shadows' kept cascades are drawn again
   }
   async function comeHome() {
     await terrain.loadImagery();
-    const surface = MODS.find((m) => m.enter), rest = () => new Promise((r) => setTimeout(r, 0)), o = await loadPlaced(base, world, ["trees", "buildings", "roads"], objectOpts);
+    const surface = MODS.find((m) => m.enter), rest = () => new Promise((r) => setTimeout(r, 0)), o = WITHOUT.has("objects") ? {} : await loadPlaced(base, world, ["trees", "buildings", "roads"], objectOpts);
     objects.trees = o.trees; objects.buildings = o.buildings; objects.roads = o.roads;
     objects.airport = (await loadPlaced(base, world, ["airport"], { ...objectOpts, maxTexture: Math.min(8192, device.limits.maxTextureDimension2D) })).airport;
     const part = jobs.find((q) => q.name === "surface");
-    await surface?.enter(part?.prepare({ world, frame, Q, wind: opts.page?.wind }), join, rest);
+    if (!WITHOUT.has("surface")) await surface?.enter(part?.prepare({ world, frame, Q, wind: opts.page?.wind }), join, rest);
   }
   return follow;
 }

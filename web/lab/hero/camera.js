@@ -152,7 +152,7 @@ export function filmOf(el, N = {}) {
 }
 
 /** The incident meter found no light at all. There is always some (a sun, a Moon, the night's own glow): the light's tables are empty, not the world. */
-export const lightLost = (incident) => incident?.lux === 0;
+export const lightLost = (incident) => !!incident && !(incident.lux > 0);
 
 /** One adaptation step in EV: exposure `cur` toward `target` over dt seconds (light and dark constants differ). */
 export function adapt(cur, target, dt) {

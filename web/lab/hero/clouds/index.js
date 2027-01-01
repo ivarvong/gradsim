@@ -1225,7 +1225,7 @@ const COMPOSITE_FS = FRAME_WGSL + ATMOS_WGSL + /* wgsl */`
   return vec4f(Lc, 1.0 - A * frac);
 }`;
 
-export const WGSL = { ...Object.fromEntries(Object.entries(NOISE_WGSL).map(([k, v]) => ["noise-" + k, v])), "weather-gen": WX_WGSL.gen, "weather-tops": WX_WGSL.tops, shadow: SHADOW_CS, march: MARCH_CS, resolve: RESOLVE_FS, composite: COMPOSITE_FS };
+export const WGSL = { ...Object.fromEntries(Object.entries(NOISE_WGSL).map(([k, v]) => ["noise-" + k, v])), "weather-place": WX_WGSL.place, "weather-gen": WX_WGSL.gen, "weather-tops": WX_WGSL.tops, shadow: SHADOW_CS, march: MARCH_CS, resolve: RESOLVE_FS, composite: COMPOSITE_FS };
 // Light and normals kept over three lit steps behind the first two of a cloud, coarser looks toward the sun far away,
 // and the march done at 2 % transmittance: a quarter fewer density looks, and slightly further from the converged
 // picture (FLIP 0.064 against 0.060 for high), so high goes without. Each tier states all of it: setTier is live.
@@ -1404,14 +1404,21 @@ export async function createClouds(gpu, frameBuffer, atmo, { depthView, hdrView 
 
   const RAD = Math.PI / 180;
   const slid = [0, 0];     // how far W's origin has gone since the start (slide)
-  function update({ eye, seaY, time, sun, tanY = 0.364, under = 0 }, prof) {
+  /** The weather map for this eye and time. Returns what the rest of a frame's update needs of it. */
+  function weatherFor({ eye, seaY, time }, prof, later) {
     const alt = eye[1] - seaY;
     // Wind: meteorological "from" direction, degrees true; W is x east, z south.
     const to = (state.wind[0] + 180) * RAD, wdir = [Math.sin(to), -Math.cos(to)];
     const adv = [wdir[0] * state.wind[1] * time + state.offset[0] + slid[0], wdir[1] * state.wind[1] * time + state.offset[1] + slid[1]];
     const shell = shellThickness(state);
     if (conv) thermalsFor([eye[0] - adv[0], eye[2] - adv[1]], time);
-    wx.update([eye[0] - adv[0], eye[2] - adv[1]], alt, state, shell, prof);
+    wx.update([eye[0] - adv[0], eye[2] - adv[1]], alt, state, shell, prof, later);
+    return { alt, wdir, adv, shell };
+  }
+  /** The same before the first picture, a job at a time with `rest()` (a promise) between them, so that the chip never gets all of it at once. */
+  async function prepare(view, rest) { const jobs = []; weatherFor(view, null, jobs); for (const go of jobs) { go(); await rest(); } }
+  function update({ eye, seaY, time, sun, tanY = 0.364, under = 0 }, prof) {
+    const { alt, wdir, adv, shell } = weatherFor({ eye, seaY, time }, prof);
     const r = wx.rects();
     for (let k = 0; k < 3; k++) CUf.set(r[k], k * 4);
     CUf.set([adv[0], adv[1], lastAdv[0], lastAdv[1]], 12);
@@ -1553,7 +1560,7 @@ export async function createClouds(gpu, frameBuffer, atmo, { depthView, hdrView 
   return {
     /** `late`: make the specimens now, a few between frames, and draw from then on. */
     async finish(rest) { if (ready) return; await spec.finish(rest); ready = true; histValid = false; cut = true; },
-    state, quality: Qd, setWeather, setConvection, update, encodeShadow, encodeMarch, encode, resize,
+    state, quality: Qd, setWeather, setConvection, prepare, update, encodeShadow, encodeMarch, encode, resize,
     /** The quality tier (CLOUD_TIERS), live: the march's targets follow. */
     setTier(name) {
       const t = CLOUD_TIERS[name]; if (!t) return;
