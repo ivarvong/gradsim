@@ -68,13 +68,14 @@ export function createFollow({ world, frame, opts, base, MODS, terrain, clouds, 
   const inside = (lat, lon) => Math.min(lat - HOME.south, HOME.north - lat, (lon - HOME.west) * Math.cos(lat * RAD), (HOME.east - lon) * Math.cos(lat * RAD)) / KM;
   /** `into`, an object others hold, becomes `from`. */
   const become = (into, from) => { for (const k of Object.keys(into)) if (!(k in from)) delete into[k]; return Object.assign(into, from); };
-  const slide = createSlide(device); let coming = false, tryAgain = 0;
+  const slide = createSlide(device); let coming = false, held = false, tryAgain = 0;
   /**
    * Per frame: the land the parts draw goes with the aircraft. A baked region is left 2 km before its edge, where its woods end in
    * front of the eye, and its roads, houses and photograph are let go of: a phone holds one place at a time. Coming back, they are brought again 5 km inside.
    */
   function follow(lat, lon, now) {
-    if (coming || rebuilding() || now < tryAgain) return;
+    if (coming || now < tryAgain) return;
+    if ((held = rebuilding())) return;      // (looked at again with the next frame: a page that stands still has to draw one)
     const deep = inside(lat, lon), home = deep > 5, square = world.made;
     if (square ? !home && !left(square, lat, lon) : deep > 2) return;
     coming = true;
@@ -116,5 +117,5 @@ export function createFollow({ world, frame, opts, base, MODS, terrain, clouds, 
     const part = jobs.find((q) => q.name === "surface");
     if (!WITHOUT.has("surface")) await surface?.enter(part?.prepare({ world, frame, Q, wind: opts.page?.wind }), join, rest);
   }
-  return Object.assign(follow, { /** Whether other land is on its way. */ coming: () => coming });
+  return Object.assign(follow, { /** Whether other land is on its way, or nobody could look yet. */ coming: () => coming || held });
 }

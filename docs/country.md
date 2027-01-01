@@ -73,4 +73,5 @@ address of the flight (a tab still open at it, a copied link) opens it, at its i
     python3 -I bake/country_roads.py <roads> --cells cells.json --states TRAN_*_State_Shape.zip
     python3 -I bake/country_picture.py web/world/country --pictures <pictures> --cover <cover> --roads <roads>      # picture-<sum>.json; its name too in web/files.js
     node tools/cross-country/touch.mjs [leg]      # a leg on the page by pointer events alone, at a phone's size, nothing drawn
+    node tools/cross-country/fields.mjs [KBKL]    # every airport of the route, or one, chosen by touch from the plain address
     node tools/cross-country/fly.mjs <work> <out> 1                 # a program flies a leg of tools/cross-country/route.json over them

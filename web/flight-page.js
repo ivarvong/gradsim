@@ -2733,7 +2733,7 @@ export async function bootFlight(scene, catalog = null) {
       /** The airplane's own autopilot as the Systems sheet has it (cruise.js), how many times as fast time runs, and the field the flight goes to. */
       cruise: () => ({ ...cruise }), rate: () => rate, going: () => going,
       /** The aircraft's own autopilot: toggle it, and read what it is doing. */
-      autopilot: () => toggleAutopilot(), ap: () => { const p = programs?.own() ?? null; return { loaded: p !== null, on: ap.on, calls: p?.calls ?? 0, ms: p?.ms ?? 0, heading: ap.heading, pitch: ap.pitch }; },
+      autopilot: () => toggleAutopilot(), unsettled: () => renderer.unsettled(), ap: () => { const p = programs?.own() ?? null; return { loaded: p !== null, on: ap.on, calls: p?.calls ?? 0, ms: p?.ms ?? 0, heading: ap.heading, pitch: ap.pitch }; },
       sr71: () => sr71?.state() ?? null,
       /** The address of this instant, written now (Copy link without the clipboard), and what became of the state this page was opened with. */
       link: () => { noteFlight(true); return location.href; }, linkLog: () => ({ carried: linkLog, rows: recorder.count }),

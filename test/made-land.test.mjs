@@ -111,11 +111,12 @@ test("other land comes in between two whole frames, and only what was never draw
   try {
     const device = { createBuffer: () => ({}), createSampler: () => ({}), createShaderModule: () => ({}) }, parts = new Set(), log = [];
     const world = { made: null, terrain: {}, fine: {}, canopy: {}, landcover: {}, water: {}, imagery: {}, manifest: { terrain: { south: 40.95, west: -73.85, north: 41.2, east: -73.6 }, airports: [] } }, frame = setOrigin(makeFrame(FRAME_HPN.lat0, FRAME_HPN.lon0));
-    let sending = true;     // a frame is still going over in pieces
+    let sending = false;     // whether a frame is still going over in pieces
     const follow = createFollow({ world, frame, opts: { country }, base: "", MODS: [], clouds: {}, objects: {}, jobs: [], device, parts, caughtUp: async () => { log.push(["drawn", [...parts].join()]); },
       terrain: { setRegion() { log.push(["land", sending, [...parts].join()]); }, dropPhoto() {} }, rebuilding: () => sending, eyeNow: () => [0, 0, 0], cut() {}, dropped() {}, arrived: (fresh) => log.push(["arrived", fresh]) });
     const until = async (f) => { for (let n = 0; n < 2000 && !f(); n++) await new Promise((r) => setTimeout(r, 5)); assert.ok(f()); };
-    follow(41.1, -73.72, 0); assert.ok(!follow.coming(), "well inside the first land nothing comes, and nothing while a frame is going over");
+    follow(41.1, -73.72, 0); assert.ok(!follow.coming(), "well inside the first land nothing comes");
+    sending = true; follow(41.19, -73.72, 1); assert.ok(follow.coming(), "not looked at while a frame is going over: the page isn't settled, and draws another"); assert.equal(log.length, 0);
     sending = false; follow(41.19, -73.72, 1); assert.ok(follow.coming());
     sending = true; await new Promise((r) => setTimeout(r, 1500)); assert.deepEqual(log, [], "it is made, and waits");
     sending = false; await until(() => !follow.coming());

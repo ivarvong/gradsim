@@ -50,6 +50,9 @@
   const look = async (when) => { const p = await picture(); pictures.push(p); await tell("picture", { when, ...p }); };
   // How far the start has come, for a view that never gets to its end.
   let last = ""; setInterval(() => { const m = performance.getEntriesByType("mark").at(-1)?.name.replace("sim:", ""); if (m && m !== last) tell("stage", { stage: last = m }); }, 1000);
+  // Every five seconds what the page still waits for, and, if the browser draws at all, how long it took to get a frame: for a view that stops without a word.
+  const land = () => window.sim?.inspect?.("hero")?.ground?.made ?? null;
+  setInterval(() => { const t = performance.now(); tell("beat", { waits: window.sim?.unsettled?.() ?? null, land: land() }); requestAnimationFrame(() => tell("frame", { ms: Math.round(performance.now() - t) })); }, 5000);
   (async () => {
     while (!passed("frame1")) await sleep(50);
     await tell("first");
@@ -58,6 +61,6 @@
     for (let t = 0; t < 30000 && !passed("world"); t += 200) await sleep(200);   // the ground's photograph may still be coming
     await sleep(3000); await look("3 s after everything is in");
     const story = (mark) => performance.getEntriesByName("sim:hero-" + mark).at(-1)?.detail ?? "";
-    await tell("done", { wrong, first: story("frame1-gpu"), end: story("finished") });
+    await tell("done", { wrong, first: story("frame1-gpu"), end: story("finished"), land: land(), waits: window.sim?.unsettled?.() ?? null });
   })();
 })();

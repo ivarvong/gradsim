@@ -40,6 +40,9 @@ def verdict(said, starts=1):
     if not any(r["kind"] == "done" for r in said):
         stage = [r for r in said if r["kind"] == "stage"]
         wrong.append(f"not finished; the last it did was {stage[-1]['stage']} at {stage[-1]['at']} s" if stage else "not finished")
+        for kind, what in (("beat", "the page last ran"), ("frame", "the browser last drew")):
+            last = [r for r in said if r["kind"] == kind]
+            wrong.append(f"{what} at {last[-1]['at']} s" + (f", waiting for {last[-1]['waits']}" if kind == "beat" else "") if last else f"{what}: never")
     for when in WHEN:
         p = seen.get(when)
         if p is None: wrong.append("no picture " + when)
@@ -97,7 +100,7 @@ def main():
         lit = ", ".join(f"{x['lit']:.0%}" for x in got if x["kind"] == "picture") or "nothing"; first = next((x["at"] for x in got if x["kind"] == "first"), None)
         print(("ok    " if ok else "FAIL  ") + f"{name}: first picture at {first} s; lit {lit}" + (f"; {'seen, as it should be: ' if planted and ok else ''}{'; '.join(wrong[:6])}" if wrong else "; NOT SEEN: the check is blind" if planted else ""), flush=True)
         for x in got:
-            if x["kind"] == "done": print(f"      first picture: {x.get('first')}\n      at the end:    {x.get('end')}", flush=True)
+            if x["kind"] == "done": print(f"      first picture: {x.get('first')}\n      at the end:    {x.get('end')}; land {x.get('land') or 'as it began'}; still waiting for {x.get('waits')}", flush=True)
     sys.exit(1 if bad else 0)
 
 
