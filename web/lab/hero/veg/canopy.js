@@ -17,6 +17,7 @@ import { regionBounds, REGION_EDGE_WGSL } from "./edge.js";
 import { groundWGSL, groundGroup } from "./ground.js";
 import { clipGrid, drawGrid } from "../clip-grid.js";
 import { canopyMask } from "./mask.js";
+import { canopyBytes } from "./place.js";
 
 const N = 384;   // cells per side of a level
 
@@ -244,18 +245,19 @@ export async function createCanopy(ctx, { cfg, biome, shared, WGSL }) {
   WGSL.canopy = canopyWGSL({ ...cfg, gapOpen: Number(ctx.Q.get("vegGap") ?? 0.55) }, mixes);
   const mod = await shader(gpu, "veg canopy", WGSL.canopy);
 
-  const can = new Uint8Array(C.cols * C.rows * 4), ev = C.calibration?.evergreen_by_share_level ?? [0.42, 0.15, 0.06, 0.02];
-  for (let k = 0; k < C.cols * C.rows; k++) { if (!(k & 16383)) await breathe(ctx.turn); can[4 * k] = Math.min(255, Math.round(C.height[k] / 63 * 255)); can[4 * k + 1] = Math.round(C.cover[k] * 255); can[4 * k + 2] = Math.round(Math.min(1, ev[C.groundShare[k]] / 0.45) * 255); can[4 * k + 3] = 255; }
-  const canT = device.createTexture({ label: "veg canopy grid", format: "rgba8unorm", size: [C.cols, C.rows], usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST });
-  device.queue.writeTexture({ texture: canT }, can, { bytesPerRow: C.cols * 4 }, [C.cols, C.rows]);
-  const groundT = ctx.terrain.regionHeights;   // the ground the terrain draws, the same posts: one copy
+  let canT = null;
+  const put = (can) => {
+    if (canT?.width !== C.cols || canT.height !== C.rows) { canT?.destroy(); canT = device.createTexture({ label: "veg canopy grid", format: "rgba8unorm", size: [C.cols, C.rows], usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST }); }
+    device.queue.writeTexture({ texture: canT }, can, { bytesPerRow: C.cols * 4 }, [C.cols, C.rows]);
+  };
+  put(await canopyBytes(C, ctx.turn));
   await breathe(ctx.turn);
-  const cu = new Float32Array([C.x0, C.z0, 1 / C.dx, 1 / C.dz, T.x0, T.z0, 1 / T.dx, 1 / T.dz, C.cols, C.rows, T.cols, T.rows, ...regionBounds(world)]);
-  const cuB = device.createBuffer({ size: cu.byteLength, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
-  device.queue.writeBuffer(cuB, 0, cu);
+  const place = () => new Float32Array([C.x0, C.z0, 1 / C.dx, 1 / C.dz, T.x0, T.z0, 1 / T.dx, 1 / T.dz, C.cols, C.rows, T.cols, T.rows, ...regionBounds(world)]);
+  const cuB = device.createBuffer({ size: 64, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+  device.queue.writeBuffer(cuB, 0, place());
   // Road and building footprints (mask.js): ?vegMask=0 to draw the sheet over them as before.
-  const M = ctx.Q.get("vegMask") === "0" || world.made ? null : await canopyMask(ctx, C).catch((e) => { console.warn("veg mask:", e); return null; });
-  const maskT = M ? M.texture : device.createTexture({ label: "veg canopy footprints (none)", format: "r8unorm", size: [1, 1], usage: GPUTextureUsage.TEXTURE_BINDING });
+  let M = ctx.Q.get("vegMask") === "0" || world.made ? null : await canopyMask(ctx, C).catch((e) => { console.warn("veg mask:", e); return null; });
+  let maskT = M ? M.texture : device.createTexture({ label: "veg canopy footprints (none)", format: "r8unorm", size: [1, 1], usage: GPUTextureUsage.TEXTURE_BINDING });
   const mkB = device.createBuffer({ size: 16, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
   device.queue.writeBuffer(mkB, 0, new Float32Array(M ? [M.x0, M.z0, 1 / M.res, 1] : [0, 0, 1, 0]));
   const LEVELS = [30, 60, 120], lvlU = new Float32Array(LEVELS.length * 64), lvlB = device.createBuffer({ size: lvlU.byteLength, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
@@ -274,14 +276,22 @@ export async function createCanopy(ctx, { cfg, biome, shared, WGSL }) {
     { binding: 3, visibility: VF, texture: {} }, { binding: 4, visibility: VF, sampler: {} }, { binding: 5, visibility: VF, texture: { sampleType: "unfilterable-float" } },
     { binding: 6, visibility: VF, texture: {} }, { binding: 7, visibility: VF, buffer: {} }, { binding: 8, visibility: VF, buffer: { hasDynamicOffset: true, minBindingSize: 16 } }] });
   const lin = device.createSampler({ magFilter: "linear", minFilter: "linear" });
-  const g1 = device.createBindGroup({ layout: bgl1, entries: [{ binding: 0, resource: { buffer: shared.vegB } }, { binding: 1, resource: { buffer: shared.spB } }, { binding: 2, resource: { buffer: cuB } }, { binding: 3, resource: canT.createView() }, { binding: 4, resource: lin }, { binding: 5, resource: groundT.createView() }, { binding: 6, resource: maskT.createView() }, { binding: 7, resource: { buffer: mkB } }, { binding: 8, resource: { buffer: lvlB, size: 16 } }] });
+  // (The ground is the terrain's own copy of it, the same posts.)
+  const bind = () => device.createBindGroup({ layout: bgl1, entries: [{ binding: 0, resource: { buffer: shared.vegB } }, { binding: 1, resource: { buffer: shared.spB } }, { binding: 2, resource: { buffer: cuB } }, { binding: 3, resource: canT.createView() }, { binding: 4, resource: lin }, { binding: 5, resource: ctx.terrain.regionHeights.createView() }, { binding: 6, resource: maskT.createView() }, { binding: 7, resource: { buffer: mkB } }, { binding: 8, resource: { buffer: lvlB, size: 16 } }] });
+  let g1 = bind();
   const ground = groundGroup(device, ctx.terrain, GPUShaderStage.VERTEX);
   const pipe = await renderPipeline(device, { label: "veg canopy", layout: device.createPipelineLayout({ bindGroupLayouts: [shared.bgl0, bgl1, ctx.terrain.photo.layout, ground.layout] }),
     vertex: { module: mod, entryPoint: "vs" }, fragment: { module: mod, entryPoint: "fs", targets: GB.map((format) => ({ format })) },
     primitive: { topology: "triangle-list", cullMode: "none" }, depthStencil: { format: "depth32float", depthWriteEnabled: true, depthCompare: "greater" } });
   return {
-    bytes: can.byteLength + indexBytes + (M ? M.bytes : 0),
+    bytes: C.cols * C.rows * 4 + indexBytes + (M ? M.bytes : 0),
     mask: M ? { ms: Math.round(M.ms), size: [M.W, M.H], lines: M.lines, buildings: M.buildings, triangles: M.triangles } : null,
+    /** The region is another one. `can`: its woods as this file's texture (canopyBytes); the roads and roofs in the mask were the last one's. */
+    setRegion(can) {
+      put(can); device.queue.writeBuffer(cuB, 0, place());
+      if (M) { M.texture.destroy(); M = null; maskT = device.createTexture({ label: "veg canopy footprints (none)", format: "r8unorm", size: [1, 1], usage: GPUTextureUsage.TEXTURE_BINDING }); device.queue.writeBuffer(mkB, 0, new Float32Array([0, 0, 1, 0])); }
+      g1 = bind();
+    },
     update(eye) {
       LEVELS.forEach((s, k) => {
         const cx = Math.round(eye[0] / (2 * s)) * 2 * s, cz = Math.round(eye[2] / (2 * s)) * 2 * s;

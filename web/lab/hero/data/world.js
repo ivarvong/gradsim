@@ -258,9 +258,9 @@ export async function loadHeroWorld(base, opts = {}) {
   const decode = opts.decodeRGBA ?? decodeRGBA;
   const manifest = JSON.parse(text(await fetchBytes(base + "world.json")));
   const file = (kind) => (manifest[kind] ? fetchBytes(base + manifest[kind].file) : null), site = manifest.airports[0];
-  const made = await madeAt(manifest, opts);
+  const made = opts.frame ? null : await madeAt(manifest, opts);
   if (made) return { manifest, ...made, farfield: opts.far === false ? null : await loadFarField(base, { fetchBytes, decode, month: opts.month, root: opts.root }) };
-  const frame = setOrigin(makeFrame(site.lat, site.lon));
+  const frame = opts.frame ?? setOrigin(makeFrame(site.lat, site.lon));      // (`frame`: the region again, for a renderer that has its origin already)
   const [tileB, fineB, coverB, canopyB, waterB, indexB] = await Promise.all(["terrain", "fine_terrain", "landcover", "canopy", "water", "imagery"].map(file)), cityB = await file("citysky");
   const tile = parseTile(tileB), terrain = terrainOf(tile);
   const cover = coverB ? await parseGrid(coverB) : oneCover(terrain), { south, west, north, east } = manifest.terrain;
@@ -280,7 +280,7 @@ export async function loadHeroWorld(base, opts = {}) {
     landcover: { rows: cover.rows, cols: cover.cols, classes: cover.values, table: NLCD, names: manifest.landcover?.classes ?? {} },
     canopy,
     water: refineWater(waterOf(vectors, tile, cover, opts.waterSize ?? FIT.water, opts.nlcdWater !== false), opts.waterRefine === false || !manifest.airport_surfaces ? null : await loadWaterRefine(opts.waterRefine)),
-    imagery: imageryOf(base, manifest.imagery, JSON.parse(text(indexB)), fetchBytes, far?.manifest.photo),
+    imagery: imageryOf(base, manifest.imagery, JSON.parse(text(indexB)), fetchBytes, far?.manifest.photo ?? opts.photo),
     farfield: far,
   };
 }
@@ -293,7 +293,7 @@ const NO_IMAGERY = { levels: [], albedoScale: 0.766, match: { haze: [0, 0, 0], g
 export function madeWorld(q, frame) {
   const lattice = latticeAt(q.lattice), { terrain: T } = q;
   return { frame, fine: noFine(T), city: null, surveyed: false, canopy: q.canopy, water: NO_WATER, imagery: NO_IMAGERY, landcover: { ...q.landcover, table: NLCD, names: {} },
-    terrain: { ...T, geoidAt: (x, z) => lattice((z - T.z0) / T.dz / SIDE, (x - T.x0) / T.dx / SIDE) }, made: { south: q.south, west: q.west, maps: q.maps, strips: q.strips } };
+    terrain: { ...T, geoidAt: (x, z) => lattice((z - T.z0) / T.dz / SIDE, (x - T.x0) / T.dx / SIDE) }, made: { south: q.south, west: q.west, maps: q.maps, woods: q.woods, strips: q.strips } };
 }
 async function madeAt(manifest, { begin, country }) {
   if (!begin || !country?.picture) return null;

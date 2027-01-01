@@ -6,7 +6,7 @@
 // An instance is 12 floats (shaders.js `Inst`): x, y, z, height | crown radius, heading, random, form | vigour,
 // tendency to red, lateness (days), openness.
 import { SPECIES, SPECIES_INDEX, BIOMES } from "./species.js";
-import { NEVER } from "../../../gfx/turns.js";
+import { NEVER, breathe } from "../../../gfx/turns.js";
 import { regionBounds, regionEdgeW } from "./edge.js";
 
 export const INST_FLOATS = 12;
@@ -32,6 +32,7 @@ export function makeSite({ world, biome, groundAt }) {
     const cx = Math.round(x / 60), cz = Math.round(z / 60), key = cx * 65536 + cz;
     let v = tpiCache.get(key);
     if (v === undefined) {
+      if (tpiCache.size > 30000) tpiCache.clear();      // (a flight across the country asks for millions)
       const px = cx * 60, pz = cz * 60; let m = 0;
       for (let k = 0; k < 8; k++) m += groundAt(px + Math.cos(k * Math.PI / 4) * 240, pz + Math.sin(k * Math.PI / 4) * 240);
       v = groundAt(px, pz) - m / 8; tpiCache.set(key, v);
@@ -118,6 +119,13 @@ export async function placeLidarTrees(T, forms, { world, biome, groundAt, out, t
   return { count: n, census, dropped };
 }
 
+/** The woods as the far sheet's texture (canopy.js): height / 63 m, cover, evergreens. */
+export async function canopyBytes(C, turn = NEVER) {
+  const can = new Uint8Array(C.cols * C.rows * 4), ev = C.calibration?.evergreen_by_share_level ?? [0.42, 0.15, 0.06, 0.02];
+  for (let k = 0; k < C.cols * C.rows; k++) { if (!(k & 16383)) await breathe(turn); can[4 * k] = Math.min(255, Math.round(C.height[k] / 63 * 255)); can[4 * k + 1] = Math.round(C.cover[k] * 255); can[4 * k + 2] = Math.round(Math.min(1, ev[C.groundShare[k]] / 0.45) * 255); can[4 * k + 3] = 255; }
+  return can;
+}
+
 /** Crown radius (m) of a canopy tree of height h where it is not measured (CHOSEN allometry: 20 m -> 5 m). */
 export const crownRadiusOf = (h) => 1.2 + 0.19 * h;
 export const TILE_CELLS = 16, TILE_CAP = 1024;
@@ -149,7 +157,7 @@ export function makeTileSource(forms, { world, biome, groundAt, skipBox = null, 
     return i < 0 || j < 0 || i >= vegmap.rows || j >= vegmap.cols ? 0.5 : vegmap.data[(i * vegmap.cols + j) * vegmap.channels + vegmap.crown] / 255;
   };
   return {
-    get size() { return TC() * Math.abs(C.dx); }, get cols() { return Math.ceil(C.cols / TC()); }, get rows() { return Math.ceil(C.rows / TC()); },
+    get cells() { return TC(); }, get size() { return TC() * Math.abs(C.dx); }, get cols() { return Math.ceil(C.cols / TC()); }, get rows() { return Math.ceil(C.rows / TC()); },
     /** Tile indices [row, column] of a W point. */
     tileOf: (x, z) => [Math.floor(((z - C.z0) / C.dz + 0.5) / TC()), Math.floor(((x - C.x0) / C.dx + 0.5) / TC())],
     centre: (ti, tj) => [C.x0 + ((tj + 0.5) * TC() - 0.5) * C.dx, C.z0 + ((ti + 0.5) * TC() - 0.5) * C.dz],
@@ -228,7 +236,7 @@ export function makeUnderSource(forms, { world, biome, groundAt, vegmap = null }
   };
   const lc = (x, z) => site.lcAt(x, z);
   return {
-    get size() { return TC() * Math.abs(C.dx); }, get cols() { return Math.ceil(C.cols / TC()); }, get rows() { return Math.ceil(C.rows / TC()); },
+    get cells() { return TC(); }, get size() { return TC() * Math.abs(C.dx); }, get cols() { return Math.ceil(C.cols / TC()); }, get rows() { return Math.ceil(C.rows / TC()); },
     tileOf: (x, z) => [Math.floor(((z - C.z0) / C.dz + 0.5) / TC()), Math.floor(((x - C.x0) / C.dx + 0.5) / TC())],
     centre: (ti, tj) => [C.x0 + ((tj + 0.5) * TC() - 0.5) * C.dx, C.z0 + ((ti + 0.5) * TC() - 0.5) * C.dz],
     tile(ti, tj, out, offset) {

@@ -52,6 +52,30 @@ export function drawMapStrip(device, view, pipeline, group, size, tile, count, c
   return tile + count;
 }
 
+/**
+ * `slide(texture, from, to)`: a map over the region (x0, z0, 1/width, 1/depth in W) redrawn for where the region is now, what lies past the old one's edge as the edge
+ * was. For what takes many frames to work out again and should not go missing meanwhile.
+ */
+async function createSlide(gpu) {
+  const { device } = gpu, pipes = new Map(), ub = device.createBuffer({ size: 16, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+  const lin = device.createSampler({ minFilter: "linear", magFilter: "linear" });
+  const code = "@group(0) @binding(0) var<uniform> m: vec4f; @group(0) @binding(1) var t: texture_2d<f32>; @group(0) @binding(2) var s: sampler;\n" +
+    "@vertex fn vs(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f { return vec4f(f32(i & 1u) * 4.0 - 1.0, f32(i >> 1u) * 4.0 - 1.0, 0.0, 1.0); }\n" +
+    "@fragment fn fs(@builtin(position) p: vec4f) -> @location(0) vec4f { return textureSampleLevel(t, s, p.xy / vec2f(textureDimensions(t)) * m.zw + m.xy, 0.0); }";
+  const module = device.createShaderModule({ label: "slide", code });
+  return (texture, from, to) => {
+    const { format, width, height } = texture;
+    if (!pipes.has(format)) pipes.set(format, device.createRenderPipeline({ label: "slide", layout: "auto", vertex: { module, entryPoint: "vs" }, fragment: { module, entryPoint: "fs", targets: [{ format }] }, primitive: { topology: "triangle-list" } }));
+    const pipe = pipes.get(format), copy = device.createTexture({ label: "slide", format, size: [width, height], usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST });
+    device.queue.writeBuffer(ub, 0, new Float32Array([(to[0] - from[0]) * from[2], (to[1] - from[1]) * from[3], from[2] / to[2], from[3] / to[3]]));
+    const enc = device.createCommandEncoder({ label: "slide" });
+    enc.copyTextureToTexture({ texture }, { texture: copy }, [width, height]);
+    const pass = enc.beginRenderPass({ colorAttachments: [{ view: texture.createView(), loadOp: "load", storeOp: "store" }] });
+    pass.setPipeline(pipe); pass.setBindGroup(0, device.createBindGroup({ layout: pipe.getBindGroupLayout(0), entries: [{ binding: 0, resource: { buffer: ub } }, { binding: 1, resource: copy.createView() }, { binding: 2, resource: lin }] }));
+    pass.draw(3); pass.end(); device.queue.submit([enc.finish()]); copy.destroy();
+  };
+}
+
 export const MAX_MATERIALS = 24;
 
 export const GBUF_WGSL = /* wgsl */`
@@ -1007,14 +1031,23 @@ export async function createTerrain(gpu, frameBuffer, shadowFrameBuffers, world,
     device.queue.writeTexture({ texture: t }, data, { bytesPerRow: w * bpp }, [w, h]);
     return t;
   };
-  // Heights. Row 0 of every raster is south; textures keep that order (v grows north) and the shader maps to it.
-  const regionT = up("h region", "r32float", R.cols, R.rows, R.heights, 4);
-  const maps = await opts.maps ?? terrainMaps(world);   // a worker's (renderer.js), or made here
-  const fineT = up("h fine", "r16float", Fi.cols, Fi.rows, maps.fine, 2);
-  const canopyT = up("canopy", "rgba8unorm", C.cols, C.rows, maps.canopy, 4);
-  const derRegionT = up("der region", "rg16float", R.cols, R.rows, maps.derRegion, 4);
-  const derFineT = up("der fine", "rg16float", Fi.cols, Fi.rows, maps.derFine, 4);
-  const derShellT = up("der shell", "rg16float", C.cols, C.rows, maps.derShell, 4);
+  // Heights. Row 0 of every raster is south; textures keep that order (v grows north) and the shader maps to it. The region may be
+  // another one later (setRegion): a raster of the same size is written over, one of another size takes the place of the old.
+  const T = {};
+  const RASTERS = [["region", "h region", "r32float", 4, (w, m) => [w.terrain, w.terrain.heights]], ["fine", "h fine", "r16float", 2, (w, m) => [w.fine, m.fine]],
+    ["canopy", "canopy", "rgba8unorm", 4, (w, m) => [w.canopy, m.canopy]], ["derRegion", "der region", "rg16float", 4, (w, m) => [w.terrain, m.derRegion]],
+    ["derFine", "der fine", "rg16float", 4, (w, m) => [w.fine, m.derFine]], ["derShell", "der shell", "rg16float", 4, (w, m) => [w.canopy, m.derShell]]];
+  /** Puts the region's rasters on the chip; whether a texture was replaced, and its bind groups with it. */
+  function upload(maps) {
+    let fresh = false;
+    for (const [id, label, format, bpp, of] of RASTERS) {
+      const [g, data] = of(world, maps), old = T[id];
+      if (old && old.width === g.cols && old.height === g.rows) device.queue.writeTexture({ texture: old }, data, { bytesPerRow: g.cols * bpp }, [g.cols, g.rows]);
+      else { T[id] = up(label, format, g.cols, g.rows, data, bpp); old?.destroy(); fresh = true; }
+    }
+    return fresh;
+  }
+  upload(await opts.maps ?? terrainMaps(world));   // a worker's (renderer.js), or made here
 
   // The street-level sky of a region that has one (world.city, data/world.js), else one open texel that nothing reads.
   const K = world.city, citySkyT = tex(gpu, "city sky", "rg8unorm", K?.cols ?? 1, K?.rows ?? 1, "sc");
@@ -1027,19 +1060,23 @@ export async function createTerrain(gpu, frameBuffer, shadowFrameBuffers, world,
   // Uniform.
   const uCity = U.clip + 12 + far.uniforms.length, TU = new Float32Array(4 * (uCity + 2));
   const set = (k, v) => TU.set(v, k * 4);
-  set(0, [R.x0, R.z0, 1 / R.dx, 1 / R.dz]); set(1, [Fi.x0, Fi.z0, 1 / Fi.dx, 1 / Fi.dz]);   // 2 and 4: parking (attach)
-  set(3, [C.x0, C.z0, 1 / C.dx, 1 / C.dz]); set(2, [0, 0, 0, 0]); set(4, [0, 0, 0, 0]);
-  set(5, [R.cols, R.rows, Fi.cols, Fi.rows]); set(6, [0, C.cols, C.rows, I.albedoScale]);
   const setTreeBox = (tb) => set(7, tb ? [tb[0], tb[2], tb[3], tb[5]] : [0, 0, 0, 0]);   // none until the trees are in (renderer.js opts.late)
-  setTreeBox(objects.trees?.bounds);
-  const bx = [R.x0, R.x0 + (R.cols - 1) * R.dx], bz = [R.z0, R.z0 + (R.rows - 1) * R.dz];
-  const bounds = [Math.min(...bx), Math.min(...bz), Math.max(...bx), Math.max(...bz)];
-  set(8, bounds);
-  set(U.rinv, [1 / (bounds[2] - bounds[0]), 1 / (bounds[3] - bounds[1]), 512, 0]);
+  const bounds = [0, 0, 0, 0], farMap = [0, 0, 0, 0], farMap2 = [0, 0, 0, 0], OUTER_HALF = 200000;      // the same arrays for good: others hold them
+  /** Where the region's rasters lie, for the shaders. */
+  function place() {
+    set(0, [R.x0, R.z0, 1 / R.dx, 1 / R.dz]); set(1, [Fi.x0, Fi.z0, 1 / Fi.dx, 1 / Fi.dz]);
+    set(3, [C.x0, C.z0, 1 / C.dx, 1 / C.dz]); set(5, [R.cols, R.rows, Fi.cols, Fi.rows]); set(6, [0, C.cols, C.rows, I.albedoScale]);
+    const bx = [R.x0, R.x0 + (R.cols - 1) * R.dx], bz = [R.z0, R.z0 + (R.rows - 1) * R.dz], b = [Math.min(...bx), Math.min(...bz), Math.max(...bx), Math.max(...bz)];
+    b.forEach((v, k) => { bounds[k] = v; }); set(8, b);
+    [b[0], b[1], 1 / (b[2] - b[0]), 1 / (b[3] - b[1])].forEach((v, k) => { farMap[k] = v; });
+    [(b[0] + b[2]) / 2 - OUTER_HALF, (b[1] + b[3]) / 2 - OUTER_HALF, 0.5 / OUTER_HALF, 0.5 / OUTER_HALF].forEach((v, k) => { farMap2[k] = v; });
+    set(U.rinv, [farMap[2], farMap[3], 512, 0]);
+    set(U.photo0, [...I.match.haze, I.match.saturation]); set(U.photo1, [...I.match.gain, I.match.earth]);
+  }
+  place(); setTreeBox(objects.trees?.bounds); set(2, [0, 0, 0, 0]); set(4, [0, 0, 0, 0]);      // 2 and 4: parking (attach)
   // The far colour's gain to the photograph's level: the region's own seam record where it has one (data/world.js far.seam).
   const mg = [2.63, 2.27, 4.13];   // (rgb unused since the far field moved to globe.js)
   set(U.farGain, [mg[0] * 0.55, mg[1] * 0.55, mg[2] * 0.55, I.albedoScale]);
-  set(U.photo0, [...I.match.haze, I.match.saturation]); set(U.photo1, [...I.match.gain, I.match.earth]);
   far.uniforms.forEach((u, k) => set(U.clip + 12 + k, u));
   if (K) set(uCity, [K.x0, K.z0, 1 / K.dx, 1 / K.dz]);
   set(U.seas, [0, 0, 0, 0]); set(U.env, [0, 0, 0, 0]); set(U.wfield2, [1, 0, 0, 0]);
@@ -1127,9 +1164,9 @@ export async function createTerrain(gpu, frameBuffer, shadowFrameBuffers, world,
   let g1, g1F, g2;
   let hEntries;
   const rebind = () => {
-    hEntries = [{ binding: 0, resource: { buffer: tbuf } }, { binding: 1, resource: regionT.createView() }, { binding: 2, resource: fineT.createView() }, { binding: 3, resource: far.heights.createView({ dimension: "2d-array" }) }, { binding: 4, resource: canopyT.createView() }, { binding: 5, resource: linC }, { binding: 6, resource: S.wfieldView }];
+    hEntries = [{ binding: 0, resource: { buffer: tbuf } }, { binding: 1, resource: T.region.createView() }, { binding: 2, resource: T.fine.createView() }, { binding: 3, resource: far.heights.createView({ dimension: "2d-array" }) }, { binding: 4, resource: T.canopy.createView() }, { binding: 5, resource: linC }, { binding: 6, resource: S.wfieldView }];
     g1 = device.createBindGroup({ layout: bgl1, entries: hEntries }); g1F = device.createBindGroup({ layout: bgl1F, entries: hEntries });
-    const views = [derRegionT, derFineT, far.slopes, derShellT, citySkyT, far.colour].map((t) => t?.createView(t.depthOrArrayLayers > 1 || t === far.slopes || t === far.colour ? { dimension: "2d-array" } : undefined));
+    const views = [T.derRegion, T.derFine, far.slopes, T.derShell, citySkyT, far.colour].map((t) => t?.createView(t.depthOrArrayLayers > 1 || t === far.slopes || t === far.colour ? { dimension: "2d-array" } : undefined));
     g2 = device.createBindGroup({ layout: bgl2, entries: [...views.map((v, k) => ({ binding: k, resource: v })).filter((e) => e.resource),
       { binding: 6, resource: S.pages ? S.pages.view : dummy("r32uint") }, { binding: 7, resource: S.photo ? S.photo.view : dummy("rgba8unorm-srgb", "2d-array") },
       { binding: 8, resource: S.mats ? S.mats.view : dummy("rgba8unorm", "2d-array") }, { binding: 9, resource: S.detailView },
@@ -1157,36 +1194,56 @@ export async function createTerrain(gpu, frameBuffer, shadowFrameBuffers, world,
   setPyramids();
 
   // Far shadow.
-  const farShadowT = tex(gpu, "far shadow", "r8unorm", FAR_SHADOW, FAR_SHADOW, "rso");
+  const farShadowT = tex(gpu, "far shadow", "r8unorm", FAR_SHADOW, FAR_SHADOW, "rsoc");
   const pFar = await fullscreenPipeline(gpu, "far shadow", FARSHADOW_FS, ["r8unorm"], { layout: device.createPipelineLayout({ bindGroupLayouts: [bgl1F] }) });
-  let sunKey = "", farTile = 0, waited = 0, updates = 0;
+  let sunKey = "", kept = false, farTile = 0, waited = 0, updates = 0;
   const farView = farShadowT.createView();
   // The outer far shadow: the far field's own relief (globe.js, to 524 km) casting on itself, over a 400 km square about
   // the region (195 m texels), marched the same way with steps of 150 m and more. Built after the inner one.
-  const OUTER_HALF = 200000, oc = [(bounds[0] + bounds[2]) / 2, (bounds[1] + bounds[3]) / 2];
-  const outerBox = [oc[0] - OUTER_HALF, oc[1] - OUTER_HALF, oc[0] + OUTER_HALF, oc[1] + OUTER_HALF];
-  const farShadow2T = tex(gpu, "far shadow outer", "r8unorm", FAR_SHADOW, FAR_SHADOW, "rso"), farView2 = farShadow2T.createView();
+  const farShadow2T = tex(gpu, "far shadow outer", "r8unorm", FAR_SHADOW, FAR_SHADOW, "rsoc"), farView2 = farShadow2T.createView();
   const OUTER_FS = FARSHADOW_FS
-    .replace("let xz = mix(T.bounds.xy, T.bounds.zw, i.uv);", `let xz = mix(vec2f(${outerBox[0].toFixed(1)}, ${outerBox[1].toFixed(1)}), vec2f(${outerBox[2].toFixed(1)}, ${outerBox[3].toFixed(1)}), i.uv);`)
+    .replace("let xz = mix(T.bounds.xy, T.bounds.zw, i.uv);", `let xz = 0.5 * (T.bounds.xy + T.bounds.zw) + (i.uv - 0.5) * ${2 * OUTER_HALF}.0;`)
     .replace("var t = 12.0;", "var t = 150.0;").replace("t += max(10.0, t * 0.055);", "t += max(150.0, t * 0.055);");
   if (OUTER_FS === FARSHADOW_FS) throw new Error("terrain: the outer far-shadow shader did not specialise");
   const pFar2 = await fullscreenPipeline(gpu, "far shadow outer", OUTER_FS, ["r8unorm"], { layout: device.createPipelineLayout({ bindGroupLayouts: [bgl1F] }) });
   let farTile2 = 0;
 
+  const slide = await createSlide(gpu);
+  const moved = [];      // whoever holds a bind group of the height textures (onRegion)
+  /**
+   * The region is another one: `world`'s terrain, fine, canopy and imagery already hold it (renderer.js), `maps` are its terrain-maps.js. The far shadow goes
+   * on from what is known of the ground both have, and is marched again behind it.
+   */
+  function setRegion(maps) {
+    const was = [farMap.slice(), farMap2.slice()];
+    if (upload(maps)) rebind();
+    place(); setTreeBox(objects.trees?.bounds);
+    slide(farShadowT, was[0], farMap); slide(farShadow2T, was[1], farMap2);
+    farTile = farTile2 = 0; kept = true;
+    for (const f of moved) f(was[0]);
+  }
+  /** Let go of the photograph and the material map, the parked cars' lots and the water's bed: they are of the place left behind. */
+  function dropPhoto() {
+    S.pages?.destroy(); S.photo?.destroy(); S.mats?.destroy(); S.photo = S.mats = S.park = null;
+    S.wfieldView = dummy("rgba16float"); TU[U.wfield2 * 4 + 1] = 0; TU[U.env * 4 + 3] = 0;
+    set(2, [0, 0, 0, 0]); set(4, [0, 0, 0, 0]); setPyramids();
+  }
   const groundAt = makeGroundAt(world);
   const settled = () => (!S.photo || S.photo.settled()) && (!S.mats || S.mats.settled());
 
   return {
     /** The box of the instanced trees ([x0, y0, z0, x1, y1, z1] in W, or null): no canopy shell inside it. */
-    setTreeBox,
+    setTreeBox, setRegion, dropPhoto, slide,
+    /** `f(farMap before)`, when the region is another one: the height textures may be others too. */
+    onRegion(f) { moved.push(f); },
     bounds, groundAt, far, photo, farShadowT, uniformBuffer: tbuf, heightLayout: bgl1, get heightGroup() { return g1; },
     /** The height textures' bind group entries 0..5 (HEIGHT_WGSL's bindings), for a pass of another file (skyvis.js). */
     /** The region's heights, an r32float texture of world.terrain's posts: for whoever draws on that ground. */
-    regionHeights: regionT,
+    get regionHeights() { return T.region; },
     get heightEntries() { return hEntries.filter((e) => e.binding <= 5); },
-    farMap: [bounds[0], bounds[1], 1 / (bounds[2] - bounds[0]), 1 / (bounds[3] - bounds[1])],
+    farMap,
     /** The outer far shadow (the far field casting on itself), its map like farMap. Ready when farShadow2Done(). */
-    farShadow2T, farMap2: [outerBox[0], outerBox[1], 1 / (outerBox[2] - outerBox[0]), 1 / (outerBox[3] - outerBox[1])],
+    farShadow2T, farMap2,
     farShadow2Done: () => farTile2 >= 64,
     /** The far shadow is marched and the tiles the view asked for are in (a still waits for both; a stuck tile cannot hold it for ever). */
     farShadowDone: () => farTile >= 64 && far.settled() && (settled() || ++waited > 1500),
@@ -1266,12 +1323,12 @@ export async function createTerrain(gpu, frameBuffer, shadowFrameBuffers, world,
       // Keep the same update cadence, including the first outer strip
       // on the frame that completes the inner map.
       const key = sunDir.map((v) => v.toFixed(4)).join();
-      if (key !== sunKey) { sunKey = key; farTile = 0; farTile2 = 0; }
+      if (key !== sunKey) { sunKey = key; farTile = 0; farTile2 = 0; kept = false; }
       if (farTile < 64) {
-        farTile = drawMapStrip(device, farView, pFar, g1F, FAR_SHADOW, farTile, 4, farTile === 0, opts.prof?.writes("far-shadow"));
+        farTile = drawMapStrip(device, farView, pFar, g1F, FAR_SHADOW, farTile, 4, farTile === 0 && !kept, opts.prof?.writes("far-shadow"));
       }
       if (farTile === 64 && farTile2 < 64) {
-        farTile2 = drawMapStrip(device, farView2, pFar2, g1F, FAR_SHADOW, farTile2, 2, farTile2 === 0, opts.prof?.writes("outer-shadow"));
+        farTile2 = drawMapStrip(device, farView2, pFar2, g1F, FAR_SHADOW, farTile2, 2, farTile2 === 0 && !kept, opts.prof?.writes("outer-shadow"));
       }
     },
     /** `alt`: draw with frame buffer `alt` of the list given at creation instead of the camera's (pt.js top-down captures). */

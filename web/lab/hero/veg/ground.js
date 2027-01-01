@@ -24,5 +24,7 @@ export function groundGroup(device, terrain, visibility = GPUShaderStage.COMPUTE
     { binding: 0, visibility, buffer: {} }, { binding: 1, visibility, texture: { sampleType: "unfilterable-float" } },
     { binding: 2, visibility, texture: {} }, { binding: 3, visibility, texture: { viewDimension: "2d-array" } },
     { binding: 4, visibility, texture: {} }, { binding: 5, visibility, sampler: {} }] });
-  return { layout, group: device.createBindGroup({ label: "veg ground", layout, entries: terrain.heightEntries }) };
+  const bind = () => device.createBindGroup({ label: "veg ground", layout, entries: terrain.heightEntries }), out = { layout, group: bind() };
+  terrain.onRegion?.(() => { out.group = bind(); });
+  return out;
 }

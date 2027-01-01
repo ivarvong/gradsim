@@ -11,7 +11,7 @@ import { parseTile } from "../../../world.js";
 import { terrainMaps } from "../terrain-maps.js";
 import { makeFrame } from "./frame.js";
 import { noFine } from "./region.js";
-import { noise2 } from "../veg/place.js";
+import { noise2, canopyBytes } from "../veg/place.js";
 
 /** Cells along a side: a quarter of a degree, as a baked region. The square is moved in whole blocks of STEP cells, so that the trees' tiles stay whole, once the aircraft is DRIFT of them from its middle. */
 export const SIDE = 900, STEP = 16, DRIFT = 11;
@@ -40,8 +40,8 @@ export function woodHeight(lat, lon, height) {
 const PRESS = 0.6, ROUND = 45, FREE = 75, FREE_END = 300;
 
 /**
- * { south, west, terrain, canopy, landcover, maps, veg }: `terrain`, `canopy` and `landcover` as loadHeroWorld's (without geoidAt: `lattice`), `maps` as
- * terrain-maps.js, `veg` the woods' texture (veg/canopy.js). Null where part of the square's ground has not been made.
+ * { south, west, terrain, canopy, landcover, maps, woods }: `terrain`, `canopy` and `landcover` as loadHeroWorld's (without geoidAt: `lattice`), `maps` as
+ * terrain-maps.js, `woods` their texture (veg/place.js canopyBytes). Null where part of the square's ground has not been made.
  * input: { country (files.js COUNTRY, its `base` a whole URL), south, west (arc seconds), origin [lat, lon] }.
  */
 export async function buildMade(input, { fetchBytes = async (u) => { const r = await fetch(u); if (!r.ok) throw new Error(`${u}: HTTP ${r.status}`); return r.arrayBuffer(); } } = {}) {
@@ -108,7 +108,7 @@ export async function buildMade(input, { fetchBytes = async (u) => { const r = a
       if (s > -FREE_END && s < L + FREE_END && d < half + FREE && i < SIDE && j < SIDE) { const k = i * SIDE + j; canopy.cover[k] = canopy.height[k] = 0; if (classes[i * n + j] === TREES) classes[i * n + j] = 71; }
     }
   }
-  return { south, west, terrain, canopy, landcover: { rows: n, cols: n, classes }, lattice, strips, maps: terrainMaps({ terrain, fine: noFine(terrain), canopy }) };
+  return { south, west, woods: await canopyBytes(canopy), terrain, canopy, landcover: { rows: n, cols: n, classes }, lattice, strips, maps: terrainMaps({ terrain, fine: noFine(terrain), canopy }) };
 }
 /** Bilinear over an L x L lattice at (a, b), each 0..1. */
 export const latticeAt = (v, L = Math.sqrt(v.length)) => (a, b) => {

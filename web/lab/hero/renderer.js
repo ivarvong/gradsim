@@ -96,7 +96,7 @@ import { createLighting } from "./lighting.js";
 import { createPost } from "./post.js";
 import { cameraFromQuery, incidentExposure, filmOf, lightLost } from "./camera.js";
 import { groundFootprint } from "./clip-grid.js";
-import { limitWorkers, prepareAsset } from "../../gfx/jobs.js";
+import { job, limitWorkers, prepareAsset } from "../../gfx/jobs.js";
 import { turns, NEVER } from "../../gfx/turns.js";
 import { createTerrain } from "./terrain.js";
 import { makeGroundAt } from "./ground-at.js";
@@ -105,7 +105,10 @@ import { createAircraft, prepareC172, prepareSR71 } from "./aircraft/index.js";
 import { createLights } from "./lights.js";
 import { createStars } from "./stars.js";
 import { createClouds, PASS_NAMES as CLOUD_PASSES } from "./clouds/index.js";
-import { loadHeroWorld } from "./data/world.js";
+import { loadHeroWorld, madeWorld } from "./data/world.js";
+import { squareAt, left } from "./data/made.js";
+import { terrainMaps } from "./terrain-maps.js";
+import { canopyBytes } from "./veg/place.js";
 import { loadHeroObjects, loadPlaced, openWater } from "./data/objects.js";
 import { surfaceAngles } from "./data/flight.js";
 import { EARTH_R } from "./data/frame.js";
@@ -255,7 +258,7 @@ export async function createHeroRenderer(canvas, opts = {}) {
   // Started late they wait for the workers the first picture needs (the aircraft's and the airport's): a phone has few fast cores.
   let airportPlaced; const firstWorkers = Promise.all([aircraftData, new Promise((r) => { airportPlaced = r; })]);
   const jobs = (opts.sceneryModules ?? []).map(({ name, prepare, create }) => ({
-    name, create, data: (late ? firstWorkers : Promise.resolve()).then(() => prepare({ world, frame, Q, wind: opts.page?.wind }))
+    name, create, prepare, data: (late ? firstWorkers : Promise.resolve()).then(() => prepare({ world, frame, Q, wind: opts.page?.wind }))
       .catch(e => { console.warn(name + " preparation failed:", e); return null; }),
   }));
   const groundAt = makeGroundAt(world);
@@ -289,7 +292,8 @@ export async function createHeroRenderer(canvas, opts = {}) {
   const terrain = await createTerrain(own("terrain"), frameBuffer, shadowFrames, world, objects, mipper, GB, status, { vegetation: !!opts.vegetationModule, prof, maps, travel: firstType === "sr71", near: opts.country ?? null });
   if (late) { if (airport) objects.airport = (await airport).airport; mark("objects"); }
   const skyVis = await createSkyVis(own("terrain"), terrain, { bounce: SKYVIS_BOUNCE, prof });
-  const buildScenery = () => createScenery(own("scenery"), frameBuffer, shadowFrames, objects, GB, world.imagery.albedoScale, { trees: !opts.vegetationModule });
+  const sceneryHeld = [];
+  const buildScenery = () => createScenery(collected(own("scenery"), sceneryHeld), frameBuffer, shadowFrames, objects, GB, world.imagery.albedoScale, { trees: !opts.vegetationModule });
   // Late: nothing stands there until finish() has read the buildings.
   const none = { trees: 0, treeTris: 0, rects: 0, shadowTris: 0 };
   let sceneryIn = null;
@@ -881,8 +885,53 @@ export async function createHeroRenderer(canvas, opts = {}) {
     })();
   }
 
+  // ---- the region about the aircraft (opts.country): the baked one it began in, then squares made on the way (data/made.js) ----
+  const HOME = { ...world.manifest.terrain }, KM = 1 / 111.32;
+  /** How far (km) a place is inside the baked region's edge; negative outside. */
+  const inside = (lat, lon) => Math.min(lat - HOME.south, HOME.north - lat, (lon - HOME.west) * Math.cos(lat * RAD), (HOME.east - lon) * Math.cos(lat * RAD)) / KM;
+  /** `into`, an object others hold, becomes `from`. */
+  const become = (into, from) => { for (const k of Object.keys(into)) if (!(k in from)) delete into[k]; return Object.assign(into, from); };
+  let coming = false, tryAgain = 0;
+  /**
+   * Per frame: the land the parts draw goes with the aircraft. From a baked region it is changed 3 km past the edge, behind which the region's roads and houses are
+   * small, and all of theirs is let go of: a phone holds one place at a time. Back over its edge the region's own is brought again.
+   */
+  function follow(lat, lon, now) {
+    if (!opts.country?.picture || !finished || coming || rebuilding || now < tryAgain) return;
+    const deep = inside(lat, lon), home = deep > 1, square = world.made;
+    if (square ? !home && !left(square, lat, lon) : deep > -3) return;
+    coming = true;
+    const want = home && square ? { home } : squareAt(lat, lon);
+    (async () => {
+      const next = want.home ? await loadHeroWorld(base, { month: opts.month, root: opts.root, frame, far: false, photo: world.farfield.manifest.photo })
+        : await job("made", [{ country: opts.country, ...want, origin: [frame.lat0, frame.lon0] }]).then((q) => q && madeWorld(q, frame));
+      if (!next) { tryAgain = now + 20000; return; }      // not made yet, there: the far field alone, as before
+      const maps = next.made?.maps ?? await prepareAsset("terrain", (({ geoidAt, ...terrain }) => ({ terrain, fine: next.fine, canopy: next.canopy }))(next.terrain)) ?? terrainMaps(next), woods = next.made?.woods ?? await canopyBytes(next.canopy);
+      while (rebuilding) await new Promise((r) => setTimeout(r, 4));
+      land(next, maps, woods);
+      if (want.home) await comeHome();
+    })().catch((e) => { tryAgain = now + 10000; console.warn("the land ahead did not come:", e); }).finally(() => { coming = false; });
+  }
+  /** Between two frames: the world is `next`. */
+  function land(next, maps, woods) {
+    const was = world.made ? { i0: world.canopy.i0, j0: world.canopy.j0 } : null, surface = MODS.find((m) => m.leave), veg = MODS.find((m) => m.setRegion);
+    for (const k of ["terrain", "fine", "canopy", "landcover", "water", "imagery"]) become(world[k], next[k]);
+    world.made = next.made && { ...next.made, maps: null, woods: null }; world.surveyed = next.surveyed; world.city = next.city;
+    if (next.made && !was) { surface?.leave(); T.opaqueView = MODS.find((m) => m.lightingTarget)?.lightingTarget ?? T.lighting.hdrView; terrain.dropPhoto(); if (late) { sceneryIn = null; for (const o of sceneryHeld.splice(0)) o.destroy(); } }
+    terrain.setRegion(maps); veg?.setRegion(woods, was);
+    arrivals++;      // the shadows' kept cascades are drawn again
+  }
+  async function comeHome() {
+    await terrain.loadImagery();
+    const surface = MODS.find((m) => m.enter), rest = () => new Promise((r) => setTimeout(r, 0)), o = await loadPlaced(base, world, ["trees", "buildings", "roads"], objectOpts);
+    objects.trees = o.trees; objects.buildings = o.buildings; objects.roads = o.roads;
+    objects.airport = (await loadPlaced(base, world, ["airport"], { ...objectOpts, maxTexture: Math.min(8192, device.limits.maxTextureDimension2D) })).airport;
+    const part = jobs.find((q) => q.name === "surface");
+    await surface?.enter(part?.prepare({ world, frame, Q, wind: opts.page?.wind }), join, rest);
+  }
+
   const core = {
-    finish, finished: () => finished,
+    finish, follow: opts.country ? follow : null, finished: () => finished,
     S, gpu, world, objects, get model() { return model; }, scenery, terrain, clouds, stars, skyVis, hiz, prof, groundAt, imageryReady, PASSES, night: N, modules: MODS, moduleNames: () => MODS.map((m, i) => m.name ?? "m" + i),
     /** The reference mode: { state: off | building | on | failed, ...pt.js stats() }. */
     ptStats: () => ({ state: ptState, ...(pt?.stats() ?? {}) }),
@@ -932,8 +981,8 @@ function pageSide(core, canvas, opts, inner) {
   // The names links saved before WebGPU use for the same things (web/scene.js `hide`, `show`).
   const LAYER_ALIAS = { objects: "scenery", skyline: "scenery", night: "lights", markings: "runways" };
   // The baked region (data/WORLD.md): W x east-west and z north-south bounds of the 1" tile.
-  const heroT = core.world.terrain, X0 = heroT.x0, X1 = heroT.x0 + (heroT.cols - 1) * heroT.dx, Z0 = heroT.z0, Z1 = heroT.z0 + (heroT.rows - 1) * heroT.dz;
-  const inRegion = (p) => p[0] >= Math.min(X0, X1) && p[0] <= Math.max(X0, X1) && p[2] >= Math.min(Z0, Z1) && p[2] <= Math.max(Z0, Z1);
+  const heroT = core.world.terrain;
+  const inRegion = (p) => { const j = (p[0] - heroT.x0) / heroT.dx, i = (p[2] - heroT.z0) / heroT.dz; return j >= 0 && i >= 0 && j <= heroT.cols - 1 && i <= heroT.rows - 1; };
   let last = null, lastType = null, prop = { angle: 0, seconds: null }, tierName = "high", govStep = null, warned = new Set(), failed = false, byDay = true;
 
   function flightState(vehicle, seconds, date) {
@@ -1063,6 +1112,7 @@ function pageSide(core, canvas, opts, inner) {
       }
       S.cloud = core.clouds.quality.on ? core.clouds.cover() : 0;
       const v = viewOf(camera, width, height, focal, cy, sky, seconds, date, vehicle);
+      if (v.fs) core.follow?.(v.fs.lat, v.fs.lon, performance.now());
       lastType = vehicle ? vehicle.type ?? "c172" : null;
       v.ghost = vehicle?.ghost && v.fs && core.aircraftType() === "c172" ? ghostState(vehicle.ghost, seconds) : null;
       // Discard temporal history on a close look or sudden head turn, too.

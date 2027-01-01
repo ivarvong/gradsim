@@ -254,6 +254,24 @@ export async function createVegetation(ctx, prepared = null) {
     }
     return want.length - done;
   }
+  /**
+   * The region is another one. A made grid's cells are the globe's (data/made.js), so where both are made a tile that is standing keeps its trees and only its
+   * number changes; else every tile goes and those about the eye are planted again. `was`: the last grid's { i0, j0 }, or null.
+   */
+  function replant(was) {
+    const C = world.canopy;
+    for (const P of pools) {
+      const n = was && C.i0 !== undefined ? C.i0 - was.i0 : null, cells = P.src.cells, kept = new Map();
+      for (const t of P.tiles.values()) {
+        if (n !== null) { t.ti -= n / cells; t.tj -= (C.j0 - was.j0) / cells; kept.set(t.ti * 4096 + t.tj, t); continue; }
+        const o = nLidar + (P.first + t.slot) * TILE_CAP;
+        if (t.n) { for (let q = 0; q < t.n; q++) pool[(o - base + q) * INST_FLOATS + 3] = 0; device.queue.writeBuffer(instB, o * INST_FLOATS * 4, pool, (o - base) * INST_FLOATS, t.n * INST_FLOATS); }
+        blocks.set(o, 0); P.n -= t.n; P.free.push(t.slot);
+      }
+      P.tiles = kept;
+    }
+    standVersion++;
+  }
   function stream(eye, budgetMs) {
     const t0 = performance.now();
     let pending = 0;
@@ -307,6 +325,8 @@ export async function createVegetation(ctx, prepared = null) {
     name: "veg", stats, state, forms, impostors, grass,
     set host(h) { host = h; },
     setTier(name) { tier = reachOf[name] ?? tier; },
+    /** The region is another one (renderer.js follow): `can` as place.js canopyBytes, `was` as replant's. */
+    setRegion(can, was) { canopy?.setRegion(can); replant(was); },
     setDate(iso) { state.day = seasonDay(iso, site.lat); },
     /** The trees for the reference path tracer (README "Reference mode", trace(); veg/trace.js). ?vegPtLod=0 traces L0. */
     trace() {

@@ -83,7 +83,7 @@ export const WGSL = { skyvis: SKYVIS_FS };
 /** The lighting pass samples it at uv = (xz - x0z0) * inv with terrain.farMap. Built in tiles, 4 a frame, once. */
 export async function createSkyVis(gpu, terrain, { bounce = true, prof } = {}) {
   const { device } = gpu;
-  const t = tex(gpu, "sky visibility", "rgba16float", SKYVIS_N, SKYVIS_N, "rs");
+  const t = tex(gpu, "sky visibility", "rgba16float", SKYVIS_N, SKYVIS_N, "rsoc");
   const view = t.createView();
   const layout = device.createBindGroupLayout({ entries: [
     { binding: 0, visibility: GPUShaderStage.FRAGMENT, buffer: {} },
@@ -94,8 +94,9 @@ export async function createSkyVis(gpu, terrain, { bounce = true, prof } = {}) {
     { binding: 5, visibility: GPUShaderStage.FRAGMENT, sampler: {} },
     { binding: 6, visibility: GPUShaderStage.FRAGMENT, texture: {} }] });
   const pipe = await fullscreenPipeline(gpu, "sky visibility", SKYVIS_FS, ["rgba16float"], { layout: device.createPipelineLayout({ bindGroupLayouts: [layout] }) });
-  const group = device.createBindGroup({ layout, entries: [...terrain.heightEntries, { binding: 6, resource: terrain.farShadowT.createView() }] });
-  let tile = 0, key = null, built = false;
+  const bind = () => device.createBindGroup({ layout, entries: [...terrain.heightEntries, { binding: 6, resource: terrain.farShadowT.createView() }] });
+  let group = bind(), tile = 0, key = null, built = false;
+  terrain.onRegion((was) => { group = bind(); terrain.slide(t, was, terrain.farMap); tile = 0; });      // (worked out again over what it was)
   return {
     view,
     done: () => built,

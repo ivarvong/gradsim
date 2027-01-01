@@ -17,6 +17,7 @@
 // setTargets) plus `stats` and `WGSL`. URL: ?world=water,buildings (only these), ?noworld=roads (all but these),
 // ?world=0 (none: the renderer as it was).
 import { prepareAsset } from "../../../gfx/jobs.js";
+import { collected } from "../../../gfx/gpu-ledger.js";
 import { createEnv } from "./env.js";
 
 const PARTS = [
@@ -54,23 +55,26 @@ export function prepareWorld(ctx) {
 }
 
 export async function worldModule(ctx, prepared = null) {
-  const enabled = enabledParts(ctx), Q = ctx.Q;
+  let enabled = enabledParts(ctx); const Q = ctx.Q;
   if (Q.get("world") === "0") return null;
   // The products out of git (DATA.md "The hero renderer's world": the 0.6 m photograph, the material map, the roof refit):
   // Opt in to the external bake only when the server actually has it.
   const where = ctx.worldData ?? (Q.get("worlddata") === "1" ? "./data/" : null);
   const data = where ? new URL(where, import.meta.url).href : null;
   const shared = { env: createEnv(ctx), fields: {}, lamps: null, parts: {}, data };
-  const parts = [], order = enabled.map(([name]) => name);
+  const parts = [], order = PARTS.map(([name]) => name);
   const given = {};   // by part: what its own prepare() is making in a worker
   async function start1([name, load], ready = null) {
     const start = performance.now();
     const errorsBefore = ctx.gpu.errors.length;
     try {
       const mod = await load();
-      // Water has a budget of its own (gfx/frame-budget.data.js); every other part is on the surface's line.
-      const part = await mod.default(name === "water" && ctx.own ? { ...ctx, gpu: ctx.own("water") } : ctx, shared, name === "water" ? prepared : given[name]);
+      // Water has a budget of its own (gfx/frame-budget.data.js); every other part is on the surface's line. What a region's own part
+      // puts on the graphics chip is listed, to be let go of together when the region is left behind (leave).
+      const gpu = name === "water" && ctx.own ? ctx.own("water") : ctx.gpu, made = [];
+      const part = await mod.default({ ...ctx, gpu: ANYWHERE.has(name) ? gpu : collected(gpu, made) }, shared, name === "water" ? prepared : given[name]);
       if (!part) return;
+      part.made = made;
       if (name === "water") ctx.spans?.(part, "water", "update", "encodeBeforeGeometry", "drawGBuffer", "encodeAfterLighting", "encodeAfterClouds", "drawForward");
       if (ctx.gpu.errors.length > errorsBefore) console.warn(`world/${name}: started with GPU errors`, ctx.gpu.errors.slice(errorsBefore, errorsBefore + 3));
       part.name = name;
@@ -108,14 +112,30 @@ export async function worldModule(ctx, prepared = null) {
      * `data`: the promise of prepareWorld's answer.
      */
     rest: ctx.late ? async (data, join, pause) => {
-      const get = (name) => enabled.find((p) => p[0] === name), begin = async (name) => { const p = get(name); if (p) given[name] = (await p[1]()).prepare?.(ctx, shared); };
+      const get = (name) => (shared.parts[name] ? null : enabled.find((p) => p[0] === name)), begin = async (name) => { const p = get(name); if (p) given[name] = (await p[1]()).prepare?.(ctx, shared); };
       const come = async (name) => { const p = get(name); if (!p) return; await given[name]; await pause(); await start1(p, join); };
-      const others = enabled.map((p) => p[0]).filter((name) => !FIRST.has(name) && !["water", "ground", "buildings", "roads"].includes(name));
+      const others = enabled.map((p) => p[0]).filter((name) => !FIRST.has(name) && !shared.parts[name] && !["water", "ground", "buildings", "roads"].includes(name));
       await Promise.all([
         begin("buildings").then(() => come("buildings")),
         (async () => { prepared = await data; await come("water"); await begin("roads"); await come("ground"); await come("roads"); for (const name of others) await come(name); })(),
       ]);
     } : undefined,
+    /** The region is behind: its own parts go, and all they held. Call between two frames, then have the lighting's target looked up again. */
+    leave() {
+      for (const p of [...parts]) {
+        if (ANYWHERE.has(p.name)) continue;
+        parts.splice(parts.indexOf(p), 1); delete shared.parts[p.name]; dead.delete(p);
+        for (const o of p.made) o.destroy();
+      }
+      for (const name of [...(shared.lamps?.groups.keys() ?? [])]) if (/^(roads|bridges|buildings-porch-)/.test(name)) shared.lamps.groups.get(name).remove();
+      // (An airport of the country that is already there has put its own lamps in place of the region's.)
+      if (!shared.parts.country?.stats.airport) for (const name of [...(shared.lamps?.groups.keys() ?? [])]) if (name.startsWith("airport")) shared.lamps.groups.get(name).remove();
+      for (const k of Object.keys(shared.fields)) delete shared.fields[k];
+      for (const k of Object.keys(given)) delete given[k];
+      prepared = null; enabled = enabledParts(ctx);
+    },
+    /** The region is here again: its parts are started as at the beginning, the airport first. `data`, `join` and `pause` as for rest(). */
+    async enter(data, join, pause) { enabled = enabledParts(ctx); const p = enabled.find(([name]) => name === "airport"); if (p) await start1(p, join); await this.rest(data, join, pause); },
     get lightingTarget() { return shared.parts.water?.lightingTarget; },
     update(st) { shared.env.update(st); for (const p of parts) if (p.update && !dead.has(p)) try { p.update(st); } catch (e) { dead.add(p); console.error(`world/${p.name}.update threw; the part is off:`, e); } },
     encodeBeforeGeometry: each("encodeBeforeGeometry"),

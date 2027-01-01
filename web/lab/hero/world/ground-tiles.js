@@ -146,6 +146,7 @@ export function createTileCache(gpu, source, { layers = 256, label = "tiles", co
     void keep;
   };
   return {
+    destroy() { texture.destroy(); },
     texture, source, grid: g, layers, layerOf,
     view: texture.createView({ dimension: "2d-array" }),
     /** Keys in order of need (the list is cut to the cache's size; ancestors first is the caller's business). */
@@ -168,6 +169,7 @@ export function createPageTable(gpu, caches) {
   const texture = device.createTexture({ label: "ground pages", format: "r32uint", size: [size, size], mipLevelCount: maxLevel + 1, usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST });
   const levels = Array.from({ length: maxLevel + 1 }, (_, k) => new Uint32Array(4 ** k));
   return {
+    destroy() { texture.destroy(); },
     texture, view: texture.createView(), maxLevel,
     /** Rebuild when a cache changed: each entry names its own tile if loaded, else what its parent names. */
     update(force = false) {
