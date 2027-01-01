@@ -37,7 +37,7 @@ test("a whole stop by touch alone, and the log of it flies again to the same bit
   $("fillTanks").fire("click"); fly(0.5); assert.match(shown(), /mixture to Cut-off/, "it says what the truck waits for");
   row("sMix", "0").fire("click"); fly(15); assert.ok(get("engine_rpm") < 1);
   const had = get("fuel_left"); $("fillTanks").fire("click"); fly(1); assert.ok(get("fuel_left") > had + 0.1 && Math.abs(get("fuel_left") - 58.5) < 0.1);
-  row("sMix", "1").fire("click"); $("sStart").fire("pointerdown"); fly(4); $("sStart").fire("pointerup"); fly(3); assert.ok(get("engine_running") > 0.5 && get("engine_rpm") > 500);
+  assert.equal($("startRow").hidden, false, "the engine stands: the starter is there"); row("sMix", "1").fire("click"); $("sStart").fire("pointerdown"); fly(4); $("sStart").fire("pointerup"); fly(3); assert.ok(get("engine_running") > 0.5 && get("engine_rpm") > 500);
   $("sysClose").fire("click"); assert.ok(kt() < 0.2, "and it has not moved");
   $("brake").fire("pointerdown"); fly(0.2); $("brake").fire("pointerup"); assert.equal(sim.controls().parkingBrake, false);
   // Round, back, and round again on the runway's own width.

@@ -805,7 +805,7 @@ let goingAt = 0;
 function paintGoing() {
   const r = wayThere(); goingAt = performance.now();
   $("going").hidden = !r || !layout.going;
-  if (r) { const l = routeLines(r, going.id); $("goingTop").textContent = l.top; $("goingBelow").textContent = l.below; $("going").classList.toggle("low", l.low); }
+  if (r) { const l = routeLines(r, going.id); $("goingTop").textContent = l.top; $("goingBelow").textContent = l.below; $("going").classList.toggle("low", l.low); $("going").setAttribute("aria-label", `Going to ${going.name}: ${routeWords(r)}`); }
   if (sheet !== "menu") return;
   $("toBtn").textContent = going ? icao(going.id) : "Choose"; $("toWords").hidden = !r; $("toWords").textContent = r ? `${going.name}: ${routeWords(r)}` : "";
 }
@@ -857,7 +857,7 @@ function turnHeading(by) {
 }
 function turnAltitude(by) { if (cruise.on) { cruise.altitude = Math.max(0, Math.min(RULE.ceiling, nextStop(cruise.altitude, RULE.step.altitude, by))); if (paused) noteFlight(); paintCruise(); ensureFrame(); } }
 /** A knob on a sheet: a tap is one stop, held it goes on. */
-const dial = (id, f) => { let again = 0; const stop = () => { clearInterval(again); again = 0; }; press(id, () => { f(); stop(); again = setInterval(() => (sheet === "systems" ? f() : stop()), 220); }, stop); addEventListener("blur", stop); };
+const dial = (id, f) => { let again = 0; const stop = () => { clearInterval(again); again = 0; }; press(id, () => { f(); stop(); again = setInterval(() => (sheet === "systems" && cruise.on ? f() : stop()), 220); }, stop); addEventListener("blur", stop); };
 dial("apHeadingDown", () => turnHeading(-1)); dial("apHeadingUp", () => turnHeading(1)); dial("apAltitudeDown", () => turnAltitude(-1)); dial("apAltitudeUp", () => turnAltitude(1));
 /** Why time can't run faster now, or null. A hand on the stick, the yoke's keys or the trim is the pilot flying; the throttle is only set. */
 function whySlowly() {
@@ -886,8 +886,10 @@ function paintCruise() {
   for (const b of $("sRate").querySelectorAll("button")) b.classList.toggle("on", Number(b.dataset.v) === rate);
   $("steerCourse").textContent = going ? "To " + icao(going.id) : "Course";
   $("apHeading").textContent = cruise.on ? String(bug || 360).padStart(3, "0") + "°" : "–"; $("apAltitude").textContent = cruise.on ? cruise.altitude.toLocaleString("en-US") + " ft" : "–";
-  for (const id of ["apHeadingDown", "apHeadingUp", "apAltitudeDown", "apAltitudeUp"]) $(id).disabled = !cruise.on;
-  $("apNote").textContent = cruise.on ? "The throttle and the mixture stay yours. The stick takes the airplane back." : air ? "" : "It engages once you are airborne.";
+  // What only an autopilot that flies can do is there while one does.
+  for (const id of ["apHeadingRow", "apAltitudeRow"]) $(id).hidden = !cruise.on;
+  $("rateRow").hidden = !autopilotFlies();
+  $("apNote").textContent = cruise.on ? "The throttle and the mixture stay yours. The stick takes the airplane back." : air ? "Time can run faster while it flies." : "It engages once you are airborne. Time can run faster while it flies.";
 }
 
 // ---- The Programs sheet: what can fly or draw beside the pilot, each with one switch ---------------------------------
@@ -941,6 +943,8 @@ function syncControls(force = false) {
     for (const b of $("sMags").querySelectorAll("button")) b.classList.toggle("on", b.dataset.v === cab.mags);
     for (const b of $("sFuel").querySelectorAll("button")) b.classList.toggle("on", b.dataset.v === cab.fuel);
   }
+  // The key turns to START for an engine that stands. One that runs would hear nothing of it, so the row goes, but never from under a finger.
+  if (sysOn() && core?.schema?.c172_systems) $("startRow").hidden = core.get("engine_running") > 0.5 && cab.startUntil !== Infinity;
   const now = performance.now(), brake = parking || !core || core.get("contacts") > 0 ? "" : "hidden";
   if ($("brake").style.visibility !== brake) $("brake").style.visibility = brake;       // a brake is for the ground
   if (sysOn() && core?.schema?.c172_systems && (force || now - syncedAt > 500)) {

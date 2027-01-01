@@ -118,7 +118,7 @@
   #weatherReport { max-height: 40vh; overflow: auto; }
   .line .knob { display: flex; align-items: center; gap: 12px; } .line .knob button { flex: 0 0 44px; min-height: 44px; } .line .knob span { min-width: 4ch; text-align: center; font: 600 15px var(--mono); }
   .row .knob { flex: 1; display: flex; align-items: center; justify-content: space-between; } .row .knob button { flex: 0 0 64px; font-size: 20px; } .row .knob span { font: 600 17px var(--mono); }
-  #systems.flying #cruise { order: -1; } #systems.flying > .row:first-child { order: -2; }
+  #systems.flying #cruise { order: -1; } #systems.flying > :first-child { order: -2; }
   #cruise p:empty { display: none; }
   .seg button:disabled { color: var(--faint); }
   #going { position: fixed; z-index: 3; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; padding: 0 4px; white-space: nowrap; font: 700 13px/1 var(--font); font-variant-numeric: tabular-nums; }
@@ -407,16 +407,16 @@
   <div class="row"><span class="lab">Mixture</span><div class="seg" id="sMix"><button data-v="1">Rich</button><button data-v="0.85">Lean</button><button data-v="0">Cut-off</button></div></div>
   <div class="row"><span class="lab">Carb heat</span><div class="seg" id="sHeat"><button data-v="0">Off</button><button data-v="1">On</button></div></div>
   <div class="row"><span class="lab">Magnetos</span><div class="seg" id="sMags"><button data-v="off">Off</button><button data-v="right">Right</button><button data-v="left">Left</button><button data-v="both">Both</button></div></div>
-  <div class="row"><span class="lab">Starter</span><button id="sStart" aria-label="Turn the key to START while held">Hold to start</button></div>
+  <div class="row" id="startRow"><span class="lab">Starter</span><button id="sStart" aria-label="Turn the key to START while held">Hold to start</button></div>
   <div class="row"><span class="lab">Fuel</span><div class="seg" id="sFuel"><button data-v="left">Left</button><button data-v="both">Both</button><button data-v="right">Right</button><button data-v="off">Off</button></div></div>
   <div class="row"><button id="fillTanks" aria-label="Fill both fuel tanks">Fill the tanks</button></div>
   <!-- The airplane's own autopilot (cruise.js) and the pace of time under it; first on the sheet once it flies. -->
   <div id="cruise" class="acts">
     <h2>Autopilot</h2>
     <div class="row"><span class="lab">Steers</span><div class="seg" id="sSteer"><button data-v="off">Off</button><button data-v="heading">Heading</button><button data-v="course" id="steerCourse">Course</button></div></div>
-    <div class="row"><span class="lab">Heading</span><div class="knob"><button id="apHeadingDown" aria-label="Autopilot heading left">&minus;</button><span id="apHeading"></span><button id="apHeadingUp" aria-label="Autopilot heading right">+</button></div></div>
-    <div class="row"><span class="lab">Altitude</span><div class="knob"><button id="apAltitudeDown" aria-label="Autopilot altitude down">&minus;</button><span id="apAltitude"></span><button id="apAltitudeUp" aria-label="Autopilot altitude up">+</button></div></div>
-    <div class="row"><span class="lab">Time</span><div class="seg" id="sRate"><button data-v="1" aria-label="Time as it is">1&times;</button><button data-v="2" aria-label="Time twice as fast">2&times;</button><button data-v="4" aria-label="Time four times as fast">4&times;</button><button data-v="8" aria-label="Time eight times as fast">8&times;</button></div></div>
+    <div class="row" id="apHeadingRow"><span class="lab">Heading</span><div class="knob"><button id="apHeadingDown" aria-label="Autopilot heading left">&minus;</button><span id="apHeading"></span><button id="apHeadingUp" aria-label="Autopilot heading right">+</button></div></div>
+    <div class="row" id="apAltitudeRow"><span class="lab">Altitude</span><div class="knob"><button id="apAltitudeDown" aria-label="Autopilot altitude down">&minus;</button><span id="apAltitude"></span><button id="apAltitudeUp" aria-label="Autopilot altitude up">+</button></div></div>
+    <div class="row" id="rateRow"><span class="lab">Time</span><div class="seg" id="sRate"><button data-v="1" aria-label="Time as it is">1&times;</button><button data-v="2" aria-label="Time twice as fast">2&times;</button><button data-v="4" aria-label="Time four times as fast">4&times;</button><button data-v="8" aria-label="Time eight times as fast">8&times;</button></div></div>
     <p id="apNote" aria-live="polite"></p>
   </div>
   <h2>Readings</h2>

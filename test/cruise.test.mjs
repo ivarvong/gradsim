@@ -38,7 +38,9 @@ test("time is a pilot's own again for every reason there is", () => {
 
 test("a finger engages it, sends it up and round, and it holds the height hands off", { skip }, async () => {
   $("fly").fire("click"); fly(2); $("sysBtn").fire("pointerdown"); row("sRate", "8").fire("click"); assert.equal(sim.rate(), 1, "not with nobody flying"); fly(0.1); assert.match(shown(), /WHILE AN AUTOPILOT FLIES/);
-  row("sSteer", "heading").fire("click"); fly(1); assert.equal(get("autopilot_engaged"), 1); assert.equal(sim.cruise().altitude, Math.round(feet() / 100) * 100);
+  const there = () => ["apHeadingRow", "apAltitudeRow", "rateRow", "startRow"].map((id) => !$(id).hidden);
+  fly(1); assert.deepEqual(there(), [false, false, false, false], "nothing for an autopilot that is off, nor a starter for an engine that runs");
+  row("sSteer", "heading").fire("click"); fly(1); assert.deepEqual(there(), [true, true, true, false]); assert.equal(get("autopilot_engaged"), 1); assert.equal(sim.cruise().altitude, Math.round(feet() / 100) * 100);
   tapped("apAltitudeUp"); for (let i = 0; i < 4; i++) tapped("apHeadingDown"); assert.equal(sim.cruise().altitude % 500, 0);
   const want = sim.cruise().altitude, bug = sim.core.panel().heading_bug; row("sRate", "8").fire("click"); assert.equal(sim.rate(), 8); await pass(170);
   let least = Infinity, most = -Infinity; for (let i = 0; i < 8; i++) { await pass(10); least = Math.min(least, feet()); most = Math.max(most, feet()); }
