@@ -21,7 +21,7 @@ class H(http.server.SimpleHTTPRequestHandler):
         b = json.loads(s.rfile.read(int(s.headers["content-length"])) or b"{}"); s.send_response(204); s.send_header("content-length", "0"); s.end_headers()
         with lock: print(f"@{b.get('run')} {b.get('at')} {b.get('k')} {json.dumps(b.get('d'))}", flush=True)
         if b.get("k") == "done": done[b.get("run")] = True
-        if b.get("k") == "stall": threading.Thread(target=look, args=(b.get("run"),), daemon=True).start()
+        if False and b.get("k") == "stall": threading.Thread(target=look, args=(b.get("run"),), daemon=True).start()
 def look(run):
     """Apple's own sampler on Safari's page and graphics processes while the page stands still: where the time goes."""
     j = subprocess.run(["sudo", "-n", "spindump", "-notarget", "4", "10", "-stdout", "-noBinary"], capture_output=True, text=True); out = j.stdout; on = False
@@ -60,8 +60,8 @@ if which != "sim":
     print(sh("defaults", "read", "/Applications/Safari.app/Contents/Info", "CFBundleShortVersionString").stdout.strip(), sh("sw_vers").stdout.replace("\n", " "))
     allow(); got = {}
     print(sh("sysctl", "hw.memsize", "iogpu.wired_limit_mb").stdout, sh("bash", "-c", "system_profiler SPDisplaysDataType | head -20").stdout)
-    kind = {"a": "full", "b": "full", "c": "phone", "d": "phone", "e": "full"}[which[-1]]; began = time.time(); k = 0
-    while time.time() - began < 75:
+    kind = {"a": "full", "b": "full", "c": "full-cut", "d": "phone", "e": "full"}[which[-1]]; began = time.time(); k = 0
+    while time.time() - began < 150:
         k += 1; name = f"{kind}-{k}"; go(name, mac, "mode=flight&" + NOON, 60); sh("osascript", "-e", 'quit app "Safari"'); time.sleep(1.5)
     print("reports", sh("bash", "-c", "ls -t ~/Library/Logs/DiagnosticReports /Library/Logs/DiagnosticReports | head -20").stdout)
     print(sh("bash", "-c", "for f in $(ls -t ~/Library/Logs/DiagnosticReports/*WebKit.GPU*.ips 2>/dev/null | head -1); do echo \"ips $f\"; python3 -c 'import json,sys; t=open(sys.argv[1]).read().split(chr(10),1)[1]; d=json.loads(t); print(\"ips\", d.get(\"exception\"), d.get(\"termination\"), d.get(\"asi\")); th=[x for x in d[\"threads\"] if x.get(\"triggered\")][0]; im=d[\"usedImages\"]; print(\"ips\", th.get(\"queue\"), [ (im[f[\"imageIndex\"]].get(\"name\"), f.get(\"symbol\")) for f in th[\"frames\"][:14]])' $f; done").stdout[-6000:])
