@@ -36,7 +36,9 @@ def squares(row, column):
             la, lo = (row + .002 + i * .249) / PER, (column + .002 + j * .249) / PER; zone = math.floor((lo + 180) / 6) + 1
             (e,), (n,) = transform("EPSG:4326", f"EPSG:{32600 + zone}", [lo], [la])
             letters = ["ABCDEFGH", "JKLMNPQR", "STUVWXYZ"][(zone - 1) % 3], "ABCDEFGHJKLMNPQRSTUV"
-            out.add(f"{zone}{'CDEFGHJKLMNPQRSTUVWX'[math.floor((la + 80) / 8)]}{letters[0][int(e // 1e5) - 1]}{letters[1][(int(n // 1e5) + (0 if zone % 2 else 5)) % 20]}")
+            # (A square across the line between two bands goes by one of them: both are asked for.)
+            for band in {math.floor((la + d + 80) / 8) for d in (-1, 0, 1)}:
+                out.add(f"{zone}{'CDEFGHJKLMNPQRSTUVWX'[band]}{letters[0][int(e // 1e5) - 1]}{letters[1][(int(n // 1e5) + (0 if zone % 2 else 5)) % 20]}")
     return out
 
 
@@ -51,7 +53,7 @@ def passes(square, years):
                 try: q = json.load(urllib.request.urlopen(f"{BUCKET}{at}{name}/{name}.json", timeout=60))["properties"]
                 except Exception: continue
                 if q.get("eo:cloud_cover", 100) < 30: found.append((q["eo:cloud_cover"] + .25 * q.get("s2:nodata_pixel_percentage", 0), name))
-    return sorted(found)[:8]
+    return sorted(found)[:10]
 
 
 def read(scene, band, row, column, w, h):
@@ -77,9 +79,10 @@ def clear(scene, row, column, w, h):
 
 def cell(row, column, scenes, only_clear=False):
     rgb, water, have = np.zeros((H, W, 3), np.float32), np.zeros((H, W), np.float32), np.zeros((H, W), bool)
-    for s in scenes:
-        ok = clear(s, row, column, W, H) if only_clear else True
-        if only_clear and not (ok & ~have).any(): continue
+    # What no pass shows clear by its classes is taken as the clearest pass has it: a salt flat is cloud or snow to them every time.
+    for s, strict in [*((s, only_clear) for s in scenes), *((s, False) for s in scenes if only_clear)]:
+        ok = clear(s, row, column, W, H) if strict else True
+        if strict and not (ok & ~have).any(): continue
         r, g, b, n = (read(s, x, row, column, W, H) for x in ("B04", "B03", "B02", "B08"))
         here = (r > 0) & (n > 0) & ~have & ok
         i = (g - n) / np.maximum(g + n, 1e-4)
@@ -94,7 +97,7 @@ def _one(job):
     row, column, scenes, out, picked = job; name = os.path.join(out, f"{row}_{column}.webp")
     if picked and os.path.exists(name): return row, column, os.path.getsize(name), 1., None
     rgb, water, have = cell(row, column, scenes, picked)
-    if picked and .97 < have.mean() < 1:      # a few places no pass saw clear: as around them
+    if picked and .6 < have.mean() < 1:      # what no pass has is out at sea, or a few places: as around them
         from scipy.ndimage import distance_transform_edt
         near = distance_transform_edt(~have, return_distances=False, return_indices=True); rgb, water, have[:] = rgb[tuple(near)], water[tuple(near)], True
     if not have.all(): return row, column, 0, float(have.mean()), None
