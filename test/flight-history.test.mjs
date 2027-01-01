@@ -58,6 +58,13 @@ test("an instant that no flight stood at has no history; an earlier one has its 
   assert.deepEqual(whole(await createHistory(s).find(156000, fp(2))), rows, "the first flight is as it was");
 });
 
+test("the place a kept flight stood at is known from its address alone", () => {
+  const s = disk(), h = createHistory(s), link = "?mode=flight&view=cockpit#s=AbCdEf123456";
+  h.save(recorded(flown(100)), 1200, fp(1), true, { link, spot: { lat: 41.5, lon: -81.7 }, at: 1, over: false });
+  assert.deepEqual(createHistory(s).spot("#s=AbCdEf123456"), { lat: 41.5, lon: -81.7 });
+  for (const other of ["", "#", "#s=another-instant", undefined]) assert.equal(createHistory(s).spot(other), null);
+});
+
 test("four flights are kept, the shortest goes first; damage and no storage are no history, not an error", async () => {
   const s = disk(), deep = deepOf();
   { const h = createHistory(s, deep); h.save(recorded(flown(9000)), 108000, fp(1)); await h.pack(); }

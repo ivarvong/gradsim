@@ -148,7 +148,6 @@ export function makeTileSource(forms, { world, biome, groundAt, skipBox: box = n
   let vegmap = map, skipBox = box;
   if (!C) return null;
   const TC = () => tileCells(C);
-  const everP = C.calibration?.evergreen_by_share_level ?? [0.42, 0.15, 0.06, 0.02];
   const shrub = site.understory[site.understory.length - 1], small = site.understory[0];
   const waterAt = (x, z) => {
     if (!W?.mask) return 0;
@@ -175,7 +174,7 @@ export function makeTileSource(forms, { world, biome, groundAt, skipBox: box = n
         if (C.i0 !== undefined) k = cellId(C, i, j);
         const cx = C.x0 + j * C.dx, cz = C.z0 + i * C.dz;
         if (skipBox && cx > skipBox[0] && cx < skipBox[2] && cz > skipBox[1] && cz < skipBox[3]) continue;
-        const r0 = crownRadiusOf(top * 0.85), want = cover * Math.abs(C.dx * C.dz) / (Math.PI * r0 * r0 * 0.78);
+        const r0 = crownRadiusOf(top * 0.85), want = cover * (C.i0 === undefined ? Math.abs(C.dx * C.dz) : 955 * Math.cos((C.i0 + i) / 206265)) / (Math.PI * r0 * r0 * 0.78);      // (an arc second's true size: not W's, whose scale is its origin's)
         const count = Math.floor(want + hash(k, 3));
         for (let t = 0; t < count && n < TILE_CAP; t++) {
           // The best of a few candidate spots by the photo's crown likelihood: trees stand where the photo shows crowns.
@@ -191,7 +190,7 @@ export function makeTileSource(forms, { world, biome, groundAt, skipBox: box = n
           // The cell's height is its tallest return: the first tree takes it, its neighbours stand somewhat lower.
           // Crowns in a wood are 3 to 14 m wide: a few old ones and the many that fill between them. (All within 15 % of one size, a wood from the air was a stamp.)
           const lead = t === 0, H = top * (lead ? 0.97 : 0.50 + 0.46 * Math.sqrt(r1));
-          const ever = r2 < everP[share];
+          const ever = r2 < (C.calibration?.evergreen_by_share_level ?? [0.42, 0.15, 0.06, 0.02])[share];
           const klass = ever ? "conifer" : site.classOf(x, z);
           let species = site.speciesAt(x, z, klass, r3);
           if (!ever && H < 4.2) species = shrub; else if (!ever && H < 8.5 && r4 < 0.55) species = small;

@@ -112,6 +112,8 @@ export function createHistory(storage, deep = null) {
       for (const flight of list()) { const l = read(KEY + flight)?.last; if (l?.tick === tick && l.fingerprint === fingerprint) return l; }
       return null;
     },
+    /** Where the flight of an address with an instant in it (`hash`, #s=...) stood when it was kept here, { lat, lon }, or null: what is drawn is made there from the first. */
+    spot(hash) { return hash?.length > 8 ? list().map((f) => read(KEY + f)?.last).find((l) => l?.spot && l.link?.endsWith(hash))?.spot ?? null : null; },
     /**
      * The flight to go on with, for whoever comes back: the `last` of the one flown most recently that is not over, but a flight of
      * under a minute does not hide a longer one behind it (somebody pressed Fly and only then thought of the crossing). Null: none.

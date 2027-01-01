@@ -33,9 +33,10 @@ def cell(row, column):
     assert m.shape == (3000, 3000), m.shape
     m = m[::-1]
     # Each pixel is a third of a second and a bit: counted on the grid of 9,000, where both are whole.
-    share = lambda b: np.add.reduceat(np.add.reduceat(np.repeat(np.repeat(b, 3, 0), 3, 1).astype(np.uint16), np.arange(0, 9000, 10), 0), np.arange(0, 9000, 10), 1)
+    tens = lambda b: np.repeat(b, 3, 0).reshape(N, 10, -1).sum(1, dtype=np.uint16)
+    share = lambda b: tens(tens(b).T).T
     out = np.zeros((N, N), np.uint8)
-    trees = share((m == 10) | (m == 95)); rest = np.stack([share(m == k) for k in KINDS])
+    trees = share((m == 10) | (m == 95)); rest = np.stack([share(m == k) if (m == k).any() else np.zeros((N, N), np.uint16) for k in KINDS])
     out[:] = (np.rint(trees * .15).astype(np.uint8) << 4) | rest.argmax(0).astype(np.uint8)
     return out
 

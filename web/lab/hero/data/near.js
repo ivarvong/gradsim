@@ -21,7 +21,7 @@ export const outgrown = (b, lat, lon) => Math.abs(lat - b.south - SPAN / 2) > KE
 
 /**
  * Build a box: as fartravel.js buildBox gives it, the colour albedo in sRGB bytes and the share of water in alpha. Null
- * where any of its ground or picture has not been made: the far field stays there.
+ * where any of its ground or picture has not been made: the far field stays there. Where the index has no tile it is open sea.
  * input: { country (files.js COUNTRY, its `base` a whole URL), box, every? }.
  */
 export async function buildNear(input, { fetchBytes = async (u) => { const r = await fetch(u); if (!r.ok) throw new Error(`${u}: HTTP ${r.status}`); return r.arrayBuffer(); }, decode } = {}) {
@@ -32,26 +32,30 @@ export async function buildNear(input, { fetchBytes = async (u) => { const r = a
   const cells = [];
   for (let r = r0; r <= r1; r++) for (let c = c0; c <= c1; c++) {
     const key = r + "," + c, f = index.cells.get(key);
-    if (!f || f === NOT_MADE || !picture.cells[key]) return null;
-    cells.push({ r, c, ground: base + tileFile(r, c, f), image: base + picture.cells[key] });
+    if (f === NOT_MADE || (f && !picture.cells[key])) return null;
+    cells.push(f ? { r, c, ground: base + tileFile(r, c, f), image: base + picture.cells[key] } : { r, c });
   }
+  if (!cells.some((q) => q.ground)) return null;
   const n = 2048, W = 1920, H = 1440, heights = new Float32Array(n * n), data = new Uint8Array(W * H * 4), gain = picture.gain;
   // Every byte of a channel to what the renderer calls albedo (its photographs' level is higher than what the ground reflects).
   const level = gain.map((g) => Uint8Array.from({ length: 256 }, (_, k) => { const s = k / 255, l = Math.min(1, g * (s <= 0.04045 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4)); return Math.round(255 * (l <= 0.0031308 ? 12.92 * l : 1.055 * l ** (1 / 2.4) - 0.055)); }));
-  await Promise.all(cells.map(async ({ r, c, ground, image }) => {
-    const [tile, img] = await Promise.all([fetchBytes(ground).then((b) => gunzip(new Uint8Array(b))).then((b) => parseTile(unpackTile(b).buffer)), fetchBytes(image).then(decode)]);
-    const south = r / per, west = c / per;
+  const sea = [18, 38, 52, 255], tiles = [], level0 = () => { let sum = 0; for (const t of tiles) sum += t.geoid(t.south + 0.125, t.west + 0.125); return sum / tiles.length; };      // (its colour in sRGB bytes: clear deep water, CHOSEN)
+  const fill = async ({ r, c, ground, image }) => {
+    const [tile, img] = !ground ? [] : await Promise.all([fetchBytes(ground).then((b) => gunzip(new Uint8Array(b))).then((b) => parseTile(unpackTile(b).buffer)), fetchBytes(image).then(decode)]);
+    const south = r / per, west = c / per, still = ground ? 0 : level0(); if (ground) tiles.push(tile);
     const span = (from, to, size) => [Math.max(0, Math.ceil(from * size - 0.5)), Math.min(size - 1, Math.ceil(to * size - 0.5) - 1)];
     const [i0, i1] = span((south - box.south) / SPAN, (south + 1 / per - box.south) / SPAN, n), [j0, j1] = span((west - box.west) / SPAN, (west + 1 / per - box.west) / SPAN, n);
-    for (let i = i0; i <= i1; i++) { const lat = box.south + (i + 0.5) / n * SPAN; for (let j = j0; j <= j1; j++) heights[i * n + j] = tile.ground(lat, box.west + (j + 0.5) / n * SPAN).height; }
+    for (let i = i0; i <= i1; i++) { const lat = box.south + (i + 0.5) / n * SPAN; for (let j = j0; j <= j1; j++) heights[i * n + j] = ground ? tile.ground(lat, box.west + (j + 0.5) / n * SPAN).height : still; }
     // The picture's pixels are the box's, whole: a cell is 960 x 720 of them, row 0 north.
-    const x0 = Math.round((west - box.west) / SPAN * W), y0 = Math.round((south - box.south) / SPAN * H), w = img.width, h = img.height;
+    const x0 = Math.round((west - box.west) / SPAN * W), y0 = Math.round((south - box.south) / SPAN * H), w = img?.width ?? W / 2, h = img?.height ?? H / 2;
     for (let y = Math.max(0, y0); y < Math.min(H, y0 + h); y++) for (let x = Math.max(0, x0); x < Math.min(W, x0 + w); x++) {
-      const o = (y * W + x) * 4, q = ((h - 1 - (y - y0)) * w + x - x0) * 4;
+      const o = (y * W + x) * 4; if (!img) { data.set(sea, o); continue; }
+      const q = ((h - 1 - (y - y0)) * w + x - x0) * 4;
       for (let k = 0; k < 3; k++) data[o + k] = level[k][img.data[q + k]];
       data[o + 3] = img.data[q + 3];
     }
-  }));
+  };
+  await Promise.all(cells.filter((q) => q.ground).map(fill)); await Promise.all(cells.filter((q) => !q.ground).map(fill));
   const slope = slopes(heights, n, box);
   // The ground pressed down under the runways.
   const M = 111320, my = SPAN * M / n;

@@ -36,6 +36,8 @@ export function woodHeight(lat, lon, height) {
   if (lon < -118.5) return height > 300 ? 26 : 16;
   return height > 1500 ? 15 : 9;
 }
+/** How much of a wood is evergreen, in stands of them, [1] unused, and elsewhere (canopy.groundShare 0, 2, 3): the West's woods are pine, fir and spruce, the East's broadleaved with pine among them. CHOSEN from the forest inventory's forest-type groups. */
+export const evergreens = (lat, lon) => (lon < -103 ? [1, 0.97, 0.93, 0.93] : lon < -94 ? [0.3, 0.1, 0.04, 0.02] : [0.42, 0.15, 0.06, 0.02]);
 /** Under a runway the drawn ground is pressed down this far (m), this far round it: the pavement is a mesh of its own (world/country-airport.js) and lies on the ground the wheels feel, whose posts are 30 m apart. */
 const PRESS = 0.6, ROUND = 45, FREE = 75, FREE_END = 300;
 
@@ -77,7 +79,7 @@ export async function buildMade(input, { fetchBytes = async (u) => { const r = a
   const frame = makeFrame(...origin), step = 1 / HOUR, [x0, , z0] = frame.toW(south / HOUR, west / HOUR), dx = step * frame.mEast, dz = -step * frame.mNorth;
   const terrain = { rows: n, cols: n, heights, x0, z0, dx, dz, geoid: lattice.reduce((a, b) => a + b, 0) / lattice.length };
   // ---- what stands on it
-  const canopy = { rows: SIDE, cols: SIDE, height: new Float32Array(SIDE * SIDE), cover: new Float32Array(SIDE * SIDE), groundShare: new Uint8Array(SIDE * SIDE).fill(1), row0: "south", calibration: null, x0: x0 + dx / 2, z0: z0 + dz / 2, dx, dz, i0: south, j0: west, assumed: "height by region" };
+  const canopy = { rows: SIDE, cols: SIDE, height: new Float32Array(SIDE * SIDE), cover: new Float32Array(SIDE * SIDE), groundShare: new Uint8Array(SIDE * SIDE).fill(1), row0: "south", calibration: { evergreen_by_share_level: evergreens(mid[0], mid[1]) }, x0: x0 + dx / 2, z0: z0 + dz / 2, dx, dz, i0: south, j0: west, assumed: "height by region" };
   const classes = new Uint8Array(n * n), tall = woodHeight(mid[0], mid[1], heights[(n * n) >> 1]);
   const hash = (a, b) => { let h = Math.imul(a | 0, 374761393) ^ Math.imul(b | 0, 668265263); h = Math.imul(h ^ (h >>> 13), 1274126177); return ((h ^ (h >>> 16)) >>> 0) / 4294967296; };
   for (let i = 0, k = 0; i < SIDE; i++) for (let j = 0; j < SIDE; j++, k++) {

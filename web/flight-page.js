@@ -1578,7 +1578,7 @@ function keepFlight(leaving, link = null) {
   try {
     link ??= addressNow();
     const here = hereNow(), at = (fields && whereabouts(fields, here)) || null, high = core.get("contacts") > 0 ? "" : `, ${(Math.round(core.get("altitude_msl") / FT / 100) * 100).toLocaleString("en-US")} ft`;
-    last = { link, at: Date.now(), where: at && at + high, over, hands: { input, yoke, handYoke, assist, keyHold, trimKey, cab: { ...cab, startUntil: 0 }, stickHands }, cruise, going,
+    last = { link, spot: { lat: core.get("lat") / DEG, lon: core.get("lon") / DEG }, at: Date.now(), where: at && at + high, over, hands: { input, yoke, handYoke, assist, keyHold, trimKey, cab: { ...cab, startUntil: 0 }, stickHands }, cruise, going,
       programs: programs?.host.programs.map((p) => [p.name, programs.host.save(p)]) ?? [] };
     // (A program may remember 16 MB. One that does goes on afresh after an end without a word; a pause keeps it, where there is room.)
     if (!leaving) last.programs = last.programs.filter(([, s]) => !((s?.memory?.bytes.length ?? 0) > 60000));
@@ -2567,7 +2567,7 @@ export async function bootFlight(scene, catalog = null) {
     renderer = await hero.createHeroRenderer(sceneCanvas, {
       base: new URL(worldBase, location.href).href, root: new URL("world/", location.href).href, strict: true, aircraft: VISUAL, prepared,
       page: { world, anchor, wind: sceneryWind(sr71 ? "" : scenarioText(initialScenario)).surface, controlGlass: device === "desktop" ? () => !capturing && hands === "keys" : null },
-      begin: land ? { lat: scene.lat ?? end.lat, lon: scene.lon ?? end.lon } : null,
+      begin: land ? history_.spot(location.hash) ?? { lat: scene.lat ?? end.lat, lon: scene.lon ?? end.lon } : null,
       country: land ? { ...COUNTRY, base: new URL(COUNTRY.base, location.href).href } : null,
       sceneryModules, vegetationModule, recorder: meter, late: params.get("late") !== "0",   // ?late=0: no picture until all of it is ready
       clouds: { weather: "scattered", quality: { tier: "high" } },
