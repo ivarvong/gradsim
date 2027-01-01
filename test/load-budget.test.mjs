@@ -20,6 +20,8 @@ function graph(roots) {
   roots.forEach((f) => walk(resolve(WEB, f))); return [...seen];
 }
 
+// A night with the Moon high over Westchester, when the sky asks for all it has: its face and the stars. By the hour of the run it would ask for less now and then.
+const MOONLIT = "2027-01-21T03:00:00Z";
 let first = null;
 /** Start the page and stop at its first picture: { files: Map(path -> { bytes, low, wave }), gpu }. A file's wave is one
  *  more than the last wave that had arrived when it was asked for: how many round trips came before it. */
@@ -28,7 +30,7 @@ async function start() {
   const alive = setInterval(() => {}, 50), files = new Map(); let gpu, done, arrived = 0, drawn = 0;
   const picture = new Promise((r) => { done = r; });
   page.drawing.real = true;
-  page.boot("?mode=flight", { extra: "&acd=0.1", setup($) {   // a coarse airframe: the meshes are made here, and take most of the test's time
+  page.boot("?mode=flight&t=" + MOONLIT, { extra: "&acd=0.1", setup($) {   // a coarse airframe: the meshes are made here, and take most of the test's time
     gpu = installGpuStub($); globalThis.gradsimBoot = new Proxy({}, { get: () => () => {} });
     const get = fetch;
     globalThis.fetch = async (url, o) => {
@@ -55,6 +57,7 @@ test("the first picture's downloads are within the load budget", { skip }, async
 test("what comes in behind the first picture is not asked for before it, but at low priority", { skip }, async () => {
   const { files } = await start(), late = /simobj|simbld|streets-|vegmap-|vegcrown|vegndvi|baked\/(parking|infra|ground-classes)/;
   assert.deepEqual([...files].filter(([p, f]) => late.test(p) && !f.low && !p.endsWith(".json")).map(([p]) => p), []);
+  const sky = [...files].filter(([p]) => /^world\/(moon|stars)-/.test(p)); assert.deepEqual(sky.map(([p, f]) => [p.match(/moon|stars/)[0], f.low]).sort(), [["moon", true], ["stars", true]], "the sky asked for the Moon's face and the stars, and the picture waits for neither");
 });
 test("the first picture's files are asked for together, not one after another", { skip }, async (t) => {
   // The photograph's tiles are asked for too, but the picture does not wait for them (renderer.js loadImagery).
