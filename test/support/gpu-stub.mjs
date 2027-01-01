@@ -27,9 +27,9 @@ class Canvas {
 }
 
 /** Put the stub in this process. Returns what is counted: { modules, render, compute, uploaded (bytes), wgsl (characters), live and peak (bytes
- *  of buffers and textures not yet destroyed, and the most there were) }. */
+ *  of buffers and textures not yet destroyed, and the most there were), burst (the most submissions at one go) }. */
 export function installGpuStub($) {
-  const seen = { modules: 0, render: 0, compute: 0, uploaded: 0, wgsl: 0, live: 0, peak: 0 };
+  const seen = { modules: 0, render: 0, compute: 0, uploaded: 0, wgsl: 0, live: 0, peak: 0, burst: 0 };
   const held = (o, bytes) => { seen.live += bytes; seen.peak = Math.max(seen.peak, seen.live); o.destroy = () => { seen.live -= bytes; bytes = 0; }; return o; };
   const set = (name, value) => Object.defineProperty(globalThis, name, { value, writable: true, configurable: true });
   set("GPUTextureUsage", flags(["COPY_SRC", "COPY_DST", "TEXTURE_BINDING", "STORAGE_BINDING", "RENDER_ATTACHMENT"]));
@@ -46,7 +46,8 @@ export function installGpuStub($) {
   const pipeline = () => ({ getBindGroupLayout: () => ({}) });
   const texture = (d) => { const s = Array.isArray(d.size) ? d.size : [d.size.width, d.size.height ?? 1, d.size.depthOrArrayLayers ?? 1];
     return held({ label: d.label, format: d.format, width: s[0], height: s[1] ?? 1, depthOrArrayLayers: s[2] ?? 1, mipLevelCount: d.mipLevelCount ?? 1, dimension: d.dimension ?? "2d", usage: d.usage, createView: () => ({}) }, textureBytes(d)); };
-  const queue = { submit() {}, onSubmittedWorkDone: async () => {}, copyExternalImageToTexture(s, d, size) { const [w, h = 1] = Array.isArray(size) ? size : [size.width, size.height]; seen.uploaded += w * h * 4; },
+  let run = 0;   // what is handed over at one go, with no chance for the chip to answer between
+  const queue = { submit() { if (!run++) queueMicrotask(() => { run = 0; }); seen.burst = Math.max(seen.burst, run); }, onSubmittedWorkDone: async () => {}, copyExternalImageToTexture(s, d, size) { const [w, h = 1] = Array.isArray(size) ? size : [size.width, size.height]; seen.uploaded += w * h * 4; },
     writeBuffer(b, at, data, from = 0, n) { seen.uploaded += n === undefined ? data.byteLength : n * (data.BYTES_PER_ELEMENT ?? 1); }, writeTexture(d, data) { seen.uploaded += data.byteLength; } };
   const device = { queue, limits: { maxTextureDimension2D: 16384, maxTextureArrayLayers: 2048, maxBufferSize: 2 ** 31 }, features: new Set(), lost: new Promise(() => {}), addEventListener() {},
     createShaderModule(d) { seen.modules++; seen.wgsl += d.code.length; return { getCompilationInfo: async () => ({ messages: [] }) }; },

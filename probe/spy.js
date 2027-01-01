@@ -22,8 +22,11 @@
     }
   };
   const name = (m) => m.l + " [" + m.p.slice(0, 9).join(", ") + "]";
+  // What was handed over from a second before the first frame until five after it: when, when done, and what.
+  const first = () => { const all = [...jobs.map((j) => [j[1], j[2], name(j[3])]), ...hand.map((j) => [j.t, 0, name(j.me)])].sort((a, b) => a[0] - b[0]), k = all.findIndex((j) => /^frame/.test(j[2])), t0 = all[k]?.[0] ?? 0;
+    return all.filter((j) => j[0] > t0 - 1500 && j[0] < t0 + 5000).slice(0, 70).map((j) => `${(j[0] - t0).toFixed(0)}>${j[1] ? (j[1] - t0).toFixed(0) : "-"} ${j[2].slice(0, 70)}`); };
   const flush = (why) => { post(why, { frame1: performance.getEntriesByName("sim:frame1")[0]?.startTime, n: jobs.length, top: jobs.slice().sort((a, b) => b[0] - a[0]).slice(0, 30).map((j) => `${j[0].toFixed(0)}ms ${(j[1] / 1000).toFixed(2)}>${(j[2] / 1000).toFixed(2)} ${name(j[3])}`) }); };
   const rd = GPUAdapter.prototype.requestDevice; GPUAdapter.prototype.requestDevice = async function (d) { const dev = await rd.call(this, d);
-    dev.lost.then((i) => { post("lost", { why: i.reason + " " + i.message, lastDone: jobs.slice(-6).map((j) => `${j[0].toFixed(0)}ms >${(j[2] / 1000).toFixed(2)} ${name(j[3])}`), hand: hand.slice(0, 6).map((j) => `${(j.t / 1000).toFixed(2)} ${name(j.me)}`) }); setTimeout(() => post("done", ""), 300); }); return dev; };
-  const w = setInterval(() => { if (performance.getEntriesByName("sim:frame1").length) { clearInterval(w); setTimeout(() => { post("lived", { done: jobs.length, hand: hand.length }); post("done", ""); }, 9000); } }, 200);
+    dev.lost.then((i) => { post("lost", { first: first(), why: i.reason + " " + i.message, lastDone: jobs.slice(-6).map((j) => `${j[0].toFixed(0)}ms >${(j[2] / 1000).toFixed(2)} ${name(j[3])}`), hand: hand.slice(0, 6).map((j) => `${(j.t / 1000).toFixed(2)} ${name(j.me)}`) }); setTimeout(() => post("done", ""), 300); }); return dev; };
+  const w = setInterval(() => { if (performance.getEntriesByName("sim:frame1").length) { clearInterval(w); setTimeout(() => { post("lived", { done: jobs.length, hand: hand.length, first: first() }); post("done", ""); }, 9000); } }, 200);
 })();

@@ -75,3 +75,8 @@ test("what the first picture compiles and uploads is within the load budget", { 
   const { gpu } = await start();
   t.diagnostic(`${within("pipelines", gpu.render + gpu.compute)} pipelines, ${within("shaders", gpu.modules)} shader modules, ${within("uploadMB", gpu.uploaded / 1e6).toFixed(0)} MB uploaded`);
 });
+test("the chip never gets more than a frame at one go before the first picture", { skip }, async (t) => {
+  // With the clouds' map in one burst with the first frame, Safari lost its graphics now and then (docs/lost-graphics.md).
+  const { gpu } = await start();
+  t.diagnostic(`${gpu.burst} submissions at one go`); assert.ok(gpu.burst <= 24, `${gpu.burst} submissions at one go`);
+});
