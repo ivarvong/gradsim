@@ -962,9 +962,11 @@ export async function createHeroRenderer(canvas, opts = {}) {
       dropped() { T.opaqueView = MODS.find((m) => m.lightingTarget)?.lightingTarget ?? T.lighting.hdrView; if (late) { sceneryIn = null; for (const o of sceneryHeld.splice(0)) o.destroy(); } } }); });
     if (typeof step === "function") step(lat, lon, now);
   };
+  /** The land about the aircraft is in: no other is on its way. */
+  const landed = () => !step || (typeof step === "function" && !step.coming());
 
   const core = {
-    finish, follow: opts.country?.picture ? follow : null,
+    finish, follow: opts.country?.picture ? follow : null, landed,
     finished: () => finished,
     /** Whether the meter finds light in the world: "lit", "dark" (a black picture), or "unread" before its first reading. */
     caughtUp, pictures: () => pictures,
@@ -1162,7 +1164,7 @@ function pageSide(core, canvas, opts, inner) {
     },
     jumped() { core.cut(); prop.seconds = null; srGear = srGearT = null; srChute = 0; },
     snap() { inner.snap(); },
-    unsettled: () => [["objects", core.finished()], ["imagery", inner.imageryDone()], ["far shadow", terrain.farShadowDone()], ["skyline", surface?.shared.parts.city?.settled() ?? true], ["water", surface?.shared.parts.water?.settled() ?? true], ["targets", !inner.rebuilding()], ["exposure", inner.steady() && inner.sinceCut() >= 12]].filter(([, ok]) => !ok).map(([id]) => id),
+    unsettled: () => [["objects", core.finished()], ["land", core.landed()], ["imagery", inner.imageryDone()], ["far shadow", terrain.farShadowDone()], ["skyline", surface?.shared.parts.city?.settled() ?? true], ["water", surface?.shared.parts.water?.settled() ?? true], ["targets", !inner.rebuilding()], ["exposure", inner.steady() && inner.sinceCut() >= 12]].filter(([, ok]) => !ok).map(([id]) => id),
     settled: () => api.unsettled().length === 0,
     // Let the resize fence drain instead of filling the queue with redraws
     // at the previous resolution while a paused view settles.

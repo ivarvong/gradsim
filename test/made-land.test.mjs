@@ -5,7 +5,7 @@ import { readFile } from "node:fs/promises";
 import { COUNTRY } from "../web/files.js";
 import { buildMade, unpackCover } from "../web/lab/hero/data/made.js";
 import { squareAt, SIDE, STEP } from "../web/lab/hero/data/region.js";
-import { left } from "../web/lab/hero/follow.js";
+import { left, createFollow } from "../web/lab/hero/follow.js";
 import { moveOrigin } from "../web/lab/hero/follow.js";
 import { makeFrame, setOrigin, toW, FRAME_HPN } from "../web/lab/hero/data/frame.js";
 import { makeTileSource, INST_FLOATS, TILE_CAP } from "../web/lab/hero/veg/place.js";
@@ -103,4 +103,24 @@ test("houses stand along the roads of a town, off the road and off each other, a
   const B = at(147600 + 96, -264600 + 48, -96, -48).H, seen = new Map(Array.from({ length: B.count }, (_, k) => { const q = h(k, B); return [Math.round(q[0] + 48 * mx) + "," + Math.round(q[2] - 96 * mz), q]; }));
   let same = 0, of = 0; for (let k = 0; k < H.count; k++) { const q = h(k); if (q[0] < 60 * mx || -q[2] < 110 * mz) continue; of++; const o = [0, 1, -1].flatMap((a) => [0, 1, -1].map((b) => seen.get((Math.round(q[0]) + a) + "," + (Math.round(q[2]) + b)))).find(Boolean); if (o && Math.abs(o[3] - q[3]) < 1e-3 && o[4] === q[4]) same++; }
   assert.ok(same > 0.97 * of, `${same} of ${of}`);
+});
+
+test("other land comes in between two whole frames, and only what was never drawn before counts as new", async () => {
+  const was = globalThis.fetch; globalThis.fetch = async (u) => { try { return new Response(await fetchBytes(u)); } catch { return new Response(null, { status: 404 }); } };
+  for (const k of ["GPUBufferUsage", "GPUTextureUsage"]) globalThis[k] ??= {};
+  try {
+    const device = { createBuffer: () => ({}), createSampler: () => ({}), createShaderModule: () => ({}) }, parts = new Set(), log = [];
+    const world = { made: null, terrain: {}, fine: {}, canopy: {}, landcover: {}, water: {}, imagery: {}, manifest: { terrain: { south: 40.95, west: -73.85, north: 41.2, east: -73.6 }, airports: [] } }, frame = setOrigin(makeFrame(FRAME_HPN.lat0, FRAME_HPN.lon0));
+    let sending = true;     // a frame is still going over in pieces
+    const follow = createFollow({ world, frame, opts: { country }, base: "", MODS: [], clouds: {}, objects: {}, jobs: [], device, parts, caughtUp: async () => { log.push(["drawn", [...parts].join()]); },
+      terrain: { setRegion() { log.push(["land", sending, [...parts].join()]); }, dropPhoto() {} }, rebuilding: () => sending, eyeNow: () => [0, 0, 0], cut() {}, dropped() {}, arrived: (fresh) => log.push(["arrived", fresh]) });
+    const until = async (f) => { for (let n = 0; n < 2000 && !f(); n++) await new Promise((r) => setTimeout(r, 5)); assert.ok(f()); };
+    follow(41.1, -73.72, 0); assert.ok(!follow.coming(), "well inside the first land nothing comes, and nothing while a frame is going over");
+    sending = false; follow(41.19, -73.72, 1); assert.ok(follow.coming());
+    sending = true; await new Promise((r) => setTimeout(r, 1500)); assert.deepEqual(log, [], "it is made, and waits");
+    sending = false; await until(() => !follow.coming());
+    assert.deepEqual(log, [["land", false, "land"], ["arrived", true], ["drawn", "land"]]); assert.equal(parts.size, 0);
+    log.length = 0; follow(41.26, -73.72, 2); await until(() => !follow.coming());
+    assert.deepEqual(log.map((e) => e[1]), [false, false, "land"], "the next square is drawn with what is there already");
+  } finally { globalThis.fetch = was; }
 });

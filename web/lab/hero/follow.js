@@ -116,5 +116,5 @@ export function createFollow({ world, frame, opts, base, MODS, terrain, clouds, 
     const part = jobs.find((q) => q.name === "surface");
     if (!WITHOUT.has("surface")) await surface?.enter(part?.prepare({ world, frame, Q, wind: opts.page?.wind }), join, rest);
   }
-  return follow;
+  return Object.assign(follow, { /** Whether other land is on its way. */ coming: () => coming });
 }
