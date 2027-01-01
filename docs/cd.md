@@ -30,6 +30,7 @@ can't be undone by going back, so it is released by hand (docs/deploy.md). Route
 | replays | flights flown in WebAssembly, replayed natively to the bit; the checkride's score |
 | graphics | the real page on a software chip: graphics memory at its limits, no WebGPU error, and a cockpit by day that isn't dark |
 | browser | the built site in Chrome on GitHub's Mac (`ship_smoke.py`): every page opens and draws, at a phone's size too, and the example flight display keeps its shape; all but the Cessna at a computer's |
+| safari | the built site in Safari on GitHub's Mac (`scripts/cd/safari.py`), with a phone's sizes: each picture has to be lit, with the graphics never lost; they are also taken away once on purpose, and the light in another view, which the check must notice ([lost graphics](lost-graphics.md)) |
 
 `./check.sh` is the whole gate on one computer. A step that changes there changes in `scripts/cd/check.sh`.
 
