@@ -51,9 +51,9 @@ if which != "sim":
     print(sh("defaults", "read", "/Applications/Safari.app/Contents/Info", "CFBundleShortVersionString").stdout.strip(), sh("sw_vers").stdout.replace("\n", " "))
     allow(); got = {}
     print(sh("sysctl", "hw.memsize", "iogpu.wired_limit_mb").stdout, sh("bash", "-c", "system_profiler SPDisplaysDataType | head -20").stdout)
-    SETS = {"a": [("warm", "", {})] + [("full", "", {})] * 4, "b": [("warm", "", {})] + [("full", "", {})] * 4, "c": [("warm", "", {})] + [("phone", "", {})] * 2}
-    for name, q, sw in SETS[which[-1]]:
-        FORCE["swap"] = sw; done.pop(name, None); go(name, mac, "mode=flight&" + q + NOON, 75); sh("osascript", "-e", 'quit app "Safari"'); time.sleep(3)
+    kind = {"a": "full", "b": "full", "c": "full-cut", "d": "phone", "e": "full-before"}[which[-1]]; began = time.time(); k = 0
+    while time.time() - began < 480:
+        k += 1; name = f"{kind}-{k}"; go(name, mac, "mode=flight&" + NOON, 60); sh("osascript", "-e", 'quit app "Safari"'); time.sleep(1.5)
     print("reports", sh("bash", "-c", "ls -t ~/Library/Logs/DiagnosticReports /Library/Logs/DiagnosticReports | head -20").stdout)
     print(sh("bash", "-c", "for f in $(ls -t ~/Library/Logs/DiagnosticReports/*WebKit.GPU*.ips 2>/dev/null | head -1); do echo \"ips $f\"; python3 -c 'import json,sys; t=open(sys.argv[1]).read().split(chr(10),1)[1]; d=json.loads(t); print(\"ips\", d.get(\"exception\"), d.get(\"termination\"), d.get(\"asi\")); th=[x for x in d[\"threads\"] if x.get(\"triggered\")][0]; im=d[\"usedImages\"]; print(\"ips\", th.get(\"queue\"), [ (im[f[\"imageIndex\"]].get(\"name\"), f.get(\"symbol\")) for f in th[\"frames\"][:14]])' $f; done").stdout[-6000:])
     for q in ('process CONTAINS "WebKit.GPU" AND (eventMessage CONTAINS[c] "command buffer" OR eventMessage CONTAINS[c] "fatal" OR eventMessage CONTAINS[c] "WebGPU" OR eventMessage CONTAINS "Execution of")', 'eventMessage CONTAINS "GPURestart" OR eventMessage CONTAINS "IOGPU"'):

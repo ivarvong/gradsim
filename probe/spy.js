@@ -1,7 +1,7 @@
 // Temporary: every pass a command buffer of its own, and how long each was waited for.
 (() => {
   { const u = new URL(location.href); if (u.searchParams.has("run")) { sessionStorage.probeRun = u.searchParams.get("run"); u.searchParams.delete("run"); history.replaceState(null, "", u); } }
-  const RUN = sessionStorage.probeRun, at = () => +(performance.now() / 1000).toFixed(2), post = (k, d) => fetch("/report", { method: "POST", body: JSON.stringify({ k, at: at(), run: RUN, d }) }).catch(() => {});
+  const RUN = sessionStorage.probeRun, CUT = /cut/.test(RUN), at = () => +(performance.now() / 1000).toFixed(2), post = (k, d) => fetch("/report", { method: "POST", body: JSON.stringify({ k, at: at(), run: RUN, d }) }).catch(() => {});
   post("start", {}); const jobs = [], hand = []; let last = 0;
   const E = GPUDevice.prototype.createCommandEncoder, S = GPUQueue.prototype.submit, pipe = new WeakMap(), info = new WeakMap(), P = (o, k, f) => { const was = o.prototype[k]; if (was) o.prototype[k] = f(was); };
   for (const k of ["createRenderPipeline", "createComputePipeline"]) P(GPUDevice, k, (w) => function (d) { const r = w.call(this, d); pipe.set(r, d.label || "?"); return r; });
@@ -11,7 +11,7 @@
     const dev = this, list = []; let cur = E.call(dev, d), me = { l: "copy", p: [] };
     const cut = () => { list.push([cur.finish(), me]); cur = E.call(dev, d); };
     const enc = { label: d?.label ?? "", finish() { cut(); const r = { list }; return r; } };
-    for (const k of ["beginRenderPass", "beginComputePass"]) enc[k] = (x) => { if (me.used) cut(); me = { l: x?.label ?? "", p: [], used: true }; const p = cur[k](x); info.set(p, me); return p; };
+    for (const k of ["beginRenderPass", "beginComputePass"]) enc[k] = (x) => { if (me.used && CUT) cut(); me = CUT || !me.used ? { l: x?.label ?? d?.label ?? "", p: [], used: true } : me; const p = cur[k](x); info.set(p, me); return p; };
     for (const k of ["copyBufferToBuffer", "copyBufferToTexture", "copyTextureToBuffer", "copyTextureToTexture", "clearBuffer", "resolveQuerySet", "pushDebugGroup", "popDebugGroup", "insertDebugMarker"]) enc[k] = (...a) => cur[k](...a);
     return enc;
   };
@@ -21,9 +21,9 @@
       this.onSubmittedWorkDone().then(() => { const n = performance.now(); jobs.push([n - Math.max(last, t), t, n, me]); last = n; hand.splice(hand.indexOf(j), 1); });
     }
   };
-  const name = (m) => m.l + " [" + m.p.slice(0, 3).join(", ") + "]";
+  const name = (m) => m.l + " [" + m.p.slice(0, 9).join(", ") + "]";
   const flush = (why) => { post(why, { frame1: performance.getEntriesByName("sim:frame1")[0]?.startTime, n: jobs.length, top: jobs.slice().sort((a, b) => b[0] - a[0]).slice(0, 30).map((j) => `${j[0].toFixed(0)}ms ${(j[1] / 1000).toFixed(2)}>${(j[2] / 1000).toFixed(2)} ${name(j[3])}`) }); };
   const rd = GPUAdapter.prototype.requestDevice; GPUAdapter.prototype.requestDevice = async function (d) { const dev = await rd.call(this, d);
-    dev.lost.then((i) => { post("lost", { why: i.reason + " " + i.message, lastDone: jobs.slice(-6).map((j) => `${j[0].toFixed(0)}ms >${(j[2] / 1000).toFixed(2)} ${name(j[3])}`), hand: hand.slice(0, 6).map((j) => `${(j.t / 1000).toFixed(2)} ${name(j.me)}`) }); flush("jobs"); setTimeout(() => post("done", ""), 500); }); return dev; };
-  const w = setInterval(() => { if (performance.getEntriesByName("sim:ready").length) { clearInterval(w); setTimeout(() => { flush("jobs"); post("done", ""); }, 1500); } }, 200);
+    dev.lost.then((i) => { post("lost", { why: i.reason + " " + i.message, lastDone: jobs.slice(-6).map((j) => `${j[0].toFixed(0)}ms >${(j[2] / 1000).toFixed(2)} ${name(j[3])}`), hand: hand.slice(0, 6).map((j) => `${(j.t / 1000).toFixed(2)} ${name(j.me)}`) }); setTimeout(() => post("done", ""), 300); }); return dev; };
+  const w = setInterval(() => { if (performance.getEntriesByName("sim:frame1").length) { clearInterval(w); setTimeout(() => { post("lived", { done: jobs.length, hand: hand.length }); post("done", ""); }, 9000); } }, 200);
 })();
