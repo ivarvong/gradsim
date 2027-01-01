@@ -806,10 +806,10 @@ struct VOut {
     // wide some metres apart, thicker and thinner by the hollow, finer than the satellite's pixel (22 by 39 m) and as dark together as it has them.
     let wild = select(0.0, can.b * (1.0 - road) * (1.0 - inWater) * (1.0 - fol) * smoothstep(0.02, 0.06, luma(base)) * (1.0 - smoothstep(0.34, 0.5, luma(base))), T.wfield2.y < -0.5);
     if (wild > 0.02) {
-      let thick = sat(0.5 + 1.6 * (fbm(xz / 31.0 + 3.1) - 0.47) + 0.9 * (vnoise(xz / 9.0 + 8.7) - 0.5)); let fine = 1.0 - smoothstep(1.0, 3.2, fpMax);
-      let bush = smoothstep(0.52, 0.72, vnoise(xz / 1.9 + 41.0)) * 0.65 + smoothstep(0.60, 0.80, vnoise(xz / 3.7 + 17.0)) * 0.5;
+      let thick = sat(0.5 + 1.6 * (fbm(xz / 31.0 + 3.1) - 0.47) + 0.9 * (vnoise(xz / 9.0 + 8.7) - 0.5)); let fine = 1.0 - smoothstep(1.6, 5.0, fpMin);
+      let bush = smoothstep(0.52, 0.72, vnoise(xz / 1.9 + 41.0)) * 0.8 + smoothstep(0.60, 0.80, vnoise(xz / 3.7 + 17.0)) * 0.7;
       let shade = mix(0.30, min(bush, 1.0), fine) * thick; let far2 = 1.0 - smoothstep(14.0, 45.0, fpMax);
-      base *= exp2(-1.15 * wild * far2 * (shade - 0.15)); base = mix(base, luma(base) * vec3f(0.96, 1.03, 0.74), 0.35 * wild * far2 * shade);
+      base *= exp2(-2.2 * wild * far2 * (shade - 0.15)); base = mix(base, luma(base) * vec3f(0.96, 1.03, 0.74), 0.35 * wild * far2 * shade);
     }
     base = mix(base, vec3f(0.86, 0.87, 0.90), T.seas.w * (1.0 - inWater) * smoothstep(0.35, 0.6, fbm(xz / 7.0) + T.seas.w - 0.5));
     // Detail takes over from the photograph: a modulation about the local colour, so the two agree in the mean.
