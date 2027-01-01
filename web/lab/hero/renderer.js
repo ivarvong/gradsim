@@ -84,7 +84,7 @@
 // coordinates into W, and every direction through north-east-down at that point, so the two agree at any distance.
 import { c172State } from "../../aircraft/c172-state.js";
 import { createControlGlass } from "./control-glass.js";
-import { initGPU, tex, makeMipper, makeProfiler, m4, v3, compileBehind } from "./gpu.js";
+import { initGPU, tex, makeMipper, makeProfiler, m4, v3, compileBehind, passAgain, passByPipeline } from "./gpu.js";
 import { FRAME_FLOATS } from "./shaders/common.js";
 import { FIT, FIT_NAME, IS_SMALLER, WITHOUT, AGAIN_KEY } from "./fit.js";
 import { createAtmosphere } from "./atmosphere.js";
@@ -692,6 +692,9 @@ export async function createHeroRenderer(canvas, opts = {}) {
     const pieces = S.frame < WARM || S.frame - arrivedAt < WARM;
     const warm = opts.page && late && gpu0.flight && (S.frame === 0 || S.frame === arrivedAt) ? [] : null;
     const piece = () => { if (!pieces) return; if (warm) warm.push(enc.finish()); else device.queue.submit([enc.finish()]); enc = device.createCommandEncoder({ label: "frame" }); };
+    // In a frame that isn't shown every pipeline draws in a job of its own: the first use of one costs the chip, and the land, the airport and the
+    // airplane together held it for over two seconds.
+    const begin = (d) => (warm ? passByPipeline((first) => enc.beginRenderPass(first ? d : passAgain(d)), piece) : enc.beginRenderPass(d));
     // A split frame (splitNext below): the same picture, each drawer in a pass of its own so that each has its own time.
     const split = SPLIT || (splitNow && !SKIP.has("shadow"));
     splitNow = false;
@@ -715,7 +718,7 @@ export async function createHeroRenderer(canvas, opts = {}) {
         MODS.forEach((m, i) => sub("m" + i, false, (p) => m.drawShadow?.(p, k, cascades[k], st)));
         continue;
       }
-      const pass = enc.beginRenderPass({ colorAttachments: [], depthStencilAttachment: { view: shadowViews[k], depthLoadOp: "clear", depthStoreOp: "store", depthClearValue: 0 }, timestampWrites: prof.writes("shadow" + k) });
+      const pass = begin({ colorAttachments: [], depthStencilAttachment: { view: shadowViews[k], depthLoadOp: "clear", depthStoreOp: "store", depthClearValue: 0 }, timestampWrites: prof.writes("shadow" + k) });
       if (!SKIP.has("shadow") && !emptied) {
         if (!SKIP.has("terrain")) terrain.drawShadow(pass, k, cascades[k]);
         // The last cascade (to 9 km) holds terrain only: a tree's or a house's shadow is under a texel there, and
@@ -745,20 +748,20 @@ export async function createHeroRenderer(canvas, opts = {}) {
     }
     {
       // The aircraft's own layer, every frame (lighting.js aircraftShadow: contact-hardening from the sun's disc).
-      const pass = enc.beginRenderPass({ colorAttachments: [], timestampWrites: prof.writes("aircraft-shadow"), depthStencilAttachment: { view: shadowViews[AC_LAYER], depthLoadOp: "clear", depthStoreOp: "store", depthClearValue: 0 } });
+      const pass = begin({ colorAttachments: [], timestampWrites: prof.writes("aircraft-shadow"), depthStencilAttachment: { view: shadowViews[AC_LAYER], depthLoadOp: "clear", depthStoreOp: "store", depthClearValue: 0 } });
       if (ac && !SKIP.has("shadow")) aircraft.drawShadow(pass, AC_FRAME);
-      pass.end();
+      pass.end(); if (warm) piece();
     }
-    if (split || warm) {
+    if (split) {
       // Same order as below, one pass per drawer; later passes load what the earlier ones wrote.
       const load = (a) => ({ colorAttachments: a.colorAttachments.map((c) => ({ ...c, loadOp: "load" })), depthStencilAttachment: { ...a.depthStencilAttachment, depthLoadOp: "load" } });
       const planes = st.planes.map((p) => [p[0], p[1], p[2], p[3] - (p[0] * st.eye[0] + p[1] * st.eye[1] + p[2] * st.eye[2])]);
       const mods = MODS.map((m, i) => ["m" + i, (p) => m.drawGBuffer?.(p, st), occluder(m)]);
       const subs = [["aircraft", (p) => { if (ac) aircraft.draw(p, v.mode); }], ...mods.filter((x) => x[2]), ["terrain", (p) => { if (!SKIP.has("terrain")) terrain.draw(p); }],
         ["scenery", (p) => { if (!SKIP.has("scenery")) scenery.draw(p, st.eye, planes); }], ...mods.filter((x) => !x[2])];
-      subs.forEach(([name, draw], i) => { const a = gbufAttach(g); const p = enc.beginRenderPass({ ...(i ? load(a) : a), timestampWrites: prof.writes("gb:" + name) }); draw(p); p.end(); if (warm) piece(); });
+      subs.forEach(([name, draw], i) => { const a = gbufAttach(g); const p = enc.beginRenderPass({ ...(i ? load(a) : a), timestampWrites: prof.writes("gb:" + name) }); draw(p); p.end(); });
     } else {
-      const pass = enc.beginRenderPass({ ...gbufAttach(g), timestampWrites: prof.writes("gbuffer") });
+      const pass = begin({ ...gbufAttach(g), timestampWrites: prof.writes("gbuffer") });
       // Planes are camera-relative: hand the scenery a camera at the origin's equivalent by shifting the test.
       // Front to back: the aircraft first, so the depth test rejects the world behind it before its fragment shaders run
       // (in the cockpit the panel and cabin cover most of the screen; tools/budget.py measured the order).
@@ -787,7 +790,7 @@ export async function createHeroRenderer(canvas, opts = {}) {
     // After the lighting pass, before the forward pass: a module's own passes over the lit HDR (water, local lights).
     for (const m of MODS) m.encodeAfterLighting?.(enc, st, prof);
     {
-      const pass = enc.beginRenderPass({ colorAttachments: [{ view: lighting.hdrView, loadOp: "load", storeOp: "store" }], depthStencilAttachment: { view: g.depthView, depthReadOnly: true }, timestampWrites: prof.writes("forward") });
+      const pass = begin({ colorAttachments: [{ view: lighting.hdrView, loadOp: "load", storeOp: "store" }], depthStencilAttachment: { view: g.depthView, depthReadOnly: true }, timestampWrites: prof.writes("forward") });
       stars?.draw(pass);
       if (!SKIP.has("lights") && !SKIP.has("light sprites")) lights.draw(pass);
       if (ac) aircraft.drawForward(pass, v.mode);

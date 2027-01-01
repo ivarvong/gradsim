@@ -2127,8 +2127,10 @@ async function boardPrograms() {
 /** The heading a program aboard says it holds, magnetic degrees, or null. */
 function headingBug() { const v = programs?.host.bus("heading_bug") ?? NaN; return Number.isFinite(v) ? v / DEG - (panelCfg.variationEast ?? 0) : null; }
 const drawModules = () => Promise.all([import("./lab/hero/renderer.js"), import("./lab/hero/world/index.js"), params.get("veg") !== "0" ? import("./lab/hero/veg/index.js") : null]);
-/** Let a frame be drawn, then go on. A hidden tab draws none: go on anyway. */
-const nextFrame = () => new Promise((done) => { const t = setTimeout(done, 100); requestAnimationFrame(() => setTimeout(() => { clearTimeout(t); done(); }, 0)); });
+/** Let a frame be drawn, then go on. A hidden tab draws none: go on anyway. True if one was. */
+const nextFrame = () => new Promise((done) => { const t = setTimeout(done, 100, false); requestAnimationFrame(() => setTimeout(() => { clearTimeout(t); done(true); }, 0)); });
+/** Wait for the first picture: it comes after the clouds' map and a frame that isn't shown (lab/hero/renderer.js). Where no frames are drawn at all, go on after 2 s. */
+async function firstPicture() { for (let none = 0; none < 20 && renderer.drew?.() === false;) { ensureFrame(); none = (await nextFrame()) ? 0 : none + 1; } }
 
 export async function bootFlight(scene, catalog = null) {
   runtime = flightRuntime(scene.vehicle, scene.installation);
@@ -2379,7 +2381,7 @@ export async function bootFlight(scene, catalog = null) {
       const s = core.snapshot();
       arriving = true; waiting = !!navigator.webdriver || (!(s.contacts > 0) && s.agl < LOW);
       last = performance.now();
-      do { ensureFrame(); await nextFrame(); } while (renderer.drew?.() === false);   // the first frame itself waits for the clouds' map
+      ensureFrame(); await nextFrame(); await firstPicture();
       await nextFrame();   // the flight's first tick, before anything else is asked for
       if (!atOnce) await boardPrograms();
       // While nothing is flown (the briefing, a pause) a part may take its time; in flight its work is cut so that a frame keeps its rate.

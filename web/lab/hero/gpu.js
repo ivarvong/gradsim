@@ -92,6 +92,24 @@ export function createFlight(device) {
   return flight;
 }
 
+/** The pass `d` describes, begun again after a break: what was drawn stays. */
+export const passAgain = (d) => ({ ...d, timestampWrites: undefined, colorAttachments: d.colorAttachments.map((c) => c && { ...c, loadOp: "load" }),
+  ...(d.depthStencilAttachment && { depthStencilAttachment: d.depthStencilAttachment.depthReadOnly ? d.depthStencilAttachment : { ...d.depthStencilAttachment, depthLoadOp: "load" } }) });
+/**
+ * A render pass that is broken off before each new pipeline, so that each draws in a job of its own. `enter(first)` begins the pass, `cut()` ends
+ * the job. To its drawers it is one pass: what they had set is set again. Every attachment has to be stored.
+ */
+export function passByPipeline(enter, cut) {
+  const kept = new Map(); let pass = enter(true), drawn = false;
+  return new Proxy({}, { get: (_, k) => (...a) => {
+    if (k === "setPipeline" && drawn) { pass.end(); cut(); pass = enter(false); drawn = false; for (const [f, b] of kept.values()) pass[f](...b); }
+    if (k === "executeBundles") kept.clear();
+    else if (k.startsWith("set") && k !== "setPipeline") kept.set(k === "setBindGroup" || k === "setVertexBuffer" ? k + a[0] : k, [k, a]);
+    if (k.startsWith("draw") || k === "executeBundles") drawn = true;
+    return pass[k](...a);
+  } });
+}
+
 /**
  * Whether the work the page submits is done. A browser may throw a command buffer away without an error: WebKit calls the
  * device lost for most failures, but not when the driver discarded the work because the chip was reset or because the app was in
