@@ -236,7 +236,7 @@ export const WGSL = {};
 /** opts: { vegB (VegU buffer), vegmap (loadVegMap result with ndvi), world, groundAt } */
 export async function createGrass(ctx, { vegB, vegmap }) {
   const { gpu, frameBuffer, GB, world, groundAt, terrain, Q } = ctx, { device } = gpu;
-  if (Q.get("grass") === "0" || !vegmap?.ndvi) return null;
+  if (Q.get("grass") === "0" || !(vegmap?.ndvi || world.made)) return null;
   WGSL.grass = grassWGSL();
   const mod = await shader(gpu, "veg grass", WGSL.grass);
   const hT = device.createTexture({ label: "grass height", format: "r32float", size: [WIN, WIN], usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.STORAGE_BINDING });
@@ -293,10 +293,22 @@ export async function createGrass(ctx, { vegB, vegmap }) {
     return ((at(0, 0) * (1 - u) + at(0, 1) * u) * (1 - v) + (at(1, 0) * (1 - u) + at(1, 1) * u) * v) / 255;
   };
   const ALL = Q.get("grassAll") === "1", MOWN = (Q.get("grassMown") ?? "0.75,0.04,50,0.6,0.4,1,0.15").split(",").map(Number);   // normal lean to up, blade width (x spacing), reach (m), tip width share, soft edge share, arch, dryness scale
-  const cover = coverWindow(WIN, fillCover);
+  let cover = coverWindow(WIN, fillCover);
   let centre = null;
   const stats = { rebuilds: 0, rebuildMs: 0, drawn: false };
+  /** Away from a photograph the land cover says where grass grows (data/made.js): all but on a runway, and not under the trees. */
+  const SWARD = { 71: [0.95, 0.35], 81: [0.95, 0.3], 82: [0.45, 0.6], 52: [0.5, 0.6], 22: [0.7, 0.15], 31: [0.03, 0.9], 95: [0.8, 0.5], 90: [0.6, 0.4], 41: [0.25, 0.3] };
+  function fillMade(D, x0, z0, side) {
+    const near = world.made.strips.filter(([ax, az, ux, uz, L, half]) => { const r = side * TEXEL, x = x0 + r / 2 - ax, z = z0 + r / 2 - az, s = Math.min(L, Math.max(0, x * ux + z * uz)); return Math.hypot(x - s * ux, z - s * uz) < r + half; });
+    for (let i = 0; i < side; i++) for (let j = 0; j < side; j++) {
+      const x = x0 + j * TEXEL, z = z0 + i * TEXEL, k = i * side + j, lc = lcAt(x, z), [dens, dry] = SWARD[lc] ?? [0, 0];
+      const bare = near.some(([ax, az, ux, uz, L, half]) => { const u = x - ax, v = z - az, s = u * ux + v * uz; return s > -60 && s < L + 60 && Math.abs(u * uz - v * ux) < half + 4; });
+      D[4 * k] = bare ? 0 : Math.round(dens * (1 - 0.9 * Math.min(1, coverAt(x, z))) * 255); D[4 * k + 1] = Math.round(dry * 255); D[4 * k + 2] = lc === 71 || lc === 81 || lc === 52 || lc === 95 ? 255 : lc === 82 ? 115 : 0; D[4 * k + 3] = 255;
+    }
+  }
   function fillCover(D, x0, z0, side) {
+    if (world.made) return fillMade(D, x0, z0, side);
+    if (!vegmap) { D.fill(0); return; }      // (the flight began elsewhere, and the photograph's own map was not read)
     for (let i = 0; i < side; i++) for (let j = 0; j < side; j++) {
       const x = x0 + j * TEXEL, z = z0 + i * TEXEL, k = i * side + j;
       const ndvi = bil(vegmap.ndvi, 0, 1, x, z) * 1.2 - 0.2, crown = bil(vegmap.data, vegmap.crown, vegmap.channels, x, z);
@@ -323,6 +335,8 @@ export async function createGrass(ctx, { vegB, vegmap }) {
   const LVd = new Float32Array(4 * LEVELS);
   return {
     stats,
+    /** The region is another one: what grows about the eye is looked up again. */
+    setRegion() { cover = coverWindow(WIN, fillCover); centre = null; first = true; },
     update(eye) {
       const agl = eye[1] - groundAt(eye[0], eye[2]);
       // Start warming during descent before the blades become visible.

@@ -31,6 +31,16 @@ export function makeFrame(lat0, lon0) {
     toW: (lat, lon, h = 0) => [(lon - lon0) * mEast, h, -(lat - lat0) * mNorth],
     toGeo: (x, z) => [lat0 - z / mNorth, lon0 + x / mEast] };
 }
+/**
+ * The world's origin goes to (lat0, lon0): `frame`, which the modules share, becomes that place's. What is drawn lies on a flat chart that is true at its
+ * origin: two degrees of latitude away a mile east is two per cent too long on it, and a runway points half a degree wrong. Answers how a place in the old
+ * W is written in the new one: x' = x * kx + dx, z' = z * kz + dz.
+ */
+export function moveOrigin(frame, lat0, lon0) {
+  const was = { ...frame }; Object.assign(frame, setOrigin(makeFrame(lat0, lon0)));
+  const kx = frame.mEast / was.mEast, kz = frame.mNorth / was.mNorth, dx = (was.lon0 - lon0) * frame.mEast, dz = -(was.lat0 - lat0) * frame.mNorth;
+  return { kx, kz, dx, dz, x: (v) => v * kx + dx, z: (v) => v * kz + dz, /** A map's place, [x0, z0, 1 / width, 1 / depth]. */ rect: (r) => [r[0] * kx + dx, r[1] * kz + dz, r[2] / kx, r[3] / kz] };
+}
 export const FRAME_HPN = setOrigin(makeFrame(LAT0, LON0));
 /** (lat, lon in degrees, h metres above the ellipsoid) -> [x, y, z] in W. */
 export const toW = (lat, lon, h = 0) => [(lon - LON0) * M_EAST, h, -(lat - LAT0) * M_NORTH];

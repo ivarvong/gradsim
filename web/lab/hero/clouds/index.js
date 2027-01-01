@@ -1403,11 +1403,12 @@ export async function createClouds(gpu, frameBuffer, atmo, { depthView, hdrView 
   if (depthView) resize({ depthView, hdrView, width, height });
 
   const RAD = Math.PI / 180;
+  const slid = [0, 0];     // how far W's origin has gone since the start (slide)
   function update({ eye, seaY, time, sun, tanY = 0.364, under = 0 }, prof) {
     const alt = eye[1] - seaY;
     // Wind: meteorological "from" direction, degrees true; W is x east, z south.
     const to = (state.wind[0] + 180) * RAD, wdir = [Math.sin(to), -Math.cos(to)];
-    const adv = [wdir[0] * state.wind[1] * time + state.offset[0], wdir[1] * state.wind[1] * time + state.offset[1]];
+    const adv = [wdir[0] * state.wind[1] * time + state.offset[0] + slid[0], wdir[1] * state.wind[1] * time + state.offset[1] + slid[1]];
     const shell = shellThickness(state);
     if (conv) thermalsFor([eye[0] - adv[0], eye[2] - adv[1]], time);
     wx.update([eye[0] - adv[0], eye[2] - adv[1]], alt, state, shell, prof);
@@ -1562,6 +1563,8 @@ export async function createClouds(gpu, frameBuffer, atmo, { depthView, hdrView 
     /** The HDR target to composite into, when it did not exist yet at creation. */
     setTarget(view) { hdrView = view; },
     resetHistory() { histValid = false; cut = true; },
+    /** W's origin moved (data/frame.js moveOrigin): the eye is (x, z) metres from where it was written, and the clouds about it are the same ones. */
+    slide(x, z) { slid[0] += x; slid[1] += z; lastAdv[0] += x; lastAdv[1] += z; },
     shadow: { view: shadowView, buffer: csBuf, extents: SHADOW_EXTENT },
     cover: () => Math.min(1, state.cover * 0.8 + state.deck),
     noiseMeans: noise.means, noiseStats: noise.stats,

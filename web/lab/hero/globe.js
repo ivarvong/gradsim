@@ -241,7 +241,7 @@ fn farSurface(xz: vec2f, gx: vec2f, gy: vec2f, hgt: f32) -> FarS {
   var c = vec4f(0.0); var sl = vec2f(0.0); var home = 1.0;
   if (wi < 1.0) {
     let kinds = u32(T.gMoveP.w + 0.5); var hm = 1.0;
-    if (kinds > 0u) { hm = 1.0 - smoothstep(T.gMoveQ.y, T.gMoveQ.z, length(xz)); }
+    if (kinds > 0u) { hm = 1.0 - smoothstep(T.gMoveQ.y, T.gMoveQ.z, length(xz - T.gIn.xy - 0.5 * vec2f(1.0 / T.gIn.z, -1.0 / T.gIn.w))); }   // (from the region's own tier: W's origin moves)
     c = farTier(xz, T.gOut, i32(T.gMoveP.y), gx, gy, &sl);
     if ((kinds & 1u) == 0u) { c = vec4f(c.rgb * T.gGain.rgb, c.a); } else { home = hm; }
     if (T.gMoveP.x > 0.0) {
@@ -295,8 +295,8 @@ fn farSurface(xz: vec2f, gx: vec2f, gy: vec2f, hgt: f32) -> FarS {
 export async function createFarField(gpu, mipper, far, frame, { travel = false, near: country = null } = {}) {
   const { device } = gpu;
   // W rectangle of a lat-lon box as [west x, south z, 1/width, 1/height] (the world's frame: README "World interface").
-  const { lat0, lon0, mNorth, mEast } = frame;
-  const tierW = (b) => [(b.west - lon0) * mEast, -(b.south - lat0) * mNorth, 1 / ((b.east - b.west) * mEast), 1 / ((b.north - b.south) * mNorth)];
+  const { lat0, lon0, mNorth } = frame;      // where the page began; the origin itself can move (rebase)
+  const tierW = (b) => [(b.west - frame.lon0) * frame.mEast, -(b.south - frame.lat0) * frame.mNorth, 1 / ((b.east - b.west) * frame.mEast), 1 / ((b.north - b.south) * frame.mNorth)];
   const { inner, outer } = far.tiers, F = travel ? FIT.farTravel : { heights: FIT.far, slopes: FIT.far, colour: FIT.far }, S = inner.size / F.heights, SS = inner.size / F.slopes, C = { width: inner.colour.width / F.colour, height: inner.colour.height / F.colour };
   const f16 = (src) => { const o = new Float16Array(src.length); o.set(src); return o; };
   const arr = (label, format, w, h, layers, bpp) => {
@@ -320,10 +320,9 @@ export async function createFarField(gpu, mipper, far, frame, { travel = false, 
   const gain = al.ratio_rgb.map((v, k) => v * (fg[k] ?? 1));
   const strength = Q.has("fds") ? Number(Q.get("fds")) : DETAIL_STRENGTH;
   const texel = (t) => ((t.box.north - t.box.south) * mNorth / S);
-  const RADN = mNorth * 180 / Math.PI, RADE = mEast * 180 / Math.PI;
   const uniforms = [
     tierW(inner.box), tierW(outer.box),
-    [lat0 * Math.PI / 180, RADN, RADE, GEO_BLEND[0]],
+    [lat0 * Math.PI / 180, frame.mNorth * 180 / Math.PI, frame.mEast * 180 / Math.PI, GEO_BLEND[0]],
     [...gain, D.mpp * D.size],
     [texel(inner), texel(outer), GEO_BLEND[1], strength],
     ...farSeason(seasonDayOf(Q), far.month ?? 10),
@@ -399,8 +398,16 @@ export async function createFarField(gpu, mipper, far, frame, { travel = false, 
     return changed;
   };
   const texelOf = (b) => (b.north - b.south) * mNorth / S;
+  /** The world's origin moved (data/frame.js moveOrigin): every box is where it was on the globe. */
+  function rebase() {
+    uniforms[0] = tierW(inner.box); uniforms[1] = tierW(cur.box); uniforms[8] = tierW((next ?? cur).box);
+    uniforms[2].splice(0, 3, frame.lat0 * Math.PI / 180, frame.mNorth * 180 / Math.PI, frame.mEast * 180 / Math.PI);
+    const S2 = near2, over1 = over && S2.a && S2.b;
+    if (S2.a) uniforms[11] = tierW((over1 ? S2.b : S2.a).box);
+    if (S2.b) uniforms[12] = tierW((over1 ? S2.a : S2.b).box);
+  }
   const wrapS = device.createSampler({ minFilter: "linear", magFilter: "linear", mipmapFilter: "linear", maxAnisotropy: 16, addressModeU: "repeat", addressModeV: "repeat" });
-  return { heights, slopes, colour, detail, wrapS, uniforms, boxes: { inner: inner.box, outer: outer.box }, travels: travel,
+  return { heights, slopes, colour, detail, wrapS, uniforms, boxes: { inner: inner.box, outer: outer.box }, travels: travel, rebase,
     update: travel || country ? (lat, lon, reach) => { const a = travel ? update(lat, lon, reach) : false, b = country ? nearUpdate(lat, lon) : false; return a || b; } : null,
     /** The box about the aircraft that is in the picture ({ south, west, north, east }), or null; whether another is on its way. */
     near: () => (near2.b ?? near2.a)?.box ?? null, nearComing: () => near2.asking || !!near2.writing || !!near2.b,

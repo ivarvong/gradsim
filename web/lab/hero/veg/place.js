@@ -43,8 +43,10 @@ export function makeSite({ world, biome, groundAt }) {
   // are not among the forms here; what stands for them keeps its leaves as late as they do, which the woods' maples and birches do not.
   const canopy = world.city ? { ...B.canopy, yard: { "red-oak": 0.42, "white-oak": 0.26, "beech": 0.12, "tulip": 0.10, "sugar-maple": 0.06, "dogwood": 0.04 } } : B.canopy;
   const mixes = Object.fromEntries(Object.entries(canopy).map(([k, mix]) => [k, Object.entries(mix).map(([id, w]) => [SPECIES_INDEX[id], w])]));
+  /** Metres for the noise that stands of one kind come from: a made grid's are counted from the equator and Greenwich, and stay where they are when the grid or W's origin moves. */
+  const G = (x, z) => { const C = world.canopy; return C?.i0 === undefined ? [x, z] : [((x - C.x0) / C.dx + C.j0) * 24, ((z - C.z0) / C.dz + C.i0) * 30.9]; };
   return {
-    lcAt, tpiAt,
+    lcAt, tpiAt, G,
     /** Site class of a point: conifer stands come from the caller's evergreen evidence. */
     classOf(x, z) {
       const lc = lcAt(x, z), tpi = tpiAt(x, z);
@@ -54,8 +56,8 @@ export function makeSite({ world, biome, groundAt }) {
     },
     /** A species for a canopy tree at (x, z): the class's mix, each species' share swelling and shrinking in stands. */
     speciesAt(x, z, klass, r) {
-      const mix = mixes[klass] ?? mixes.upland; let total = 0; const w = [];
-      for (const [s, base] of mix) { const n = noise2(x / 330, z / 330, s + 1) * 0.6 + noise2(x / 90, z / 90, s + 31) * 0.4; const v = base * Math.exp((n - 0.5) * 9.0); w.push(v); total += v; }   // 9: one or two species dominate a stand (5 was salt and pepper at chase distance)
+      const mix = mixes[klass] ?? mixes.upland; let total = 0; const w = [], [gx, gz] = G(x, z);
+      for (const [s, base] of mix) { const n = noise2(gx / 330, gz / 330, s + 1) * 0.6 + noise2(gx / 90, gz / 90, s + 31) * 0.4; const v = base * Math.exp((n - 0.5) * 9.0); w.push(v); total += v; }   // 9: one or two species dominate a stand (5 was salt and pepper at chase distance)
       let t = r * total;
       for (let k = 0; k < mix.length; k++) { t -= w[k]; if (t <= 0) return mix[k][0]; }
       return mix[mix.length - 1][0];
@@ -140,8 +142,10 @@ const tileCells = (C) => (C.i0 === undefined ? TILE_CELLS : TILE_CELLS / 2);
  * Deterministic per cell, so a tile regenerates identically. `tile(ti, tj, out, offset)` writes up to TILE_CAP
  * instances for the tile of TILE_CELLS x TILE_CELLS canopy cells and returns how many.
  */
-export function makeTileSource(forms, { world, biome, groundAt, skipBox = null, vegmap = null }) {
+export function makeTileSource(forms, { world, biome, groundAt, skipBox: box = null, vegmap: map = null }) {
   const C = world.canopy, W = world.water, site = makeSite({ world, biome, groundAt });
+  // The photograph's crowns and the measured trees' box are the baked region's; a made one has neither. Looked up as a tile is planted.
+  let vegmap = map, skipBox = box;
   if (!C) return null;
   const TC = () => tileCells(C);
   const everP = C.calibration?.evergreen_by_share_level ?? [0.42, 0.15, 0.06, 0.02];
@@ -162,6 +166,7 @@ export function makeTileSource(forms, { world, biome, groundAt, skipBox = null, 
     tileOf: (x, z) => [Math.floor(((z - C.z0) / C.dz + 0.5) / TC()), Math.floor(((x - C.x0) / C.dx + 0.5) / TC())],
     centre: (ti, tj) => [C.x0 + ((tj + 0.5) * TC() - 0.5) * C.dx, C.z0 + ((ti + 0.5) * TC() - 0.5) * C.dz],
     tile(ti, tj, out, offset) {
+      vegmap = world.made ? null : map; skipBox = world.made ? null : box;
       let n = 0; const T = TC(), RB = world.terrain ? regionBounds(world) : null;
       for (let i = ti * T; i < (ti + 1) * T && i < C.rows; i++) for (let j = tj * T; j < (tj + 1) * T && j < C.cols; j++) {
         if (i < 0 || j < 0) continue;
@@ -195,11 +200,11 @@ export function makeTileSource(forms, { world, biome, groundAt, skipBox = null, 
           const R = crownRadiusOf(H) * (open ? 1.25 : 1) * (lead ? 0.95 + 0.6 * r5 : 0.70 + 0.65 * r5 * r5);
           let form = formOf(forms, species, H, open ? H : 0, r3);
           if (form < 0) form = 0;
-          const late = (noise2(x / 420, z / 420, 77) - 0.5) * 14 + (noise2(x / 60, z / 60, 78) - 0.5) * 8 + (r5 - 0.5) * 7 + (klass === "wet" ? -5 : 0);
+          const [gx, gz] = site.G(x, z), late = (noise2(gx / 420, gz / 420, 77) - 0.5) * 14 + (noise2(gx / 60, gz / 60, 78) - 0.5) * 8 + (r5 - 0.5) * 7 + (klass === "wet" ? -5 : 0);
           const o = (offset + n) * INST_FLOATS;
           out[o] = x; out[o + 1] = groundAt(x, z) - 0.15; out[o + 2] = z; out[o + 3] = H;
           out[o + 4] = R; out[o + 5] = r1 * 6.2831853; out[o + 6] = r2; out[o + 7] = form;
-          out[o + 8] = 0.9 + 0.3 * noise2(x / 60, z / 60, 5) + (ever ? 0.1 : 0); out[o + 9] = Math.pow(r4, 1.7); out[o + 10] = late; out[o + 11] = open ? 0.8 : 0.3;
+          out[o + 8] = 0.9 + 0.3 * noise2(gx / 60, gz / 60, 5) + (ever ? 0.1 : 0); out[o + 9] = Math.pow(r4, 1.7); out[o + 10] = late; out[o + 11] = open ? 0.8 : 0.3;
           n++;
         }
       }

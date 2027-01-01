@@ -1209,18 +1209,19 @@ export async function createTerrain(gpu, frameBuffer, shadowFrameBuffers, world,
   let farTile2 = 0;
 
   const slide = await createSlide(gpu);
-  const moved = [];      // whoever holds a bind group of the height textures (onRegion)
+  const holders = [];      // whoever holds a bind group of the height textures (onRegion)
   /**
    * The region is another one: `world`'s terrain, fine, canopy and imagery already hold it (renderer.js), `maps` are its terrain-maps.js. The far shadow goes
-   * on from what is known of the ground both have, and is marched again behind it.
+   * on from what is known of the ground both have, and is marched again behind it. `moved`: the world's origin has moved with it (data/frame.js moveOrigin).
    */
-  function setRegion(maps) {
-    const was = [farMap.slice(), farMap2.slice()];
+  function setRegion(maps, moved = null) {
+    const was = [farMap, farMap2].map((m) => (moved ? moved.rect(m) : m.slice()));
+    if (moved) { far.rebase(); far.uniforms.forEach((u, k) => set(U.clip + 12 + k, u)); }
     if (upload(maps)) rebind();
-    place(); setTreeBox(objects.trees?.bounds);
+    place(); setTreeBox(world.made ? null : objects.trees?.bounds);
     slide(farShadowT, was[0], farMap); slide(farShadow2T, was[1], farMap2);
     farTile = farTile2 = 0; kept = true;
-    for (const f of moved) f(was[0]);
+    for (const f of holders) f(was[0]);
   }
   /** Let go of the photograph and the material map, the parked cars' lots and the water's bed: they are of the place left behind. */
   function dropPhoto() {
@@ -1235,7 +1236,7 @@ export async function createTerrain(gpu, frameBuffer, shadowFrameBuffers, world,
     /** The box of the instanced trees ([x0, y0, z0, x1, y1, z1] in W, or null): no canopy shell inside it. */
     setTreeBox, setRegion, dropPhoto, slide,
     /** `f(farMap before)`, when the region is another one: the height textures may be others too. */
-    onRegion(f) { moved.push(f); },
+    onRegion(f) { holders.push(f); },
     bounds, groundAt, far, photo, farShadowT, uniformBuffer: tbuf, heightLayout: bgl1, get heightGroup() { return g1; },
     /** The height textures' bind group entries 0..5 (HEIGHT_WGSL's bindings), for a pass of another file (skyvis.js). */
     /** The region's heights, an r32float texture of world.terrain's posts: for whoever draws on that ground. */
@@ -1285,7 +1286,7 @@ export async function createTerrain(gpu, frameBuffer, shadowFrameBuffers, world,
     setCityLight, setCityNight(v, strength = 1) { TU[(uCity + 1) * 4] = v; TU[(uCity + 1) * 4 + 1] = strength; },
     /** The view the streaming follows: { eye, pixel (radians a pixel), planes }. Without it the eye alone is used. */
     setView(v) { S.view = v; },
-    stats: () => ({ photo: S.photo?.stats() ?? null, materials: S.mats?.stats() ?? null, near: far.near() }),
+    stats: () => ({ photo: S.photo?.stats() ?? null, materials: S.mats?.stats() ?? null, near: far.near(), origin: [world.frame.lat0, world.frame.lon0], made: world.made ? [world.made.south, world.made.west] : null }),
     /** Per frame: clip centres about the camera; the tiles the view needs; the far shadow when the sun has moved. */
     update(cam, sunDir, view) {
       footprint = view;

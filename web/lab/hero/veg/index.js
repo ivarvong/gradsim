@@ -257,13 +257,22 @@ export async function createVegetation(ctx, prepared = null) {
   /**
    * The region is another one. A made grid's cells are the globe's (data/made.js), so where both are made a tile that is standing keeps its trees and only its
    * number changes; else every tile goes and those about the eye are planted again. `was`: the last grid's { i0, j0 }, or null.
+   * `moved`: W's origin has gone elsewhere (data/frame.js moveOrigin), and every tree that stays is written again where it stands now.
    */
-  function replant(was) {
+  function replant(was, moved) {
     const C = world.canopy;
+    if (nLidar && measured === !!world.made) { measured = !world.made; for (const [k, h] of blocks.measure(measured)) device.queue.writeBuffer(instB, (k * INST_FLOATS + 3) * 4, new Float32Array([h])); }
     for (const P of pools) {
       const n = was && C.i0 !== undefined ? C.i0 - was.i0 : null, cells = P.src.cells, kept = new Map();
       for (const t of P.tiles.values()) {
-        if (n !== null) { t.ti -= n / cells; t.tj -= (C.j0 - was.j0) / cells; kept.set(t.ti * 4096 + t.tj, t); continue; }
+        if (n !== null) { t.ti -= n / cells; t.tj -= (C.j0 - was.j0) / cells; kept.set(t.ti * 4096 + t.tj, t);
+          if (moved && t.n) {
+            const a = nLidar + (P.first + t.slot) * TILE_CAP, f = (a - base) * INST_FLOATS;
+            for (let q = 0; q < t.n; q++) { const k = f + q * INST_FLOATS; pool[k] = moved.x(pool[k]); pool[k + 2] = moved.z(pool[k + 2]); }
+            device.queue.writeBuffer(instB, a * INST_FLOATS * 4, pool, f, t.n * INST_FLOATS); blocks.set(a, t.n);
+          }
+          continue;
+        }
         const o = nLidar + (P.first + t.slot) * TILE_CAP;
         if (t.n) { for (let q = 0; q < t.n; q++) pool[(o - base + q) * INST_FLOATS + 3] = 0; device.queue.writeBuffer(instB, o * INST_FLOATS * 4, pool, (o - base) * INST_FLOATS, t.n * INST_FLOATS); }
         blocks.set(o, 0); P.n -= t.n; P.free.push(t.slot);
@@ -272,6 +281,7 @@ export async function createVegetation(ctx, prepared = null) {
     }
     standVersion++;
   }
+  let measured = true;
   function stream(eye, budgetMs) {
     const t0 = performance.now();
     let pending = 0;
@@ -326,7 +336,7 @@ export async function createVegetation(ctx, prepared = null) {
     set host(h) { host = h; },
     setTier(name) { tier = reachOf[name] ?? tier; },
     /** The region is another one (renderer.js follow): `can` as place.js canopyBytes, `was` as replant's. */
-    setRegion(can, was) { canopy?.setRegion(can); replant(was); },
+    setRegion(can, was, moved = null) { canopy?.setRegion(can); replant(was, moved); grass?.setRegion(); },
     setDate(iso) { state.day = seasonDay(iso, site.lat); },
     /** The trees for the reference path tracer (README "Reference mode", trace(); veg/trace.js). ?vegPtLod=0 traces L0. */
     trace() {
