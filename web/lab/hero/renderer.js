@@ -883,10 +883,10 @@ export async function createHeroRenderer(canvas, opts = {}) {
       // what is coming in, until the chip has drawn it.
       const stage = async (name, f) => {
         if (WITHOUT.has(name)) { mark("without-" + name); return; }
-        try { await gpu0.flight?.idle(1); await rest(); gpu0.parts.add(name); await f(); await drawn(); } catch (e) { console.warn("hero renderer: " + name + " did not arrive:", e); }
+        try { await gpu0.flight?.caughtUp(); await rest(); gpu0.parts.add(name); await f(); await drawn(); } catch (e) { console.warn("hero renderer: " + name + " did not arrive:", e); }
         gpu0.parts.delete(name); mark("late-" + name);
       };
-      const drawn = async () => { if (alone) { await rest(); await rest(); } await gpu0.flight?.idle(alone ? 0 : 1); };
+      const drawn = async () => { if (alone) { await rest(); await rest(); } await gpu0.flight?.caughtUp(); };
       const alone = FIT_NAME === "phone";   // one at a time there: less in memory at once, and a failure has one name
       const airframe = () => stage("occlusion", async () => { await aircraft.finish?.(turnNow); releaseMeshes(model); });
       gpu0.parts.delete("start");

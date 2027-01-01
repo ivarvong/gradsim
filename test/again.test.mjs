@@ -3,7 +3,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { partOf, planAgain, watchGraphics, SAID, GAVE_UP } from "../web/again.js";
 import { PARTS, SMALLER_KEY, WITHOUT_KEY } from "../web/lab/hero/fit.js";
-import { createWitness } from "../web/lab/hero/gpu.js";
+import { createFlight, createWitness } from "../web/lab/hero/gpu.js";
 
 const MIN = 60000, memory = (m = new Map()) => ({ m, getItem: (k) => m.get(k) ?? null, setItem: (k, v) => { m.set(k, v); } });
 /** A page: what it saved, said and how often it started again. Each has its own ears, as each load has. */
@@ -116,4 +116,15 @@ test("a sound chip is never accused", async () => {
   assert.deepEqual(a.events, []);
   const errors = [], b = chip(new Set([1]), errors); b.send(); b.send(); errors.push("a refused command buffer"); assert.equal(await b.witness.look(), null, "an error of ours is told as one");
   assert.deepEqual(b.events, []);
+});
+
+test("waiting for the chip: for what was sent until now, though frames keep coming, and never for ever", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const ends = [], queue = { submit() {}, onSubmittedWorkDone: () => new Promise((r) => ends.push(r)) }, flight = createFlight({ queue });
+  await flight.caughtUp(); await flight.idle();
+  queue.submit([]); queue.submit([]); let caught = false, idle = false;
+  flight.caughtUp().then(() => { caught = true; }); flight.idle().then(() => { idle = true; }); queue.submit([]);
+  ends[0](); ends[1](); ends[2](); await new Promise(setImmediate);
+  assert.ok(caught); assert.ok(!idle, "one came after"); assert.match(flight.story(), /^jobs=1\/\d+ms longest=\d+ms$/);
+  t.mock.timers.tick(8000); await new Promise(setImmediate); assert.ok(idle, "gives up");
 });

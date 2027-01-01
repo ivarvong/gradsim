@@ -66,7 +66,7 @@ export async function initGPU(canvas = null) {
  */
 const LONGEST = 8000;
 export function createFlight(device) {
-  const queue = device.queue, submit = queue.submit.bind(queue), flight = { n: 0, most: 0, longest: 0, idle, story }, waiting = new Set(), sent = [];
+  const queue = device.queue, submit = queue.submit.bind(queue), flight = { n: 0, most: 0, longest: 0, idle, caughtUp, story }, waiting = new Set(), sent = [];
   const look = () => { for (const w of [...waiting]) if (flight.n <= w.most) { waiting.delete(w); w.go(); } };
   let last = 0;   // when the chip was last done with something: a job behind another starts then
   const done = () => { const t = performance.now(), ms = t - Math.max(last, sent.shift()); last = t; if (ms > flight.longest) flight.longest = ms; flight.n--; look(); };
@@ -79,6 +79,11 @@ export function createFlight(device) {
     sent.push(performance.now());
     queue.onSubmittedWorkDone().then(done, done);
   };
+  /** When all that has been sent until now is done, however much follows it: frames go on meanwhile. */
+  function caughtUp() {
+    if (!flight.n) return Promise.resolve();
+    return new Promise((r) => { const t = setTimeout(r, LONGEST), go = () => { clearTimeout(t); r(); }; queue.onSubmittedWorkDone().then(go, go); });
+  }
   function idle(most = 0) {
     if (flight.n <= most) return Promise.resolve();
     return new Promise((r) => { const w = { most, go: () => { clearTimeout(w.t); r(); } }; w.t = setTimeout(() => { waiting.delete(w); r(); }, LONGEST); waiting.add(w); });
