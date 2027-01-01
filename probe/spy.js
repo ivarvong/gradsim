@@ -1,0 +1,29 @@
+// Temporary: every pass a command buffer of its own, and how long each was waited for.
+(() => {
+  { const u = new URL(location.href); if (u.searchParams.has("run")) { sessionStorage.probeRun = u.searchParams.get("run"); u.searchParams.delete("run"); history.replaceState(null, "", u); } }
+  const RUN = sessionStorage.probeRun, at = () => +(performance.now() / 1000).toFixed(2), post = (k, d) => fetch("/report", { method: "POST", body: JSON.stringify({ k, at: at(), run: RUN, d }) }).catch(() => {});
+  post("start", {}); const jobs = [], hand = []; let last = 0;
+  const E = GPUDevice.prototype.createCommandEncoder, S = GPUQueue.prototype.submit, pipe = new WeakMap(), info = new WeakMap(), P = (o, k, f) => { const was = o.prototype[k]; if (was) o.prototype[k] = f(was); };
+  for (const k of ["createRenderPipeline", "createComputePipeline"]) P(GPUDevice, k, (w) => function (d) { const r = w.call(this, d); pipe.set(r, d.label || "?"); return r; });
+  for (const k of ["createRenderPipelineAsync", "createComputePipelineAsync"]) P(GPUDevice, k, (w) => async function (d) { const r = await w.call(this, d); pipe.set(r, d.label || "?"); return r; });
+  for (const c of [GPURenderPassEncoder, GPUComputePassEncoder]) P(c, "setPipeline", (w) => function (p) { const o = info.get(this), x = pipe.get(p); if (o && x && !o.p.includes(x)) o.p.push(x); return w.call(this, p); });
+  GPUDevice.prototype.createCommandEncoder = function (d) {
+    const dev = this, list = []; let cur = E.call(dev, d), me = { l: "copy", p: [] };
+    const cut = () => { list.push([cur.finish(), me]); cur = E.call(dev, d); };
+    const enc = { label: d?.label ?? "", finish() { cut(); const r = { list }; return r; } };
+    for (const k of ["beginRenderPass", "beginComputePass"]) enc[k] = (x) => { if (me.used) cut(); me = { l: x?.label ?? "", p: [], used: true }; const p = cur[k](x); info.set(p, me); return p; };
+    for (const k of ["copyBufferToBuffer", "copyBufferToTexture", "copyTextureToBuffer", "copyTextureToTexture", "clearBuffer", "resolveQuerySet", "pushDebugGroup", "popDebugGroup", "insertDebugMarker"]) enc[k] = (...a) => cur[k](...a);
+    return enc;
+  };
+  GPUQueue.prototype.submit = function (buffers) {
+    for (const b of buffers) for (const [real, me] of b.list ?? [[b, { l: "?", p: [] }]]) {
+      const t = performance.now(), j = { me, t }; S.call(this, [real]); hand.push(j);
+      this.onSubmittedWorkDone().then(() => { const n = performance.now(); jobs.push([n - Math.max(last, t), t, n, me]); last = n; hand.splice(hand.indexOf(j), 1); });
+    }
+  };
+  const name = (m) => m.l + " [" + m.p.slice(0, 3).join(", ") + "]";
+  const flush = (why) => { post(why, { frame1: performance.getEntriesByName("sim:frame1")[0]?.startTime, n: jobs.length, top: jobs.slice().sort((a, b) => b[0] - a[0]).slice(0, 30).map((j) => `${j[0].toFixed(0)}ms ${(j[1] / 1000).toFixed(2)}>${(j[2] / 1000).toFixed(2)} ${name(j[3])}`) }); };
+  const rd = GPUAdapter.prototype.requestDevice; GPUAdapter.prototype.requestDevice = async function (d) { const dev = await rd.call(this, d);
+    dev.lost.then((i) => { post("lost", { why: i.reason + " " + i.message, lastDone: jobs.slice(-6).map((j) => `${j[0].toFixed(0)}ms >${(j[2] / 1000).toFixed(2)} ${name(j[3])}`), hand: hand.slice(0, 6).map((j) => `${(j.t / 1000).toFixed(2)} ${name(j.me)}`) }); flush("jobs"); setTimeout(() => post("done", ""), 500); }); return dev; };
+  const w = setInterval(() => { if (performance.getEntriesByName("sim:ready").length) { clearInterval(w); setTimeout(() => { flush("jobs"); post("done", ""); }, 1500); } }, 200);
+})();

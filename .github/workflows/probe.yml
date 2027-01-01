@@ -1,16 +1,14 @@
-# Temporary: how long each pass of the start takes. Not part of a release.
+# Temporary: how long each pass of the start takes in Safari. Not part of a release.
 name: Probe
 on: { push: { branches: ["claude/launch-data-dylkih"] } }
 permissions: { contents: read }
 concurrency: { group: probe, cancel-in-progress: true }
 jobs:
-  time:
-    strategy: { fail-fast: false, matrix: { on: [macos-26, macos-15] } }
-    runs-on: ${{ matrix.on }}
-    timeout-minutes: 15
+  apple:
+    strategy: { fail-fast: false, matrix: { where: [mac-a, mac-b, mac-c] } }
+    runs-on: macos-26
+    timeout-minutes: 12
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false }
-      - run: |
-          python3 -m venv "$RUNNER_TEMP/venv" && "$RUNNER_TEMP/venv/bin/pip" install --quiet playwright
-          "$RUNNER_TEMP/venv/bin/python3" -I probe/time.py
+      - run: python3 -I probe/apple.py ${{ matrix.where }}
