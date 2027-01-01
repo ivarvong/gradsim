@@ -58,7 +58,7 @@
     await tell("first");
     await sleep(1000); await look("1 s after the first picture"); await sleep(3000); await look("4 s after the first picture");
     while (!passed("ready")) await sleep(200);
-    for (let t = 0; t < 30000 && !passed("world"); t += 200) await sleep(200);   // the ground's photograph may still be coming
+    for (const t = performance.now(); performance.now() - t < 30000 && !passed("world");) await sleep(200);   // the ground's photograph may still be coming; by the clock: Safari stretches a still page's sleeps
     await sleep(3000); await look("3 s after everything is in");
     const story = (mark) => performance.getEntriesByName("sim:hero-" + mark).at(-1)?.detail ?? "";
     await tell("done", { wrong, first: story("frame1-gpu"), end: story("finished"), land: land(), waits: window.sim?.unsettled?.() ?? null });

@@ -2386,6 +2386,7 @@ function frame(now) {
   if (waiting && !paused && !briefShown && !saidWaiting) { saidWaiting = true; showMsg("The land is still coming in.\nYour flight starts when it's all there."); }
   // A flight opened paused from a link keeps drawing until the world it shows has streamed in.
   if (!paused || arriving || head.held || recentring() || (now < settleUntil && !renderer.settled())) ensureFrame(false);
+  else if (!markedWorld && renderer.settled()) { markedWorld = true; performance.mark("sim:world"); }   // no 32nd frame may follow
 }
 
 /** Benchmark mode (bench.js): runs every scenario at every tier, then shows the report; Close resumes flying. */
