@@ -293,7 +293,7 @@ const NO_IMAGERY = { levels: [], albedoScale: 0.766, match: { haze: [0, 0, 0], g
 export function madeWorld(q, frame) {
   const lattice = latticeAt(q.lattice), { terrain: T } = q;
   return { frame, fine: noFine(T), city: null, surveyed: false, canopy: q.canopy, water: NO_WATER, imagery: NO_IMAGERY, landcover: { ...q.landcover, table: NLCD, names: {} },
-    terrain: { ...T, geoidAt: (x, z) => lattice((z - T.z0) / T.dz / SIDE, (x - T.x0) / T.dx / SIDE) }, made: { south: q.south, west: q.west, maps: q.maps, woods: q.woods, strips: q.strips } };
+    terrain: { ...T, geoidAt: (x, z) => lattice((z - T.z0) / T.dz / SIDE, (x - T.x0) / T.dx / SIDE) }, made: { south: q.south, west: q.west, maps: q.maps, woods: q.woods, strips: q.strips, roads: q.roads, houses: q.houses } };
 }
 async function madeAt(manifest, { begin, country }) {
   if (!begin || !country?.picture) return null;

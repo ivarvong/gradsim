@@ -166,6 +166,7 @@ export function makeTileSource(forms, { world, biome, groundAt, skipBox: box = n
     centre: (ti, tj) => [C.x0 + ((tj + 0.5) * TC() - 0.5) * C.dx, C.z0 + ((ti + 0.5) * TC() - 0.5) * C.dz],
     tile(ti, tj, out, offset) {
       vegmap = world.made ? null : map; skipBox = world.made ? null : box;
+      const roads = world.made?.roads, paved = (x, z) => { if (!roads) return false; const a = Math.round((x - roads.x0) / roads.dx), b = Math.round((z - roads.z0) / roads.dz); return a >= 0 && b >= 0 && a < roads.size && b < roads.size && roads.levels[0][b * roads.size + a] > 90; };
       let n = 0; const T = TC(), RB = world.terrain ? regionBounds(world) : null;
       for (let i = ti * T; i < (ti + 1) * T && i < C.rows; i++) for (let j = tj * T; j < (tj + 1) * T && j < C.cols; j++) {
         if (i < 0 || j < 0) continue;
@@ -184,7 +185,7 @@ export function makeTileSource(forms, { world, biome, groundAt, skipBox: box = n
             if (l > best) { best = l; x = px; z = pz; }
           }
           if (vegmap && best < 0.42) continue;   // (0.5 is the bake's own line for a crown; 0.25 stood trees on streets and lawns)
-          if (waterAt(x, z) > 100) continue;
+          if (waterAt(x, z) > 100 || paved(x, z)) continue;
           if (RB && regionEdgeW(x, z, RB) < hash(k, 190 + t)) continue;
           const r1 = hash(k, 7 + t * 5), r2 = hash(k, 8 + t * 5), r3 = hash(k, 9 + t * 5), r4 = hash(k, 10 + t * 5), r5 = hash(k, 11 + t * 5);
           // The cell's height is its tallest return: the first tree takes it, its neighbours stand somewhat lower.

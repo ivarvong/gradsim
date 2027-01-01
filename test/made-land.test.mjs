@@ -69,3 +69,35 @@ test("W's origin moves under everyone, and a place written in the old W is where
   assert.ok(moved.kx > 1.01 && moved.kx < 1.02);      // (a degree of longitude is longer further south)
   setOrigin(FRAME_HPN);
 });
+
+test("roads unpack as they were cut, and are drawn as wide as they are", async () => {
+  const { unpackRoads, roadMap } = await import("../web/lab/hero/data/road-map.js");
+  // A connecting road straight up the cell from (160, 0) to (160, 14400), then a local one of three points.
+  const v = (n) => { const o = []; while (n > 127) { o.push(n & 127 | 128); n >>= 7; } return [...o, n]; }, z = (n) => v(n < 0 ? -2 * n - 1 : 2 * n);
+  const bytes = Uint8Array.from([1, 0, 0, ...v(2), ...z(160), ...z(0), ...z(0), ...z(14400), 0, ...v(3), ...z(3200), ...z(3200), ...z(-1600), ...z(0), ...z(0), ...z(-800), 0]);
+  const roads = unpackRoads(bytes);
+  assert.deepEqual(roads.map((r) => [r.kind, ...r.points]), [[2, 160, 0, 160, 14400], [3, 3200, 3200, 1600, 3200, 1600, 2400]]);
+  assert.throws(() => unpackRoads(bytes.subarray(0, 9))); assert.throws(() => unpackRoads(Uint8Array.of(2)));
+  const M = roadMap([{ i: 0, j: 0, roads }], SIDE, 23.1, 30.9), row = 2000, tx = 23.1 / 4;
+  let width = 0; for (let x = 0; x < 200; x++) width += M.levels[0][row * M.size + x] / 255 * tx;
+  assert.ok(Math.abs(width - 8.4) < 0.5, `${width} m`);
+  const across = [798, 799, 800, 801].reduce((n, r) => n + M.levels[0][r * M.size + 600], 0) / 255 * 30.9 / 4; assert.ok(Math.abs(across - 6.4) < 0.7, `${across} m`);
+  assert.equal(M.levels[0][800 * M.size + 380], 0); assert.equal(M.levels[1].length, (M.size / 2) ** 2);
+});
+
+test("houses stand along the roads of a town, off the road and off each other, and the same ones in the next square", async () => {
+  const { placeHouses, HOUSE_FLOATS } = await import("../web/lab/hero/data/houses.js"), { roadMap } = await import("../web/lab/hero/data/road-map.js");
+  const mx = 23.1, mz = 30.9, line = (i) => [{ kind: 3, points: Int32Array.of(0, 0, 9000, 3000, 9000, 9000) }, { kind: 1, points: Int32Array.of(0, 9000, 14400, 9000) }];
+  const at = (south, west, i, j) => { const lines = [{ i, j, roads: line() }], map = roadMap(lines, SIDE, mx, mz).levels[0]; return { map, H: placeHouses({ lines, map, side: SIDE, built: (a) => a - i > 100, ground: () => 7, south, west, mx, mz }) }; };
+  const { H, map } = at(147600, -264600, 0, 0), h = (k, H_ = H) => H_.data.subarray(k * HOUSE_FLOATS, (k + 1) * HOUSE_FLOATS);
+  assert.ok(H.count > 300, `${H.count}`); assert.equal(H.starts.at(-1), H.count);
+  for (let k = 0; k < H.count; k++) {
+    const [x, y, z, , half, deep, wall, roof] = h(k); assert.equal(y, 7); assert.ok(-z > 100 * mz - 40 && half > 5 && deep > 3.9 && wall > 2 && roof >= 0);
+    assert.equal(map[Math.floor(-z / mz * 4) * SIDE * 4 + Math.floor(x / mx * 4)], 0);
+    for (let m = k + 1; m < H.count; m++) assert.ok(Math.hypot(x - h(m)[0], z - h(m)[2]) > 9);
+  }
+  // The square 96 cells further north and 48 east: what both hold is the same.
+  const B = at(147600 + 96, -264600 + 48, -96, -48).H, seen = new Map(Array.from({ length: B.count }, (_, k) => { const q = h(k, B); return [Math.round(q[0] + 48 * mx) + "," + Math.round(q[2] - 96 * mz), q]; }));
+  let same = 0, of = 0; for (let k = 0; k < H.count; k++) { const q = h(k); if (q[0] < 60 * mx || -q[2] < 110 * mz) continue; of++; const o = [0, 1, -1].flatMap((a) => [0, 1, -1].map((b) => seen.get((Math.round(q[0]) + a) + "," + (Math.round(q[2]) + b)))).find(Boolean); if (o && Math.abs(o[3] - q[3]) < 1e-3 && o[4] === q[4]) same++; }
+  assert.ok(same > 0.97 * of, `${same} of ${of}`);
+});

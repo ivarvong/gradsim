@@ -12,6 +12,8 @@ import { terrainMaps } from "../terrain-maps.js";
 import { makeFrame } from "./frame.js";
 import { noFine } from "./region.js";
 import { noise2, canopyBytes } from "../veg/place.js";
+import { unpackRoads, roadMap, FINE } from "./road-map.js";
+import { placeHouses } from "./houses.js";
 
 /** Cells along a side: a quarter of a degree, as a baked region. The square is moved in whole blocks of STEP cells, so that the trees' tiles stay whole, once the aircraft is DRIFT of them from its middle. */
 export const SIDE = 900, STEP = 16, DRIFT = 11;
@@ -42,7 +44,7 @@ export const evergreens = (lat, lon) => (lon < -103 ? [1, 0.97, 0.93, 0.93] : lo
 const PRESS = 0.6, ROUND = 45, FREE = 75, FREE_END = 300;
 
 /**
- * { south, west, terrain, canopy, landcover, maps, woods }: `terrain`, `canopy` and `landcover` as loadHeroWorld's (without geoidAt: `lattice`), `maps` as
+ * { south, west, roads (road-map.js) and houses (houses.js), or null, terrain, canopy, landcover, maps, woods }: `terrain`, `canopy` and `landcover` as loadHeroWorld's (without geoidAt: `lattice`), `maps` as
  * terrain-maps.js, `woods` their texture (veg/place.js canopyBytes). Null where part of the square's ground has not been made.
  * input: { country (files.js COUNTRY, its `base` a whole URL), south, west (arc seconds), origin [lat, lon] }.
  */
@@ -53,15 +55,17 @@ export async function buildMade(input, { fetchBytes = async (u) => { const r = a
   for (let r = r0; r <= r1; r++) for (let c = c0; c <= c1; c++) {
     const key = r + "," + c, f = index.cells.get(key);
     if (f === NOT_MADE || (f && !picture.cover?.[key])) return null;
-    cells.push({ r, c, ground: f && base + tileFile(r, c, f), cover: f && base + picture.cover[key] });      // (no file: open water, at the geoid)
+    cells.push({ r, c, ground: f && base + tileFile(r, c, f), cover: f && base + picture.cover[key], roads: f && picture.roads?.[key] && base + picture.roads[key] });      // (no file: open water, at the geoid)
   }
   if (!cells.some((q) => q.ground)) return null;
-  const heights = new Float32Array(n * n), cover = new Uint8Array(SIDE * SIDE).fill(5), tiles = [];
+  const heights = new Float32Array(n * n), cover = new Uint8Array(SIDE * SIDE).fill(5), tiles = [], lines = [];
   await Promise.all(cells.map(async (q) => {
     if (!q.ground) return;
-    const [tile, kinds] = await Promise.all([fetchBytes(q.ground).then((b) => gunzip(new Uint8Array(b))).then((b) => parseTile(unpackTile(b).buffer)), fetchBytes(q.cover).then((b) => gunzip(new Uint8Array(b))).then(unpackCover)]);
+    const [tile, kinds, roads] = await Promise.all([fetchBytes(q.ground).then((b) => gunzip(new Uint8Array(b))).then((b) => parseTile(unpackTile(b).buffer)), fetchBytes(q.cover).then((b) => gunzip(new Uint8Array(b))).then(unpackCover),
+      q.roads ? fetchBytes(q.roads).then((b) => gunzip(new Uint8Array(b))).then(unpackRoads) : []]);
     tiles.push(tile);
     const oi = q.r * cell - south, oj = q.c * cell - west;      // the tile's first post in the square
+    if (roads.length) lines.push({ i: oi, j: oj, roads });
     for (let i = Math.max(0, oi); i <= Math.min(SIDE, oi + cell); i++) for (let j = Math.max(0, oj); j <= Math.min(SIDE, oj + cell); j++) heights[i * n + j] = tile.height(i - oi, j - oj);
     for (let i = Math.max(0, oi); i < Math.min(SIDE, oi + cell); i++) { const a = Math.max(0, oj), b = Math.min(SIDE, oj + cell); cover.set(kinds.subarray((i - oi) * SIDE + a - oj, (i - oi) * SIDE + b - oj), i * SIDE + a); }
   }));
@@ -79,7 +83,7 @@ export async function buildMade(input, { fetchBytes = async (u) => { const r = a
   const frame = makeFrame(...origin), step = 1 / HOUR, [x0, , z0] = frame.toW(south / HOUR, west / HOUR), dx = step * frame.mEast, dz = -step * frame.mNorth;
   const terrain = { rows: n, cols: n, heights, x0, z0, dx, dz, geoid: lattice.reduce((a, b) => a + b, 0) / lattice.length };
   // ---- what stands on it
-  const canopy = { rows: SIDE, cols: SIDE, height: new Float32Array(SIDE * SIDE), cover: new Float32Array(SIDE * SIDE), groundShare: new Uint8Array(SIDE * SIDE).fill(1), row0: "south", calibration: { evergreen_by_share_level: evergreens(mid[0], mid[1]) }, x0: x0 + dx / 2, z0: z0 + dz / 2, dx, dz, i0: south, j0: west, assumed: "height by region" };
+  const canopy = { rows: SIDE, cols: SIDE, height: new Float32Array(SIDE * SIDE), cover: new Float32Array(SIDE * SIDE), groundShare: new Uint8Array(SIDE * SIDE).fill(1), water: new Uint8Array(SIDE * SIDE), row0: "south", calibration: { evergreen_by_share_level: evergreens(mid[0], mid[1]) }, x0: x0 + dx / 2, z0: z0 + dz / 2, dx, dz, i0: south, j0: west, assumed: "height by region" };
   const classes = new Uint8Array(n * n), tall = woodHeight(mid[0], mid[1], heights[(n * n) >> 1]);
   const hash = (a, b) => { let h = Math.imul(a | 0, 374761393) ^ Math.imul(b | 0, 668265263); h = Math.imul(h ^ (h >>> 13), 1274126177); return ((h ^ (h >>> 16)) >>> 0) / 4294967296; };
   for (let i = 0, k = 0; i < SIDE; i++) for (let j = 0; j < SIDE; j++, k++) {
@@ -88,7 +92,8 @@ export async function buildMade(input, { fetchBytes = async (u) => { const r = a
     let c = share * 0.9;
     // Streets and gardens have trees too small for a 10 m map to call trees: one cell in five of a town.
     if (kind === 22 && share < 0.3 && hash(gi, gj) < 0.2) c = Math.max(c, 0.3);
-    if (c < 0.08 || (kind === WATER && share < 0.5)) continue;
+    if (kind === WATER && share < 0.5) { canopy.water[k] = 255; continue; }
+    if (c < 0.08) continue;
     // Stands of a few hundred metres, older and younger, and cell by cell a little of either.
     const stand = noise2(gj / 14, gi / 14, 5) * 0.7 + noise2(gj / 4, gi / 4, 9) * 0.3;
     canopy.cover[k] = c; canopy.height[k] = (share > 0.5 ? tall : tall * 0.7) * (0.62 + 0.62 * stand) * (0.9 + 0.2 * hash(gj, gi));
@@ -110,7 +115,12 @@ export async function buildMade(input, { fetchBytes = async (u) => { const r = a
       if (s > -FREE_END && s < L + FREE_END && d < half + FREE && i < SIDE && j < SIDE) { const k = i * SIDE + j; canopy.cover[k] = canopy.height[k] = 0; if (classes[i * n + j] === TREES) classes[i * n + j] = 71; }
     }
   }
-  return { south, west, woods: await canopyBytes(canopy), terrain, canopy, landcover: { rows: n, cols: n, classes }, lattice, strips, maps: terrainMaps({ terrain, fine: noFine(terrain), canopy }) };
+  lines.sort((a, b) => a.i - b.i || a.j - b.j);
+  const map = lines.length ? roadMap(lines, SIDE, dx, -dz) : null, roads = map && { ...map, x0: x0 + dx / FINE / 2, z0: z0 + dz / FINE / 2, dx: dx / FINE, dz: dz / FINE };
+  const lift = (x, z) => { const a = Math.min(SIDE - 1e-3, Math.max(0, x / dx)), b = Math.min(SIDE - 1e-3, Math.max(0, z / -dz)), j = a | 0, i = b | 0, u = a - j, v = b - i, k = i * n + j; return (heights[k] * (1 - u) + heights[k + 1] * u) * (1 - v) + (heights[k + n] * (1 - u) + heights[k + n + 1] * u) * v; };
+  const clear = (i, j) => { const x = x0 + (j + 0.5) * dx, z = z0 + (i + 0.5) * dz; return !strips.some(([ax, az, ux, uz, L, half]) => { const s = (x - ax) * ux + (z - az) * uz; return s > -250 && s < L + 250 && Math.abs((x - ax) * uz - (z - az) * ux) < half + 70; }); };
+  const houses = map && placeHouses({ lines, map: map.levels[0], side: SIDE, built: (i, j) => CLASS[cover[i * SIDE + j] & 15] === 22 && clear(i, j), ground: lift, south, west, mx: dx, mz: -dz });
+  return { south, west, roads, houses, woods: await canopyBytes(canopy), terrain, canopy, landcover: { rows: n, cols: n, classes }, lattice, strips, maps: terrainMaps({ terrain, fine: noFine(terrain), canopy }) };
 }
 /** Bilinear over an L x L lattice at (a, b), each 0..1. */
 export const latticeAt = (v, L = Math.sqrt(v.length)) => (a, b) => {

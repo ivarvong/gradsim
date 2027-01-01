@@ -676,6 +676,12 @@ struct VOut {
   let havePhoto = sat(ph.a) * wC;
   let seen = max(havePhoto, farS.near);      // the near ground's satellite picture (globe.js) says as well as the photograph what is green and what is paved
   albedo = mix(farC, albedo, havePhoto);
+  // A made square's roads (data/road-map.js), in the place of the water's field: old asphalt, lighter than new.
+  var road = 0.0;
+  if (T.wfield2.y < -0.5) {
+    road = textureSampleGrad(wfieldT, aniso, ((xz - T.wfield.xy) * T.wfield.zw + 0.5) / T.wfield2.x, gx * T.wfield.zw / T.wfield2.x, gy * T.wfield.zw / T.wfield2.x).r * wR;
+    albedo = mix(albedo, vec3f(0.135, 0.132, 0.126) * (0.9 + 0.2 * vnoise(xz / 23.0)), road);
+  }
 
   // Open water is world/water.js's (its own pass over the lit HDR, the bed carved here from its field); the terrain's
   // own flat water (NHD mask, MAT.water) was retired 2026-12-12. Without world/ (?world=0) lakes show their bed.
@@ -691,7 +697,7 @@ struct VOut {
   var fol = smoothstep(0.35, 0.75, cover) * max(sw, 1.0 - cov.has) * (1.0 - inWater);
   if (SHELL_DRAWN < 0.5) {
     // veg/ owns what grows, this file the ground (README): under the crowns, leaf litter in deep shade.
-    fol = smoothstep(0.35, 0.75, cover) * (1.0 - inWater);
+    fol = smoothstep(0.35, 0.75, cover) * (1.0 - inWater) * (1.0 - road);
     if (T.city.z != 0.0) { fol = 0.0; }          // (a city's photograph already shows the ground under its trees)
     let woods = albedo;
     fol *= 1.0 - woodOpen(woods) * havePhoto;    // the canopy grid's cells are 15 m: a road or a lawn between the trees is the photograph's
@@ -974,6 +980,16 @@ struct VOut {
       if (lux > 0.0) { param = sqrt(lux / (3.14159 * ${CITY_L}.0)); albedo *= mix(vec3f(1.0), vec3f(1.13, 0.98, 0.8), T.city2.x); }
     }
   }
+  // Open water away from a region, which has no water of its own there (world/water.js): by the square's land cover and the satellite's picture. Dark and level,
+  // and what the ripples do to its mirror is in its roughness but for the nearest.
+  if (T.vt2.w < 0.5) {
+    let lake = smoothstep(0.35, 0.65, max((1.0 - can.a) * wR, farS.water * farS.near)) * (1.0 - road);
+    if (lake > 0.0) {
+      let far = smoothstep(0.3, 3.0, fpMax); let p = xz / 2.3;
+      let ripple = (vec2f(vnoise(p), vnoise(p + 31.7)) + 0.5 * vec2f(vnoise(p * 2.7 + 9.0), vnoise(p * 2.7 + 57.0)) - 0.75) * 0.05 * (1.0 - far);
+      albedo = mix(albedo, vec3f(0.014, 0.026, 0.028), lake); rough = mix(rough, mix(0.12, 0.24, far), lake); slope *= 1.0 - lake; bump = mix(bump, ripple, lake); occ = mix(occ, 1.0, lake); matId = select(matId, ${MAT.default}.0, lake > 0.5); param *= 1.0 - lake;
+    }
+  }
   let Nl = normalize(vec3f(-(slope.x + bump.x), 1.0, -(slope.y + bump.y)));
   // Turned from the local vertical at xz to the camera's axes (identity within 20 km; 2.7 degrees at 300 km).
   let N = normalize(Nl.x * i.gE + Nl.y * i.gU + Nl.z * cross(i.gE, i.gU));
@@ -1218,10 +1234,20 @@ export async function createTerrain(gpu, frameBuffer, shadowFrameBuffers, world,
     const was = [farMap, farMap2].map((m) => (moved ? moved.rect(m) : m.slice()));
     if (moved) { far.rebase(); far.uniforms.forEach((u, k) => set(U.clip + 12 + k, u)); }
     if (upload(maps)) rebind();
-    place(); setTreeBox(world.made ? null : objects.trees?.bounds);
+    place(); setTreeBox(world.made ? null : objects.trees?.bounds); if (world.made) setRoads(world.made.roads);
     slide(farShadowT, was[0], farMap); slide(farShadow2T, was[1], farMap2);
     farTile = farTile2 = 0; kept = true;
     for (const f of holders) f(was[0]);
+  }
+  /** The roads of a made square (data/road-map.js), or null: in the binding of the water's field, which only a baked region has. */
+  let roadT = null;
+  function setRoads(r) {
+    TU[U.wfield2 * 4 + 1] = r ? -1 : 0;
+    if (!r) return;
+    if (!roadT) { roadT = device.createTexture({ label: "roads", format: "r8unorm", size: [r.size, r.size], mipLevelCount: r.levels.length, usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST }); S.wfieldView = roadT.createView(); rebind(); }
+    r.levels.forEach((d, k) => device.queue.writeTexture({ texture: roadT, mipLevel: k }, d, { bytesPerRow: r.size >> k }, [r.size >> k, r.size >> k]));
+    for (let k = 1; k < r.levels.length; k++) r.levels[k] = null;      // (the trees keep off the first: veg/place.js)
+    set(U.wfield, [r.x0, r.z0, 1 / r.dx, 1 / r.dz]); TU[U.wfield2 * 4] = r.size;
   }
   /** Let go of the photograph and the material map, the parked cars' lots and the water's bed: they are of the place left behind. */
   function dropPhoto() {
@@ -1229,6 +1255,7 @@ export async function createTerrain(gpu, frameBuffer, shadowFrameBuffers, world,
     S.wfieldView = dummy("rgba16float"); TU[U.wfield2 * 4 + 1] = 0; TU[U.env * 4 + 3] = 0;
     set(2, [0, 0, 0, 0]); set(4, [0, 0, 0, 0]); setPyramids();
   }
+  if (world.made) setRoads(world.made.roads);
   const groundAt = makeGroundAt(world);
   const settled = () => (!S.photo || S.photo.settled()) && (!S.mats || S.mats.settled());
 
@@ -1278,6 +1305,8 @@ export async function createTerrain(gpu, frameBuffer, shadowFrameBuffers, world,
     },
     /** The water part's field (world/water-data.js): the terrain is lowered by its depth and the bed shaded; null: no bed (and no water: the terrain's own was retired). */
     setWaterField(f) {
+      if (roadT && !f?.view) return;      // (a made square's roads are there)
+      if (roadT) { roadT.destroy(); roadT = null; }
       if (!f?.view) { TU[U.wfield2 * 4 + 1] = 0; TU[U.env * 4 + 3] = 0; return; }
       S.wfieldView = f.view; set(U.wfield, [f.x0, f.z0, 1 / f.dx, 1 / f.dz]); TU[U.wfield2 * 4] = f.size; TU[U.wfield2 * 4 + 1] = 1; TU[U.env * 4 + 3] = 1;
       rebind();

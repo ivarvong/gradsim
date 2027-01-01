@@ -30,6 +30,7 @@ const PARTS = [
   ["city", () => import("./city.js")],
   ["streets", () => import("./city-streets.js")],
   ["country", () => import("./country-airport.js")],   // the airports between the regions (ctx.country)
+  ["houses", () => import("./houses.js")],             // those of a place made on the way (ctx.world.made)
   // "life" (boats, traffic) is not written yet: no entry, so no request for a file that is not there.
 ];
 
@@ -37,7 +38,7 @@ const PARTS = [
 export const FIRST = new Set(["lamps", "airport"]);
 
 /** The parts that a place made on the way has (data/made.js); the others draw what was baked for a region. */
-const ANYWHERE = new Set(["ground", "lamps", "country"]);
+const ANYWHERE = new Set(["ground", "lamps", "country", "houses"]);
 
 function enabledParts(ctx) {
   const Q = ctx.Q, only = Q.get("world"), no = new Set((Q.get("noworld") ?? "").split(","));
@@ -89,7 +90,7 @@ export async function worldModule(ctx, prepared = null) {
   for (const p of enabled) if (!ctx.late || FIRST.has(p[0])) await start1(p);
   const dead = new Set();
   // The page's layer (renderer.js pageSide LAYERS) that turns each part's drawing off; the ground is the terrain's own.
-  const LAYER = { water: "water", roads: "roads", airport: "runways", country: "runways", buildings: "scenery", city: "scenery", streets: "lights", lamps: "lights" }, off = (p) => ctx.hidden?.has(LAYER[p.name]);
+  const LAYER = { water: "water", roads: "roads", airport: "runways", country: "runways", buildings: "scenery", houses: "scenery", city: "scenery", streets: "lights", lamps: "lights" }, off = (p) => ctx.hidden?.has(LAYER[p.name]);
   const each = (method) => (...args) => {
     for (const p of parts) {
       if (!p[method] || dead.has(p) || off(p)) continue;
