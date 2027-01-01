@@ -77,7 +77,9 @@ export async function flyByTouch(leg, { to = leg.to, say = () => {}, address = "
       if (!list.length && !down && nm() < bottom()) { down = true; for (let k = 0; k < 40 && sim.cruise().altitude > leg.arrival.elevation_ft + 2400; k++) tap("apAltitudeDown"); choose("sRate", "1"); say(`down to ${sim.cruise().altitude} ft`); }
       if (i % 30 === 0) { done.lowest = Math.min(done.lowest ?? Infinity, Math.round(get("agl") / FT)); if (sim.rate() < 8 && !down) choose("sRate", "8"); mixture(); } done.autopilot = Math.max(done.autopilot ?? 0, get("autopilot_engaged")); done.fastest = Math.max(done.fastest ?? 1, sim.rate()); if (nm() < 9) { choose("sRate", "1"); choose("sSteer", "off"); tap("sysClose"); hands = true; pilot.take(core.snapshot(), "descent", flown()); say("my airplane again"); } }
     if (hands) {
-      if (phase === "roll" || phase === "rollout") stick(get("pitch") + (phase === "roll" && wire.pitch ? 0.05 : 0), 0); else stick(wire.sink === null ? wire.pitch : get("pitch") + clamp(1.2 * (wire.sink - get("vertical_speed")) / get("ground_speed"), -0.1, 0.1), wire.bank, phase === "flare" ? 12 : 7); if (Math.abs(wire.throttle - flown().throttle) > 0.01) power(wire.throttle); else letGo();
+      if (phase === "roll" || phase === "rollout") stick(get("pitch") + (phase === "roll" && get("indicated_airspeed") > 60 * KT ? 0.05 : 0), 0);
+      // In thin air it leaves the runway before it can climb: the nose is held, and the speed comes.
+      else if (phase === "climb" && get("agl") < 40) stick(Math.max(wire.pitch, 4 * D), 0); else stick(wire.sink === null ? wire.pitch : get("pitch") + clamp(1.2 * (wire.sink - get("vertical_speed")) / get("ground_speed"), -0.1, 0.1), wire.bank, phase === "flare" ? 12 : 7); if (Math.abs(wire.throttle - flown().throttle) > 0.01) power(wire.throttle); else letGo();
       trim(phase !== "flare"); if (i % 60 === 0) mixture(); if (i % 30 === 0 && wire.flaps * 10 !== flown().flaps) document.querySelectorAll("#flaps button")[wire.flaps].fire("pointerdown", finger(8, 0, 0));
       if (wire.brake > 0 && !braking) { braking = true; $("brake").fire("pointerdown", finger(7, 0, 0)); }
     }
