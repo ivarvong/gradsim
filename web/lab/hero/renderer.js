@@ -214,7 +214,7 @@ export async function createHeroRenderer(canvas, opts = {}) {
   const spans = (part, feature, ...methods) => (rec ? rec.wrap(part, feature, methods) : part);
   // For a report of a failure (gpu.js story): which start and which size it is, the memory now and at its peak, the pictures drawn, the light the meter reads.
   const startNumber = (() => { try { return 1 + (JSON.parse(sessionStorage.getItem(AGAIN_KEY))?.past?.length ?? 0); } catch { return 1; } })();
-  let luxSeen = null, dark = 0;   // dark: since when the meter has found no light
+  let luxSeen = null, dark = 0, darkReadings = 0;   // dark: since when the meter has found no light
   gpu0.more = () => `start=${startNumber} size=${FIT_NAME}${IS_SMALLER ? "-smaller" : ""}${WITHOUT.size ? "-without-" + [...WITHOUT].join("-") : ""} mb=${Math.round(ledger.total() / 1e6)}/${Math.round(ledger.peak() / 1e6)} frames=${S?.frame ?? 0} lux=${luxSeen === null ? "unread" : Number(luxSeen.toPrecision(2))}`;
   mark("gpu");
   // Observe errors immediately while the world loads, then propagate at
@@ -813,12 +813,12 @@ export async function createHeroRenderer(canvas, opts = {}) {
     // The film waits while the light's tables are drawn again: it would open to its night setting on the dark frames, and the light come back to a white picture.
     if (m.incident) luxSeen = m.incident.lux;
     if (lightLost(m.incident)) {
-      const now = performance.now(); dark ||= now;
+      const now = performance.now(); dark ||= now; darkReadings++;
       // Drawn again and again and still nothing: a black world, which no error tells of. The page starts again, lighter (again.js).
-      if (now - dark > DARK) { dark = Infinity; globalThis.dispatchEvent?.(new CustomEvent("sim:gpudropped", { detail: "no light; " + gpu0.story() })); }
+      if (now - dark > DARK && darkReadings > 5) { dark = Infinity; globalThis.dispatchEvent?.(new CustomEvent("sim:gpudropped", { detail: "no light; " + gpu0.story() })); }
       atmo.redo(); return m;
     }
-    if (dark !== Infinity) dark = 0;
+    if (dark !== Infinity) dark = darkReadings = 0;
     // Scene log-average luminance in cd/m^2, then the exposure that puts it at the target (middle grey by day).
     const scene = m.logAvg / S.exposure;
     let target = exposureFor(scene, S.ev + (S.film?.ev ?? N.ev) * (1 - 0.45 * S.cloud), N);
@@ -884,6 +884,7 @@ export async function createHeroRenderer(canvas, opts = {}) {
       const stage = async (name, f) => {
         if (WITHOUT.has(name)) { mark("without-" + name); return; }
         try { await gpu0.flight?.caughtUp(); await rest(); gpu0.parts.add(name); await f(); await drawn(); } catch (e) { console.warn("hero renderer: " + name + " did not arrive:", e); }
+        if (alone) await new Promise((r) => setTimeout(r, 100));   // graphics that are lost end every wait first, and say so after
         gpu0.parts.delete(name); mark("late-" + name);
       };
       const drawn = async () => { if (alone) { await rest(); await rest(); } await gpu0.flight?.caughtUp(); };
