@@ -52,30 +52,6 @@ export function drawMapStrip(device, view, pipeline, group, size, tile, count, c
   return tile + count;
 }
 
-/**
- * `slide(texture, from, to)`: a map over the region (x0, z0, 1/width, 1/depth in W) redrawn for where the region is now, what lies past the old one's edge as the edge
- * was. For what takes many frames to work out again and should not go missing meanwhile.
- */
-async function createSlide(gpu) {
-  const { device } = gpu, pipes = new Map(), ub = device.createBuffer({ size: 16, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
-  const lin = device.createSampler({ minFilter: "linear", magFilter: "linear" });
-  const code = "@group(0) @binding(0) var<uniform> m: vec4f; @group(0) @binding(1) var t: texture_2d<f32>; @group(0) @binding(2) var s: sampler;\n" +
-    "@vertex fn vs(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f { return vec4f(f32(i & 1u) * 4.0 - 1.0, f32(i >> 1u) * 4.0 - 1.0, 0.0, 1.0); }\n" +
-    "@fragment fn fs(@builtin(position) p: vec4f) -> @location(0) vec4f { return textureSampleLevel(t, s, p.xy / vec2f(textureDimensions(t)) * m.zw + m.xy, 0.0); }";
-  const module = device.createShaderModule({ label: "slide", code });
-  return (texture, from, to) => {
-    const { format, width, height } = texture;
-    if (!pipes.has(format)) pipes.set(format, device.createRenderPipeline({ label: "slide", layout: "auto", vertex: { module, entryPoint: "vs" }, fragment: { module, entryPoint: "fs", targets: [{ format }] }, primitive: { topology: "triangle-list" } }));
-    const pipe = pipes.get(format), copy = device.createTexture({ label: "slide", format, size: [width, height], usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST });
-    device.queue.writeBuffer(ub, 0, new Float32Array([(to[0] - from[0]) * from[2], (to[1] - from[1]) * from[3], from[2] / to[2], from[3] / to[3]]));
-    const enc = device.createCommandEncoder({ label: "slide" });
-    enc.copyTextureToTexture({ texture }, { texture: copy }, [width, height]);
-    const pass = enc.beginRenderPass({ colorAttachments: [{ view: texture.createView(), loadOp: "load", storeOp: "store" }] });
-    pass.setPipeline(pipe); pass.setBindGroup(0, device.createBindGroup({ layout: pipe.getBindGroupLayout(0), entries: [{ binding: 0, resource: { buffer: ub } }, { binding: 1, resource: copy.createView() }, { binding: 2, resource: lin }] }));
-    pass.draw(3); pass.end(); device.queue.submit([enc.finish()]); copy.destroy();
-  };
-}
-
 export const MAX_MATERIALS = 24;
 
 export const GBUF_WGSL = /* wgsl */`
@@ -1041,7 +1017,7 @@ export async function createTerrain(gpu, frameBuffer, shadowFrameBuffers, world,
   const { device } = gpu;
   const { terrain: R, fine: Fi, canopy: C, water: W, imagery: I } = world;
   if (!world.farfield) throw new Error("terrain: the far field (web/world/farfield.json, bake/hero_far.py) did not load");
-  const far = await createFarField(gpu, mipper, world.farfield, world.frame, { travel: !!opts.travel, near: opts.near ?? null });
+  const far = await createFarField(gpu, mipper, world.farfield, world.frame, { travel: !!opts.travel, near: opts.near ?? null, later: !!opts.later });
   const up = (label, format, w, h, data, bpp, mips = 1) => {
     const t = tex(gpu, label, format, w, h, mips > 1 ? "scr" : "sc", { mips });
     device.queue.writeTexture({ texture: t }, data, { bytesPerRow: w * bpp }, [w, h]);
@@ -1224,20 +1200,20 @@ export async function createTerrain(gpu, frameBuffer, shadowFrameBuffers, world,
   const pFar2 = await fullscreenPipeline(gpu, "far shadow outer", OUTER_FS, ["r8unorm"], { layout: device.createPipelineLayout({ bindGroupLayouts: [bgl1F] }) });
   let farTile2 = 0;
 
-  const slide = await createSlide(gpu);
   const holders = [];      // whoever holds a bind group of the height textures (onRegion)
   /**
    * The region is another one: `world`'s terrain, fine, canopy and imagery already hold it (renderer.js), `maps` are its terrain-maps.js. The far shadow goes
    * on from what is known of the ground both have, and is marched again behind it. `moved`: the world's origin has moved with it (follow.js).
    */
-  function setRegion(maps, moved = null) {
+  function setRegion(maps, moved, { moreLayers, slide }) {
     const was = [farMap, farMap2].map((m) => (moved ? moved.rect(m) : m.slice()));
     if (moved) { far.rebase(); far.uniforms.forEach((u, k) => set(U.clip + 12 + k, u)); }
-    if (upload(maps)) rebind();
+    const more = world.made && far.grow(moreLayers);
+    if (upload(maps) || more) rebind();
     place(); setTreeBox(world.made ? null : objects.trees?.bounds); if (world.made) setRoads(world.made.roads);
     slide(farShadowT, was[0], farMap); slide(farShadow2T, was[1], farMap2);
     farTile = farTile2 = 0; kept = true;
-    for (const f of holders) f(was[0]);
+    for (const f of holders) f(was[0], slide);
   }
   /** The roads of a made square (data/road-map.js), or null: in the binding of the water's field, which only a baked region has. */
   let roadT = null;
@@ -1261,7 +1237,7 @@ export async function createTerrain(gpu, frameBuffer, shadowFrameBuffers, world,
 
   return {
     /** The box of the instanced trees ([x0, y0, z0, x1, y1, z1] in W, or null): no canopy shell inside it. */
-    setTreeBox, setRegion, dropPhoto, slide,
+    setTreeBox, setRegion, dropPhoto,
     /** `f(farMap before)`, when the region is another one: the height textures may be others too. */
     onRegion(f) { holders.push(f); },
     bounds, groundAt, far, photo, farShadowT, uniformBuffer: tbuf, heightLayout: bgl1, get heightGroup() { return g1; },

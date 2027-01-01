@@ -9,6 +9,7 @@ import { loadCore, GroundWanted, Replay, parseLog } from "../web/sim-host.js";
 import { parseCountry, unpackTile, gunzip, tileFile, openCountry } from "../web/country.js";
 import { COUNTRY } from "../web/files.js";
 import { parseTile } from "../web/world.js";
+import { createPilot } from "../tools/cross-country/pilot.mjs";
 
 const WEB = new URL("../web/", import.meta.url), D = Math.PI / 180;
 const read = (f) => { const b = readFileSync(new URL(f, WEB)); return b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength); };
@@ -90,4 +91,20 @@ test("the page flies out of its region: the ground comes ahead, a late tile stop
   const log = parseLog(sim.log());
   assert.deepEqual(log.sets.map((s) => s.name), ["fuel.left", "fuel.right"]);
   assert.equal(new Replay(other, log).finish(), "match");
+});
+
+test("a landing at another airport is told by that airport's runway", { skip: !page.supported }, async () => {
+  const sim = await page.boot("?mode=flight"), land = sim.ground(), { core } = sim;
+  sim.pause(true);
+  const pilot = createPilot(core, JSON.parse(readFileSync(new URL("../tools/cross-country/hpn-dxr.json", import.meta.url), "utf8"))[0]);
+  let x = core.snapshot(), card = null;
+  for (let n = 0; !card && !pilot.done && n < 36000; n++) {
+    const wire = pilot.fly(x), until = x.tick + 12;
+    while (core.get("tick") < until) try { core.step(until - core.get("tick"), wire); } catch (e) { if (!(e instanceof GroundWanted)) throw e; await land.wanted(); }
+    x = core.snapshot(); if (n % 50 === 0) land.follow(x.lat / D, x.lon / D);
+    if (n % 600 === 0) await page.idle(1);
+    if (n > 600 && x.agl < 30) { sim.scene(true); page.frames(1); card = sim.feel().card; }
+  }
+  const said = card?.lines.join(" ") ?? "", past = +said.match(/(\d+) ft past the threshold/)?.[1];
+  assert.ok(past > 0 && past < 3000, "past Danbury's own threshold: " + JSON.stringify(card) + x.contacts);
 });

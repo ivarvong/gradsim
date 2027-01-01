@@ -71,6 +71,10 @@ let drawnFrames = 0, landWait = false;      // the flight stands still: the grou
 let toScene = null;        // relates the core's anchor frame to the scene frame
 let landing = null;        // the start runway's landing threshold and bearing: { threshold: { lat, lon }, bearing }
 let toRunway = null;       // a touchdown along and across the core's anchor, as past that threshold and right of the centreline
+let landedOn = null;       // the last touchdown on another runway: { past its threshold, right of its centreline (m), driftKt, lengthFt, widthFt }
+/** As toRunway, for the last touchdown, wherever it was (instruments.js readSystems): not a number where no runway known is under it, 20 km and more from the start. */
+const touched = (along, across) => landedOn ? [landedOn.past, landedOn.right, landedOn.driftKt]
+  : Math.hypot(along, across) > 20e3 ? [NaN, NaN, NaN] : toRunway?.(along, across) ?? [along, across];
 const camera = newCamera();
 // The view: from the pilot's eye or outside (camera.js); the aircraft's controls as last flown, for its control surfaces.
 const view = { mode: "cockpit", yaw: 0, pitch: 0, distance: 16, height: 3.5, towerEye: null };
@@ -179,13 +183,16 @@ function feelFrame(s) {
   const ticks = s.tick - feel.tick; feel.tick = s.tick;
   if (!onGround) feel.air += ticks / hz;
   if (onGround && !feel.wasGround && feel.air > 0.4 && s.status === 0) {
-    const ys = !sr71 && core.schema.c172_systems ? readSystems(s, core.schema, toRunway) : null, td = ys?.touchdown ?? null;
+    const line = groundLine(localRunways(runways, s.lat, s.lon), [0, 0], s.heading), [past, right] = toRunway?.(s.touchdown_along, s.touchdown_across) ?? [];
+    landedOn = line && !(past > -60 && past < (landing.lengthFt ?? 0) * FT + 60 && Math.abs(right) < landing.widthFt * FT)
+      ? { past: line.past, right: line.offset, driftKt: s.ground_speed / KT * Math.sin(s.ground_track - line.heading), lengthFt: line.length / FT, widthFt: line.runway.width / FT } : null;
+    const ys = !sr71 && core.schema.c172_systems ? readSystems(s, core.schema, touched) : null, td = ys?.touchdown ?? null;
     const sink = td ? td.sinkFpm * FT / 60 : Math.max(0, -feel.vs), groundKt = (td ? td.groundKt : s.ground_speed / KT);
     sound.touchdown(sink / FT * 60, groundKt, td?.first === "left" || td?.first === "right" ? td.first : "both");
     headTouchdown(feel.head, sink);
     feel.bounces = s.tick - feel.lastTouch < 10 * hz ? feel.bounces + 1 : 0; feel.lastTouch = s.tick;
     if (td && !training.find(l => l.id === "pattern")?.on) {
-      const v = gradeLanding(td, landing?.lengthFt ? { lengthFt: landing.lengthFt, widthFt: landing.widthFt } : null, feel.bounces);
+      const v = gradeLanding(td, landedOn ?? (landing?.lengthFt && Number.isFinite(td.alongFt) ? { lengthFt: landing.lengthFt, widthFt: landing.widthFt } : null), feel.bounces);
       showCard({ title: v.title, level: v.level, big: `${v.sink}  ·  ${v.speed}`, lines: [v.where, ...v.notes] }, 9);
     }
     feel.touchdowns = (feel.touchdowns ?? 0) + 1;
@@ -934,7 +941,7 @@ function syncControls(force = false) {
   if ($("brake").style.visibility !== brake) $("brake").style.visibility = brake;       // a brake is for the ground
   if (sysOn() && core?.schema?.c172_systems && (force || now - syncedAt > 500)) {
     syncedAt = now; paintCruise();
-    const y = readSystems(core.snapshot(), core.schema, toRunway), row = (k, v, warn) => `<span class="cap" style="align-self:center">${k}</span><span class="val"${warn ? ' style="color:var(--amber)"' : ""}>${v}</span>`;
+    const y = readSystems(core.snapshot(), core.schema, touched), row = (k, v, warn) => `<span class="cap" style="align-self:center">${k}</span><span class="val"${warn ? ' style="color:var(--amber)"' : ""}>${v}</span>`;
     $("sysRead").innerHTML = [row("RPM", Math.round(y.rpm / 10) * 10), row("Manifold", y.manifold.toFixed(1) + " in"), row("Fuel flow", y.fuelFlowGph.toFixed(1) + " gph"),
       row("Fuel L / R", `${y.fuelGal[0].toFixed(1)} / ${y.fuelGal[1].toFixed(1)} gal`), row("EGT", Math.round(y.egtF) + " °F"), row("Oil", `${Math.round(y.oilF)} °F  ${Math.round(y.oilPsi)} psi`),
       row("Bus", y.volts.toFixed(1) + " V", y.lowVoltage), row("Ammeter", (y.amps >= 0 ? "+" : "") + y.amps.toFixed(1) + " A"), row("Engine", y.running ? "running" : "stopped", !y.running),
@@ -1411,7 +1418,7 @@ function useCoreAnchor(place) {
     readEnergy = energyMeter(core.schema.tick_hz, landing.targetElevation);
     readPattern = patternLog(landing, core.schema.tick_hz);
   }
-  toRunway = landing ? runwayTerms(place, landing.threshold, landing.bearing) : null;
+  landedOn = null; toRunway = landing ? runwayTerms(place, landing.threshold, landing.bearing) : null; touched.driftSign = toRunway?.driftSign;
 }
 /**
  * Start the flight again from PLACES[where]. `old` is for links to flights that began on final before: "level", as it
@@ -2101,7 +2108,7 @@ function paint(a = 1) {
   if (liveTrace) traceState = s;
   feelFrame(s);
   // The Cessna's systems as read from this snapshot: once a frame, for the scene's cockpit, the panel and the HUD.
-  const systems = !sr71 && core.schema.c172_systems ? readSystems(s, core.schema, toRunway) : null;
+  const systems = !sr71 && core.schema.c172_systems ? readSystems(s, core.schema, touched) : null;
   // Sample once before either panel draws so the cockpit and pilot see the same tick.
   ({ readings, state: panelNow } = readPanel(s, panelNow ?? panelState(s), panelCfg, core.schema.tick_hz));
   const navReading = sr71 ? null : radio.read(core);

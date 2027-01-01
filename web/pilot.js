@@ -409,10 +409,10 @@ export function groundLine(runways, pos, heading) {
     const dn = r.b[0] - r.a[0], de = r.b[1] - r.a[1], len = Math.hypot(dn, de), un = dn / len, ue = de / len;
     const pn = pos[0] - r.a[0], pe = pos[1] - r.a[1], along = pn * un + pe * ue, right = pe * un - pn * ue;
     if (along < -60 || along > len + 60 || Math.abs(right) > r.width) continue;
-    let h = Math.atan2(ue, un), offset = right;
-    if (Math.abs(wrap(heading - h)) > Math.PI / 2) { h = wrap(h + Math.PI); offset = -right; }
+    let h = Math.atan2(ue, un), offset = right, past = along;
+    if (Math.abs(wrap(heading - h)) > Math.PI / 2) { h = wrap(h + Math.PI); offset = -right; past = len - along; }
     if (Math.abs(wrap(heading - h)) > Math.PI / 4) continue;
-    if (!best || Math.abs(offset) < Math.abs(best.offset)) best = { heading: h, offset, runway: r };
+    if (!best || Math.abs(offset) < Math.abs(best.offset)) best = { heading: h, offset, runway: r, past, length: len };
   }
   return best;
 }

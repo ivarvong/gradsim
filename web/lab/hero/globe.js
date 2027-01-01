@@ -290,9 +290,11 @@ fn farSurface(xz: vec2f, gx: vec2f, gy: vec2f, hgt: f32) -> FarS {
  * which has the next box built in a worker (data/fartravel.js) before the horizon reaches this one's edge, writes it to the
  * layer not in use a few rows a frame, and cross-fades to it.
  * near: files.js COUNTRY, the country's files (web/world/country/), for an aircraft that flies low from one airport to another:
- * two layers more, for the box about it (data/near.js) and the next, or on a phone one (fit.js nearLayers). Without it the textures and the picture are as they were. fit.js farTravel: what a phone keeps of the three.
+ * two layers more, for the box about it (data/near.js) and the next, or on a phone one (fit.js nearLayers). fit.js farTravel: what a phone keeps of the three.
  */
-export async function createFarField(gpu, mipper, far, frame, { travel = false, near: country = null } = {}) {
+export async function createFarField(gpu, mipper, far, frame, { travel = false, near: country = null, later = false } = {}) {
+  // `later`: the layers of a flight across the country only when it leaves its region (grow): till then a phone holds the photograph.
+  const all = (travel ? 3 : 2) + (country ? FIT.nearLayers : 0), held = later && country ? 2 : all; let grown = held === all;
   const { device } = gpu;
   // W rectangle of a lat-lon box as [west x, south z, 1/width, 1/height] (the world's frame: README "World interface").
   const { lat0, lon0, mNorth } = frame;      // where the page began; the origin itself can move (rebase)
@@ -300,14 +302,14 @@ export async function createFarField(gpu, mipper, far, frame, { travel = false, 
   const { inner, outer } = far.tiers, F = travel ? FIT.farTravel : { heights: FIT.far, slopes: FIT.far, colour: FIT.far }, S = inner.size / F.heights, SS = inner.size / F.slopes, C = { width: inner.colour.width / F.colour, height: inner.colour.height / F.colour };
   const f16 = (src) => { const o = new Float16Array(src.length); o.set(src); return o; };
   const arr = (label, format, w, h, layers, bpp) => {
-    const t = tex(gpu, label, format, w, h, "scr", { layers: (travel ? 3 : 2) + (country ? FIT.nearLayers : 0), mips: mipCount(w, h) });   // travel: one more, for the outer tier's next box
+    const t = tex(gpu, label, format, w, h, "scro", { layers: layers.length ? held : all, mips: mipCount(w, h) });   // travel: one more, for the outer tier's next box
     layers.forEach((data, z) => device.queue.writeTexture({ texture: t, origin: [0, 0, z] }, data, { bytesPerRow: w * bpp }, [w, h, 1]));
     return t;
   };
   const near = fewerPosts(inner, F), wide = fewerPosts(outer, F);   // (the page keeps `wide` for the way home, no longer the tiers as baked)
-  const heights = arr("far heights", "r16float", S, S, [f16(near.heights), f16(wide.heights)], 2);
-  const slopes = arr("far slopes", "rg16float", SS, SS, [f16(near.slopes), f16(wide.slopes)], 4);
-  const colour = arr("far colour", "rgba8unorm-srgb", C.width, C.height, [near.colour.data, wide.colour.data], 4);
+  let heights = arr("far heights", "r16float", S, S, [f16(near.heights), f16(wide.heights)], 2);
+  let slopes = arr("far slopes", "rg16float", SS, SS, [f16(near.slopes), f16(wide.slopes)], 4);
+  let colour = arr("far colour", "rgba8unorm-srgb", C.width, C.height, [near.colour.data, wide.colour.data], 4);
   const D = far.detail;
   const detail = tex(gpu, "far detail", "rgba8unorm", D.size, D.size, "scr", { mips: mipCount(D.size, D.size) });
   device.queue.writeTexture({ texture: detail }, D.data, { bytesPerRow: D.size * 4 }, [D.size, D.size]);
@@ -398,6 +400,12 @@ export async function createFarField(gpu, mipper, far, frame, { travel = false, 
     return changed;
   };
   const texelOf = (b) => (b.north - b.south) * mNorth / S;
+  /** The layers left for later (`more`: follow.js moreLayers); whoever bound the textures binds them again. */
+  function grow(more) {
+    if (grown) return false;
+    [heights, slopes, colour] = more(device, [heights, slopes, colour], (t) => arr(t.label, t.format, t.width, t.height, [], 0));
+    return grown = true;
+  }
   /** The world's origin moved (follow.js): every box is where it was on the globe. */
   function rebase() {
     uniforms[0] = tierW(inner.box); uniforms[1] = tierW(cur.box); uniforms[8] = tierW((next ?? cur).box);
@@ -407,8 +415,8 @@ export async function createFarField(gpu, mipper, far, frame, { travel = false, 
     if (S2.b) uniforms[12] = tierW((over1 ? S2.a : S2.b).box);
   }
   const wrapS = device.createSampler({ minFilter: "linear", magFilter: "linear", mipmapFilter: "linear", maxAnisotropy: 16, addressModeU: "repeat", addressModeV: "repeat" });
-  return { heights, slopes, colour, detail, wrapS, uniforms, boxes: { inner: inner.box, outer: outer.box }, travels: travel, rebase,
-    update: travel || country ? (lat, lon, reach) => { const a = travel ? update(lat, lon, reach) : false, b = country ? nearUpdate(lat, lon) : false; return a || b; } : null,
+  return { get heights() { return heights; }, get slopes() { return slopes; }, get colour() { return colour; }, grow, detail, wrapS, uniforms, boxes: { inner: inner.box, outer: outer.box }, get travels() { return travel && grown; }, rebase,
+    update: travel || country ? (lat, lon, reach) => { if (!grown) return false; const a = travel ? update(lat, lon, reach) : false, b = country ? nearUpdate(lat, lon) : false; return a || b; } : null,
     /** The box about the aircraft that is in the picture ({ south, west, north, east }), or null; whether another is on its way. */
     near: () => (near2.b ?? near2.a)?.box ?? null, nearComing: () => near2.asking || !!near2.writing || !!near2.b,
     /** Whether the drawn boxes cover the view (a still waits for it). */

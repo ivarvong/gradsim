@@ -61,14 +61,12 @@ export function airportFromRunways(airport, frame) {
 export const NO_TREES = { count: 0, bounds: [1e9, 0, 1e9, 1e9, 0, 1e9] };
 
 // ---- the square of a region made on the way (data/made.js, which only a worker reads): where it lies
-/** Cells along a side: a quarter of a degree, as a baked region. The square is moved in whole blocks of STEP cells, so that the trees' tiles stay whole, once the aircraft is DRIFT of them from its middle. */
-export const SIDE = 900, STEP = 16, DRIFT = 11;
+/** Cells along a side: a quarter of a degree, as a baked region. The square is moved in whole blocks of STEP cells, so that the trees' tiles stay whole. */
+export const SIDE = 900, STEP = 16;
 /** Arc seconds a degree. */
 export const HOUR = 3600;
 /** The square about a place: { south, west } in arc seconds, whole blocks. */
 export const squareAt = (lat, lon) => { const s = (v) => Math.round((v * HOUR - SIDE / 2) / STEP) * STEP; return { south: s(lat), west: s(lon) }; };
-/** Whether the aircraft has gone far enough from the middle for another square. */
-export const left = (q, lat, lon) => Math.abs(lat * HOUR - q.south - SIDE / 2) > DRIFT * STEP || Math.abs(lon * HOUR - q.west - SIDE / 2) > DRIFT * STEP;
 
 /** Bilinear over an L x L lattice at (a, b), each 0..1. */
 export const latticeAt = (v, L = Math.sqrt(v.length)) => (a, b) => {

@@ -286,7 +286,7 @@ export async function createHeroRenderer(canvas, opts = {}) {
   // ?sv=0: no large-scale sky visibility or bounce (skyvis.js), for A/B against the reference.
   const SKYVIS_ON = (typeof location !== "undefined" ? new URLSearchParams(location.search).get("sv") : null) !== "0";
   const SKYVIS_BOUNCE = (typeof location !== "undefined" ? new URLSearchParams(location.search).get("svb") : null) === "1";
-  const terrain = await createTerrain(own("terrain"), frameBuffer, shadowFrames, world, objects, mipper, GB, status, { vegetation: !!opts.vegetationModule, prof, maps, travel: firstType === "sr71" || !!opts.country, near: opts.country ?? null });
+  const terrain = await createTerrain(own("terrain"), frameBuffer, shadowFrames, world, objects, mipper, GB, status, { vegetation: !!opts.vegetationModule, prof, maps, travel: firstType === "sr71" || !!opts.country, later: !world.made, near: opts.country ?? null });
   if (late) { if (airport) objects.airport = (await airport).airport; mark("objects"); }
   const skyVis = await createSkyVis(own("terrain"), terrain, { bounce: SKYVIS_BOUNCE, prof });
   const sceneryHeld = [];

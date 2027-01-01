@@ -2,13 +2,17 @@
 // flight's first picture is long there. The renderer hands over what it holds; what it draws with is changed between two frames.
 import { job, prepareAsset } from "../../gfx/jobs.js";
 import { loadHeroWorld, madeWorld } from "./data/world.js";
-import { squareAt, left, SIDE } from "./data/region.js";
+import { squareAt, SIDE, STEP, HOUR } from "./data/region.js";
 import { terrainMaps } from "./terrain-maps.js";
 import { canopyBytes } from "./veg/place.js";
 import { loadPlaced } from "./data/objects.js";
 import { makeFrame, setOrigin } from "./data/frame.js";
 
 const RAD = Math.PI / 180;
+/** The square made on the way (data/made.js) is moved once the aircraft is this many blocks from its middle. */
+const DRIFT = 11;
+/** Whether the aircraft has gone far enough from the middle for another square. */
+export const left = (q, lat, lon) => Math.abs(lat * HOUR - q.south - SIDE / 2) > DRIFT * STEP || Math.abs(lon * HOUR - q.west - SIDE / 2) > DRIFT * STEP;
 /**
  * The world's origin goes to (lat0, lon0): `frame`, which the modules share, becomes that place's. What is drawn lies on a flat chart that is true at its
  * origin: two degrees of latitude away a mile east is two per cent too long on it, and a runway points half a degree wrong. Answers how a place in the old
@@ -19,6 +23,42 @@ export function moveOrigin(frame, lat0, lon0) {
   const kx = frame.mEast / was.mEast, kz = frame.mNorth / was.mNorth, dx = (was.lon0 - lon0) * frame.mEast, dz = -(was.lat0 - lat0) * frame.mNorth;
   return { kx, kz, dx, dz, x: (v) => v * kx + dx, z: (v) => v * kz + dz, /** A map's place, [x0, z0, 1 / width, 1 / depth]. */ rect: (r) => [r[0] * kx + dx, r[1] * kz + dz, r[2] / kx, r[3] / kz] };
 }
+
+/** The far field's textures with all their layers (`make`), the two a region holds copied over from the old ones, which are given back (globe.js grow). */
+function moreLayers(device, old, make) {
+  const enc = device.createCommandEncoder(), out = old.map((t) => {
+    const n = make(t);
+    for (let m = 0; m < t.mipLevelCount; m++) enc.copyTextureToTexture({ texture: t, mipLevel: m }, { texture: n, mipLevel: m }, [Math.max(1, t.width >> m), Math.max(1, t.height >> m), 2]);
+    return n;
+  });
+  device.queue.submit([enc.finish()]); for (const t of old) t.destroy();
+  return out;
+}
+
+/**
+ * `slide(texture, from, to)`: a map over the region (x0, z0, 1/width, 1/depth in W) redrawn for where the region is now, what lies past the old one's edge as the edge
+ * was. For what takes many frames to work out again and should not go missing meanwhile.
+ */
+function createSlide(device) {
+  const pipes = new Map(), ub = device.createBuffer({ size: 16, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+  const lin = device.createSampler({ minFilter: "linear", magFilter: "linear" });
+  const code = "@group(0) @binding(0) var<uniform> m: vec4f; @group(0) @binding(1) var t: texture_2d<f32>; @group(0) @binding(2) var s: sampler;\n" +
+    "@vertex fn vs(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f { return vec4f(f32(i & 1u) * 4.0 - 1.0, f32(i >> 1u) * 4.0 - 1.0, 0.0, 1.0); }\n" +
+    "@fragment fn fs(@builtin(position) p: vec4f) -> @location(0) vec4f { return textureSampleLevel(t, s, p.xy / vec2f(textureDimensions(t)) * m.zw + m.xy, 0.0); }";
+  const module = device.createShaderModule({ label: "slide", code });
+  return (texture, from, to) => {
+    const { format, width, height } = texture;
+    if (!pipes.has(format)) pipes.set(format, device.createRenderPipeline({ label: "slide", layout: "auto", vertex: { module, entryPoint: "vs" }, fragment: { module, entryPoint: "fs", targets: [{ format }] }, primitive: { topology: "triangle-list" } }));
+    const pipe = pipes.get(format), copy = device.createTexture({ label: "slide", format, size: [width, height], usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST });
+    device.queue.writeBuffer(ub, 0, new Float32Array([(to[0] - from[0]) * from[2], (to[1] - from[1]) * from[3], from[2] / to[2], from[3] / to[3]]));
+    const enc = device.createCommandEncoder({ label: "slide" });
+    enc.copyTextureToTexture({ texture }, { texture: copy }, [width, height]);
+    const pass = enc.beginRenderPass({ colorAttachments: [{ view: texture.createView(), loadOp: "load", storeOp: "store" }] });
+    pass.setPipeline(pipe); pass.setBindGroup(0, device.createBindGroup({ layout: pipe.getBindGroupLayout(0), entries: [{ binding: 0, resource: { buffer: ub } }, { binding: 1, resource: copy.createView() }, { binding: 2, resource: lin }] }));
+    pass.draw(3); pass.end(); device.queue.submit([enc.finish()]); copy.destroy();
+  };
+}
+
 /** rebuilding(), eyeNow(): the renderer's, as they are; cut(): drop the picture's history; dropped(): the region's own parts are gone; arrived(): other things stand. */
 export function createFollow({ world, frame, opts, base, MODS, terrain, clouds, objects, objectOpts, jobs, join, device, Q, rebuilding, eyeNow, cut, dropped, arrived }) {
   const HOME = { ...world.manifest.terrain }, KM = 1 / 111.32, START = { at: world.made ? [world.manifest.airports[0].lat, world.manifest.airports[0].lon] : [frame.lat0, frame.lon0] };
@@ -26,7 +66,7 @@ export function createFollow({ world, frame, opts, base, MODS, terrain, clouds, 
   const inside = (lat, lon) => Math.min(lat - HOME.south, HOME.north - lat, (lon - HOME.west) * Math.cos(lat * RAD), (HOME.east - lon) * Math.cos(lat * RAD)) / KM;
   /** `into`, an object others hold, becomes `from`. */
   const become = (into, from) => { for (const k of Object.keys(into)) if (!(k in from)) delete into[k]; return Object.assign(into, from); };
-  let coming = false, tryAgain = 0;
+  const slide = createSlide(device); let coming = false, tryAgain = 0;
   /**
    * Per frame: the land the parts draw goes with the aircraft. A baked region is left 2 km before its edge, where its woods end in
    * front of the eye, and its roads, houses and photograph are let go of: a phone holds one place at a time. Coming back, they are brought again 5 km inside.
@@ -62,7 +102,7 @@ export function createFollow({ world, frame, opts, base, MODS, terrain, clouds, 
       const eye = eyeNow() ?? [0, 0, 0]; moved = moveOrigin(frame, to.lat0, to.lon0);
       clouds.slide(moved.x(eye[0]) - eye[0], moved.z(eye[2]) - eye[2]); swap?.(); cut();
     }
-    terrain.setRegion(maps, moved); veg?.setRegion(woods, was, moved);
+    terrain.setRegion(maps, moved, { moreLayers, slide }); veg?.setRegion(woods, was, moved);
     arrived();      // the shadows' kept cascades are drawn again
   }
   async function comeHome() {

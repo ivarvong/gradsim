@@ -63,9 +63,9 @@ export function systemAlerts(y, onGround) {
   for (const k of y.failed ?? []) out.push({ key: "fail:" + k, text: String(k).toUpperCase().replace(/_/g, " ") + " FAIL", level: "warning" });
   if (y.flapSplit > 2) out.push({ key: "flapsplit", text: "FLAP SPLIT", level: "warning" });
   if (y.touchdown && onGround) {
-    const t = y.touchdown, side = Math.abs(t.acrossFt).toFixed(0) + (t.acrossFt >= 0 ? " ft R" : " ft L");
-    out.push({ key: `td:${t.sinkFpm.toFixed(0)}:${t.alongFt.toFixed(0)}`, text: `TOUCHDOWN ${Math.round(t.sinkFpm)} fpm, ${side}, ${Math.round(t.alongFt)} ft in, ${t.first} first`,
-      short: `${Math.round(t.sinkFpm)} fpm, ${side}, ${Math.round(t.alongFt)} ft in, ${t.first} first`, level: "info" });
+    const t = y.touchdown, where = Number.isFinite(t.alongFt) ? `${Math.abs(t.acrossFt).toFixed(0)} ft ${t.acrossFt >= 0 ? "R" : "L"}, ${Math.round(t.alongFt)} ft in, ` : "";
+    out.push({ key: `td:${t.sinkFpm.toFixed(0)}:${t.alongFt.toFixed(0)}`, text: `TOUCHDOWN ${Math.round(t.sinkFpm)} fpm, ${where}${t.first} first`,
+      short: `${Math.round(t.sinkFpm)} fpm, ${where}${t.first} first`, level: "info" });
   }
   return out;
 }

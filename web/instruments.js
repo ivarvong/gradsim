@@ -289,9 +289,9 @@ export function readSystems(s, schema, toRunway = null) {
   const named = (value, list) => (schema[list] ?? []).filter((_, i) => (value >>> i) & 1);
   // The core's touchdown is along and across its anchor (where the flight began); `toRunway` (world.js runwayTerms)
   // makes it past the threshold and right of the centreline. Without it the anchor is taken to be the threshold.
-  const [tdAlong, tdAcross] = toRunway ? toRunway(s.touchdown_along, s.touchdown_across) : [s.touchdown_along, s.touchdown_across];
+  const [tdAlong, tdAcross, tdDrift] = toRunway ? toRunway(s.touchdown_along, s.touchdown_across) : [s.touchdown_along, s.touchdown_across];
   const td = s.touchdown > 0.5 ? {
-    sinkFpm: s.touchdown_sink_rate / FT * 60, groundKt: s.touchdown_ground_speed / KT, driftKt: (toRunway?.driftSign ?? 1) * s.touchdown_drift / KT,
+    sinkFpm: s.touchdown_sink_rate / FT * 60, groundKt: s.touchdown_ground_speed / KT, driftKt: tdDrift ?? (toRunway?.driftSign ?? 1) * s.touchdown_drift / KT,
     crabDeg: s.touchdown_crab / DEG, alongFt: tdAlong / FT, acrossFt: tdAcross / FT,
     pitchDeg: s.touchdown_pitch / DEG, bankDeg: s.touchdown_roll / DEG, first: (schema.c172_wheels ?? [])[s.touchdown_wheel] ?? "?",
   } : null;
