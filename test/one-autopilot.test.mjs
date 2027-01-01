@@ -23,8 +23,10 @@ test("the switch on the Systems sheet and the Q key are one thing, the airplane'
 
 test("a program that holds a heading is loaded, engaged and taken back in Programs, and Q gives the airplane to its own", { skip }, async () => {
   sheet("sysBtn"); sheet("programsBtn"); click("example-heading_hold"); await until(() => aboard().includes("heading_hold"));
-  assert.ok(!has("knob-heading_hold-heading-up"), "no knobs before it flies"); click("program-heading_hold"); fly(1);
-  assert.equal(sim.ap().on, true); assert.ok($("programsBtn").classList.contains("on")); const was = sim.ap().heading; click("knob-heading_hold-heading-up"); fly(0.5); assert.ok(Math.abs(sim.ap().heading - was - Math.PI / 180) < 1e-6);
+  assert.ok(!has("knob-heading_hold-heading-up"), "no knobs before it flies");
+  // With the keyboard's focus on the switch, as after a press in Chrome.
+  const list = $("aboard").children[0]; list.contains = (e) => all(list).includes(e); click("program-heading_hold"); document.activeElement = has("program-heading_hold"); fly(1);
+  assert.equal(sim.ap().on, true); assert.ok($("programsBtn").classList.contains("on")); const was = sim.ap().heading; click("knob-heading_hold-heading-up"); fly(0.5); assert.ok(Math.abs(sim.ap().heading - was - Math.PI / 180) < 1e-6); document.activeElement = null;
   press("KeyQ"); fly(1); assert.deepEqual([sim.ap().on, sim.cruise().on], [false, true], "one at a time");
   click("program-heading_hold"); fly(1.1); assert.deepEqual([sim.ap().on, sim.cruise().on], [true, false]);
   click("program-heading_hold"); assert.equal(sim.ap().on, false); assert.equal(sim.programs.flies("pitch"), false, "taken back"); click("remove-heading_hold"); assert.deepEqual(aboard(), []);

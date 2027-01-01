@@ -1175,7 +1175,7 @@ function deckRead() {
     panel: deckPanel ? structuredClone(deckPanel) : null,
     ...(training ? { training: structuredClone(training) } : {}),
     hud: deckHud && !reportOn ? { ...deckHud } : null,
-    stallHorn: pilot.horn, autoRudder: assistIsOn(), attitudeHold: !sr71 && keyHoldIsOn(), autopilot: ap.on,
+    stallHorn: pilot.horn, autoRudder: assistIsOn(), attitudeHold: !sr71 && keyHoldIsOn(), autopilot: ap.on || cruise.on,
     parkingBrake: parking, result: feel.card ? [feel.card.title, feel.card.big, ...feel.card.lines] : null,
   };
 }

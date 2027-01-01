@@ -213,7 +213,7 @@ export async function createProgramsPage({ core, vehicle, manifest, bearingAndDi
     }
     return out;
   }
-  let drawnAt = -1;
+  let drawnAt = -1, drawn = "";
   /** The sheet's part (while it is `open`) and the pictures: call it once a frame; it does nothing when nothing changed. */
   function show(open, now) {
     for (const p of host.programs) {
@@ -231,6 +231,9 @@ export async function createProgramsPage({ core, vehicle, manifest, bearingAndDi
       if (!(now - s.read < 1000)) { s.read = now; s.canvas.setAttribute("aria-label", `${p.name}: ${p.picture.ops.filter(([op]) => op === "text").map((o) => o[1]).join(" ")}`); }
     }
     for (const [name, s] of shows) if (!host.programs.some((p) => p.name === name)) { s.canvas.remove(); shows.delete(name); }
+    // A program says which knobs it has when it runs: the list is made again for them, whatever has the keyboard's focus.
+    const shape = host.programs.map((p) => `${p.name} ${p.running} ${p.engaged} ${[...p.knobs.keys()]}`).join("\n");
+    if (shape !== drawn) { drawn = shape; stale = true; }
     if (!open || (!stale && now - drawnAt < 1000)) return;
     // A button under a finger, or with the keyboard's focus, stays: the list is made again when it is free, or something was pressed.
     if (!stale && cards.contains?.(document.activeElement)) return;
