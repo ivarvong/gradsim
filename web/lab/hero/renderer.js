@@ -313,7 +313,7 @@ export async function createHeroRenderer(canvas, opts = {}) {
     return (await fetch(new URL(file.file, root), { priority: "low" })).arrayBuffer();   // asked for when the first frame is drawn: the picture doesn't wait for them
   }, async () => {
     const root = opts.root ?? base, map = (await (await fetch(new URL("regions.json", root))).json()).sky?.moon_albedo;
-    return map && { bytes: await (await fetch(new URL(map.file, root))).arrayBuffer(), mean: map.near_side_mean };
+    return map && { bytes: await (await fetch(new URL(map.file, root), { priority: "low" })).arrayBuffer(), mean: map.near_side_mean };
   }, mipper) : null;
   const hiz = createHiZ(own("lighting"), { onDemand: !!opts.page });
   spans(atmo, "sky", "buildStatic", "update"); spans(terrain, "terrain", "update", "draw", "drawShadow"); spans(skyVis, "terrain", "update");
