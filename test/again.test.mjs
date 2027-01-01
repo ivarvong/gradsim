@@ -42,7 +42,7 @@ test("a part costs itself, not the size of the rest; two at once can't be told a
   assert.deepEqual(plan("vegetation"), { start: true, past: [0], smaller: false, without: ["vegetation"] });
   assert.deepEqual(plan("vegetation", { without: ["vegetation"] }), { start: true, past: [0], smaller: true, without: ["vegetation"] });
   assert.deepEqual(plan("clouds+occlusion"), { start: true, past: [0], smaller: true, without: [] });
-  assert.equal(partOf("destroyed; at=objects start=2 size=phone"), "objects"); assert.equal(partOf("no light"), ""); assert.equal(partOf(undefined), "");
+  assert.equal(partOf("destroyed; at=objects start=2 size=phone"), "objects"); assert.equal(partOf("no light; at=clouds start=1"), ""); assert.equal(partOf(undefined), "");
 });
 
 test("a computer: as it was the first time, then as a phone", () => {

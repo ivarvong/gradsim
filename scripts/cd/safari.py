@@ -83,9 +83,11 @@ def main():
         name = v["name"]; ask = quote(json.dumps({k: v[k] for k in ("name", "phone", "plant") if k in v})); began = time.time()
         r = run("open", "-a", "Safari", f"http://localhost:{port}/?{v['query']}&look={ask}")
         if r.returncode: sys.exit("Safari did not open: " + r.stderr)
-        while time.time() - began < WAIT and not any(x["kind"] == "done" for x in said.get(name, [])): time.sleep(0.5)
+        planted = v.get("plant") == "no light"
+        over = lambda got: any(x["kind"] == "done" for x in got) or planted and any(x["start"] > 1 for x in got)   # that page starts itself again, as it should
+        while time.time() - began < WAIT and not over(said.get(name, [])): time.sleep(0.5)
         run("osascript", "-e", 'quit app "Safari"'); time.sleep(2)
-        got = said.get(name, []); wrong = verdict(got, 2 if v.get("plant") == "lost once" else 1); planted = v.get("plant") == "no light"; ok = bool(wrong) == planted; bad += not ok
+        got = said.get(name, []); wrong = verdict(got, 2 if v.get("plant") == "lost once" else 1); ok = bool(wrong) == planted; bad += not ok
         for i, p in enumerate(x for x in got if x["kind"] == "picture" and x["jpg"]):
             open(f"{out}/{name.replace(', ', ' ').replace(' ', '-')}-{i + 1}.jpg", "wb").write(base64.b64decode(p["jpg"].split(",")[-1]))
             if "--log-pictures" in sys.argv: print("@picture", name.replace(" ", "-"), i + 1, p["jpg"].split(",")[-1])

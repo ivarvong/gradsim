@@ -34,8 +34,8 @@ export function planAgain(past, now, { phone = false, hidden = false, part = "",
   if (without.length < PARTS.length) return { ...next, without: [...PARTS] };
   return recent.length ? { ...same, start: false } : next;   // nothing lighter is left; but it did hold for a good while
 }
-/** The part named in a failure's report (gpu.js story). */
-export const partOf = (detail) => /\bat=(\S+)/.exec(String(detail ?? ""))?.[1] ?? "";
+/** The part named in a failure's report (gpu.js story). A world without light is no part's doing: whatever was coming in then only came in. */
+export const partOf = (detail) => (/^no light/.test(String(detail ?? "")) ? "" : /\bat=(\S+)/.exec(String(detail ?? ""))?.[1] ?? "");
 
 /**
  * Listen for both. `save`: put the flight in the address. `say`: show the visitor a line. Returns the line for this start (it follows a

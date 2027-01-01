@@ -27,6 +27,7 @@ export async function initGPU(canvas = null) {
   const flight = createFlight(device), tell = (type, what) => globalThis.dispatchEvent?.(new CustomEvent(type, { detail: [what, gpu?.story()].filter(Boolean).join("; ") }));
   let gpu = null;
   device.addEventListener("uncapturederror", (e) => {
+    if (released.has(device)) return;   // what was still on its way when this page let go
     const why = e.error.message; errors.push(why); console.error("GPU:", why);
     if (errors.length > 3) return;
     tell("sim:gpuerror", why.slice(0, 90));
