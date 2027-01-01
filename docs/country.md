@@ -52,7 +52,7 @@ country's: a table of 8,000 is more than a program can go through (docs/programs
 where the file has one, town; the nearest first). Going to one puts its magnetic bearing, distance, time and fuel left there between the buttons
 at the top, by the ground speed and fuel flow of the moment; standing still they are a plan at the crossing's mean and carry a "~".
 
-**A long leg with no hands** (`web/cruise.js`): the Systems sheet works the airplane's own autopilot (docs/systems-state.md): a heading, or the course to the field,
+**A long leg with no hands** (`web/cruise.js`): the Systems sheet, and the Q key, work the airplane's own autopilot (docs/systems-state.md), the only one the Cessna comes with: a heading, or the course to the field,
 and a height it climbs or descends to and holds, giving way under 70 kt. Its knobs are turned as `set` lines of the log, only when something changes. Under it,
 or any program that has the stick, time runs 2, 4 or 8 times as fast: more ticks a frame, the same ticks. It is back to 1 the moment a hand moves the
 stick, the autopilot lets go, the airplane is under 1,000 ft over the ground, the ground ahead is late, the engine stops, 10 NM are left, or the flight is paused.

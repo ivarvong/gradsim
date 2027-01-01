@@ -878,7 +878,7 @@ function keepRate() {
 }
 for (const [id, f] of [["sSteer", steer], ["sRate", (v) => askRate(Number(v))]]) for (const b of $(id).querySelectorAll("button")) b.addEventListener("click", (e) => { e.preventDefault(); f(b.dataset.v); });
 function paintCruise() {
-  $("cruise").hidden = !hasCruise();
+  $("cruise").hidden = !hasCruise(); $("sysBtn").classList.toggle("on", cruise.on);
   if (!core || !hasCruise() || sheet !== "systems") return;
   const air = core.get("contacts") === 0, bug = core.panel().heading_bug, set = !cruise.on ? "off" : cruise.course ? "course" : "heading";
   $("systems").classList.toggle("flying", air);
@@ -886,14 +886,15 @@ function paintCruise() {
   for (const b of $("sRate").querySelectorAll("button")) b.classList.toggle("on", Number(b.dataset.v) === rate);
   $("steerCourse").textContent = going ? "To " + icao(going.id) : "Course";
   $("apHeading").textContent = cruise.on ? String(bug || 360).padStart(3, "0") + "°" : "–"; $("apAltitude").textContent = cruise.on ? cruise.altitude.toLocaleString("en-US") + " ft" : "–";
+  const theirs = !cruise.on && !!programs?.replaces(); $("steerRow").hidden = theirs;   // one switch by this name
   // What only an autopilot that flies can do is there while one does.
   for (const id of ["apHeadingRow", "apAltitudeRow"]) $(id).hidden = !cruise.on;
   $("rateRow").hidden = !autopilotFlies();
-  $("apNote").textContent = cruise.on ? "The throttle and the mixture stay yours. The stick takes the airplane back." : air ? "Time can run faster while it flies." : "It engages once you are airborne. Time can run faster while it flies.";
+  $("apNote").textContent = theirs ? "Your own program has its place. The switch is in Programs." : cruise.on ? "The throttle and the mixture stay yours. The stick takes the airplane back." : air ? "Time can run faster while it flies." : "It engages once you are airborne. Time can run faster while it flies.";
 }
 
 // ---- The Programs sheet: what can fly or draw beside the pilot, each with one switch ---------------------------------
-// The programs aboard, the autopilot first, are listed by programs/page.js. Under them, the page's own four training displays:
+// The programs aboard are listed by programs/page.js. Under them, the page's own four training displays:
 // a display's row is { id, name, does, on, set }.
 function programRows() {
   const row = (id, name, does) => { const l = training.find((t) => t.id === id); return { id, name, does, on: l.on, set: (on) => { setFlightLayer(id, on); ensureFrame(); noteFlight(); } }; };
@@ -1352,8 +1353,8 @@ function flownNow() {
 let core = null, renderer = null, recorder = null, replay = null, world = null, deviceKind = "?";
 /** The checkride (checkride/page.js), when the link names a mission (`?mission=`) or carries a flight to verify (`#c=`). */
 let checkride = null;
-// What flies, draws and talks from outside the page: the aircraft's own autopilot and whatever the visitor has loaded
-// (programs/page.js; docs/programs.md). `ap` is what the aircraft's own is doing now, for the readout and the heading bug.
+// What flies, draws and talks from outside the page: the SR-71's autopilot and whatever the visitor has loaded
+// (programs/page.js; docs/programs.md). `ap` is what the autopilot among them is doing now, for the readout and the heading bug.
 let programs = null;
 let sr71 = null;             // ?vehicle=sr71: the SR-71A's hooks (sr71-page.js), or null for the C172
 const ap = { on: false, heading: 0, pitch: 0, mach: NaN };
@@ -1615,7 +1616,7 @@ function resumeKept(last) {
   if (last?.hands) {
     const { cab: c, stickHands: whose, ...h } = last.hands;
     Object.assign(input, h.input); yoke = h.yoke; handYoke = h.handYoke; assist = h.assist; keyHold = h.keyHold; trimKey = h.trimKey; stickHands = whose; if (!sr71) Object.assign(cab, c);
-    for (const [name, was] of last.programs ?? []) { const p = programs?.host.programs.find((q) => q.name === name); if (p && was) programs.host.resume(p, was); }
+    for (const [name, was] of last.programs ?? []) { const p = programs?.keptAs(name); if (p && was) programs.host.resume(p, was); }
     notePrograms(); going = last.going ?? null; Object.assign(cruise, last.cruise);
   }
   // From a link alone: what its panel says the autopilot is doing, at the height it is at.
@@ -1781,14 +1782,19 @@ function showLog() {
 }
 /** Something the pilot should read now: a program's word, or why one stopped. It goes by itself. */
 function tellPilot(text) { showMsg(text); setTimeout(() => { if ($("msg").textContent === text) showMsg(""); }, 1500 + 60 * text.length); }
-/** What the aircraft's own autopilot is doing now. */
+/** What the autopilot among the programs is doing now. */
 function notePrograms() {
   const was = ap.on, now = programs?.autopilot();
   ap.on = now?.on ?? false;
   if (Number.isFinite(now?.heading)) { ap.heading = now.heading; ap.pitch = now.pitch; ap.mach = now.mach; }
   if (was !== ap.on) paintPrograms();
 }
-function toggleAutopilot() { if (programs && mode === "live") { programs.toggle(); notePrograms(); } }
+/** The Q key, and a controller's button: the airplane's own, or the visitor's program in its place. */
+function toggleAutopilot() {
+  if (mode !== "live") return;
+  if (hasCruise() && (cruise.on || !programs?.replaces())) setCruise(!cruise.on);
+  else if (programs) { programs.toggle(); notePrograms(); }
+}
 /** A program has moved a lever or a switch: the pilot's own is there now. */
 function moveLever(name, wire) {
   if (sr71) return sr71.lever(name, wire, input);
@@ -2413,13 +2419,13 @@ async function startBench() {
   showReport(doc, { again: startBench, close: () => { benchActive = false; setPaused(false); last = performance.now(); ensureFrame(); } });
 }
 
-/** The programs aboard, the aircraft's own autopilot among them. The page flies without them too: a failure here is a warning. */
-async function boardPrograms() {
+/** The programs aboard. The page flies without them too: a failure here is a warning. `hold`: the flight goes on with the heading hold (programs/page.js). */
+async function boardPrograms(hold = false) {
   try {
     const { createProgramsPage } = await import("./programs/page.js");
     programs = await createProgramsPage({ core, vehicle: runtime.vehicle, manifest: aboardFields ?? world.manifest, bearingAndDistance, bytes, box: $("aboard"), glass: $("pictures"),
       wind: () => ({ from: flightWind.surface.dir * DEG, speed: flightWind.surface.speed }), utc: (tick) => epoch.getTime() / 1000 + tick / core.schema.tick_hz,
-      set: (name, value) => { core.set(name, value); recorder.noteSet(core.get("tick"), name, value); }, lever: moveLever, message: tellPilot, changed: () => { notePrograms(); paintPrograms(); ensureFrame(); }, store,
+      set: (name, value) => { core.set(name, value); recorder.noteSet(core.get("tick"), name, value); }, lever: moveLever, message: tellPilot, changed: () => { notePrograms(); paintPrograms(); paintCruise(); ensureFrame(); }, store, hold,
       // Another Cessna, three miles out on this runway's final, for whoever works the tower.
       arrival: sr71 ? null : async () => {
         const second = await loadCore(await bytes("sim.wasm"));
@@ -2429,7 +2435,7 @@ async function boardPrograms() {
       } });
     if (recorder) programs.restart(core.get("tick"));
   } catch (err) { console.warn("no programs: " + err); }
-  paintPrograms();
+  paintPrograms(); paintCruise();
 }
 /** The heading a program aboard says it holds, magnetic degrees, or null. */
 function headingBug() { if (cruise.on) return core.panel().heading_bug; const v = programs?.host.bus("heading_bug") ?? NaN; return Number.isFinite(v) ? v / DEG - (panelCfg.variationEast ?? 0) : null; }
@@ -2669,7 +2675,9 @@ export async function bootFlight(scene, catalog = null) {
     // The SR-71 flies with its stability system from the first tick, and a link may have the autopilot on. Otherwise programs come
     // aboard behind the first picture, which doesn't wait for them.
     const atOnce = !!(sr71 || scene.state);
-    if (atOnce) await boardPrograms();
+    // A link from when a program was the Cessna's autopilot goes on with it, and so does one whose core has no autopilot the page can work.
+    const then = !sr71 && scene.state?.ok ? decodeState(scene.state.text) : null, auto = then?.ok && then.state.page.vehicle.length % 6 === 3 ? then.state.page.vehicle.slice(-3) : [];
+    if (atOnce) await boardPrograms(!!then && (!hasCruise() || auto[0] === 1));
     performance.mark("sim:spawn-start");
     reset();
     performance.mark("sim:spawn-ready");
@@ -2704,7 +2712,7 @@ export async function bootFlight(scene, catalog = null) {
     // The tab says what is flown and where, not the default place.
     document.title = `${sr71 ? "SR-71A" : "Cessna 172"}: ${airport.name}`;
     $("sysBtn").hidden = !runtime.aircraft.systems;
-    const exercise = { ils: "Established on the final segment, with NAV 1 tuned. Fly by hand, or use the autopilot for heading and pitch. It does not capture the beam.",
+    const exercise = { ils: "Established on the final segment, with NAV 1 tuned. Fly by hand, or use the autopilot for heading and height. It does not capture the beam.",
       power180: "Abeam the target, 1,000 ft up, 85 KIAS, flaps up. Power starts at idle, and stays yours.",
       downwind: "Abeam the target, 1,000 ft up, 85 KIAS, flaps up. Fly a touch-and-go and carry on round." }[where];
     if (checkride && (checkride.verifyHash() || checkride.briefing())) { /* the checkride's own sheet */ }
@@ -2737,7 +2745,7 @@ export async function bootFlight(scene, catalog = null) {
       programs,
       /** The airplane's own autopilot as the Systems sheet has it (cruise.js), how many times as fast time runs, and the field the flight goes to. */
       cruise: () => ({ ...cruise }), rate: () => rate, going: () => going,
-      /** The aircraft's own autopilot: toggle it, and read what it is doing. */
+      /** What the Q key does; and what the autopilot among the programs is doing (the SR-71's, a visitor's own, the heading hold). */
       autopilot: () => toggleAutopilot(), unsettled: () => renderer.unsettled(), ap: () => { const p = programs?.own() ?? null; return { loaded: p !== null, on: ap.on, calls: p?.calls ?? 0, ms: p?.ms ?? 0, heading: ap.heading, pitch: ap.pitch }; },
       sr71: () => sr71?.state() ?? null,
       /** The address of this instant, written now (Copy link without the clipboard), and what became of the state this page was opened with. */

@@ -447,16 +447,16 @@ test("runway lights by day: off, as an airport has them, and on only for a check
   assert.equal(sim.runwayLights(false), false); assert.equal(seen.runwayLightsByDay, false);
 });
 
-test("Programs has the autopilot and the training displays, each with one switch that says how it stands", { skip }, () => {
+test("Programs has the training displays, each with one switch that says how it stands, and the autopilot's is on the Systems sheet", { skip }, () => {
   sim.start("final"); frames(2);
   const lines = () => $("programLines").children.map((l) => l.children[1]);
   const every = (n) => [n, ...(n.children ?? []).flatMap(every)];
   const row = (id) => [...lines(), ...every($("aboard"))].find((b) => b?.id === "program-" + id);
   $("programsBtn").fire("pointerdown"); assert.equal(open("programs"), true);
   assert.deepEqual(lines().map((b) => b.id), ["approach", "pattern", "energy", "ils"].map((n) => "program-" + n));
-  assert.ok(row("autopilot"), "aboard, with the programs that fly");
-  row("autopilot").fire("click"); assert.equal(sim.ap().on, true); assert.equal(row("autopilot").textContent, "On"); assert.equal($("programsBtn").classList.contains("on"), true);
-  press("KeyQ"); assert.equal(sim.ap().on, false); assert.equal(row("autopilot").textContent, "Off", "the key and the switch are one thing"); assert.equal($("programsBtn").classList.contains("on"), false);
+  assert.equal(row("autopilot"), undefined, "the airplane's own, and no program");
+  press("KeyQ"); assert.equal(sim.cruise().on, true); assert.equal($("sysBtn").classList.contains("on"), true); assert.equal($("programsBtn").classList.contains("on"), false);
+  press("KeyQ"); assert.equal(sim.cruise().on, false); assert.equal($("sysBtn").classList.contains("on"), false);
   row("energy").fire("click"); frames(1); assert.ok(sim.layers().find((l) => l.id === "energy").on); assert.match(location.search, /show=energy/);
   row("energy").fire("click"); assert.ok(!sim.layers().find((l) => l.id === "energy").on);
   $("programsBtn").fire("pointerdown"); assert.equal(open("programs"), false);

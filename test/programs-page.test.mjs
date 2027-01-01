@@ -13,22 +13,23 @@ const has = (id) => all($("aboard")).find((e) => e.id === id), click = (id) => {
 const get = (n) => sim.core.get(n), aboard = (name) => sim.programs.host.programs.find((p) => p.name === name);
 const until = async (done, what) => { for (let k = 0; k < 400 && !done(); k++) await idle(10); assert.ok(done(), `${what}: ${texts().join(" | ")}`); };
 
-test("the Cessna comes with its autopilot aboard as a program, and Q engages it", { skip }, () => {
-  assert.deepEqual(sim.programs.host.programs.map((p) => p.name), ["autopilot"]);
-  $("fly").fire("click"); fly(1); press("KeyQ"); fly(2);
+test("the Cessna comes with no program aboard, and the heading hold is an example", { skip }, async () => {
+  assert.deepEqual(sim.programs.host.programs, []);
+  $("fly").fire("click"); fly(1); $("programsBtn").fire("pointerdown"); fly(0.2); click("example-heading_hold"); await until(() => aboard("heading_hold"), "the heading hold");
+  frames(2); click("program-heading_hold"); fly(2);
   assert.equal(sim.ap().on, true); assert.ok(Math.abs(sim.ap().heading - get("heading")) < 0.1);
   assert.ok($("programsBtn").classList.contains("on"));
-  press("KeyQ"); fly(0.1); assert.equal(sim.ap().on, false); assert.ok(!$("programsBtn").classList.contains("on"));
+  click("program-heading_hold"); fly(0.1); assert.equal(sim.ap().on, false); assert.ok(!$("programsBtn").classList.contains("on"));
 });
 
-test("the sheet says what the autopilot does, and works it", { skip }, () => {
-  $("programsBtn").fire("pointerdown"); fly(0.2);
+test("the sheet says what the heading hold does, and works it", { skip }, () => {
+  fly(0.2);
   assert.ok(texts().some((t) => /Holds heading and pitch/.test(t)), texts().join(" | "));
-  click("program-autopilot"); fly(1); assert.equal(sim.ap().on, true);
-  assert.ok(texts().includes("Autopilot has the controls"), texts().join(" | "));
-  const heading = sim.ap().heading; click("knob-autopilot-heading-up"); fly(0.5);
+  click("program-heading_hold"); fly(1); assert.equal(sim.ap().on, true);
+  assert.ok(texts().includes("Heading hold has the controls"), texts().join(" | "));
+  const heading = sim.ap().heading; click("knob-heading_hold-heading-up"); fly(0.5);
   assert.ok(Math.abs(sim.ap().heading - heading - Math.PI / 180) < 1e-6, "one click is a degree");
-  click("program-autopilot"); assert.equal(sim.ap().on, false); assert.ok(!has("remove-autopilot"), "the airplane's own stays");
+  click("program-heading_hold"); assert.equal(sim.ap().on, false); click("remove-heading_hold"); assert.equal(aboard("heading_hold"), undefined);
 });
 
 test("a visitor's file that can't be loaded says why, and one that can takes the controls when engaged", { skip }, async () => {

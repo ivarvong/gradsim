@@ -1,7 +1,7 @@
 # Programs
 
 A program flies, watches, draws or talks, in the simulator, from outside it. An autopilot, an instrument and a control
-tower are all programs. The Cessna's own autopilot is one too ([programs/autopilot.rs](../programs/autopilot.rs)): it has
+tower are all programs. The heading hold among the examples is one ([programs/autopilot.rs](../programs/autopilot.rs)): it has
 no access that yours doesn't.
 
 A program is one WebAssembly file that exports one function:
@@ -72,7 +72,7 @@ the real simulator over the real ground without a browser, prints the flight, wh
 flies the recording again without your program to check that it is the same flight. `--help` lists what else it does.
 
 To fly it in the simulator: Programs, Load a program, then its switch. It stays aboard, on that device, until you remove it. Call the
-file `autopilot.wasm` and it takes the place of the Cessna's own, Q key and all. From the browser's console: `await sim.programs.load(bytes, "hold")`.
+file `autopilot.wasm` and it takes the place of the Cessna's own autopilot, which is the airplane's and no program (the Systems sheet), Q key and all. From the browser's console: `await sim.programs.load(bytes, "hold")`.
 
 ## In AssemblyScript
 
@@ -133,7 +133,7 @@ The pilot, unless they hand them over, and always before you.
 - The pilot takes over by moving a control you hold: the stick, pedals or brakes by a quarter of their travel, the trim by a
   tenth, a lever or a switch at all. You then let go of everything, on that tick.
 - If you import `pilot.roll`, you are saying that you listen to the stick yourself, and moving it doesn't disengage you. The
-  Cessna's autopilot does that: the stick turns the heading it holds.
+  heading hold does that: the stick turns the heading it holds.
 - A lever or a switch you move is really moved: it stays there when you let go. The stick, pedals, brakes and trim go back to
   where the pilot has them.
 - `sim.release()` lets go. Say why with `sim.note(...)`.

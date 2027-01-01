@@ -2,6 +2,7 @@
 // times as fast under it. Faster time is more of the same ticks a frame: the same flight, the same log, the same bits.
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import * as page from "./support/page.mjs";
@@ -61,7 +62,8 @@ test("back to the pilot's own pace at once: a hand, low, no autopilot, late grou
   $("c").fire("pointermove", finger(230, 640)); fly(0.5); $("c").fire("pointerup", finger(230, 640)); assert.equal(sim.cruise().on, false, "and a firm hand has the airplane"); fly(0.2); assert.match(shown(), /YOU HAVE THE STICK/); assert.equal(sim.core.panel().autopilot, 0);
   fly(5); row("sSteer", "heading").fire("click"); fly(1); fast(); row("sSteer", "off").fire("click"); assert.equal(sim.rate(), 1);
   // A program is an autopilot like any other here.
-  sim.autopilot(); fly(1); assert.equal(sim.cruise().on, false); fast(); sim.autopilot(); frames(1); assert.equal(sim.rate(), 1);
+  const { program: hold } = await sim.programs.load(readFileSync(new URL("../web/programs/autopilot.wasm", import.meta.url)), "heading_hold");
+  row("sSteer", "heading").fire("click"); sim.programs.host.engage(hold); fly(1.1); assert.equal(sim.cruise().on, false); fast(); sim.programs.host.release(hold); frames(1); assert.equal(sim.rate(), 1);
   row("sSteer", "heading").fire("click"); fly(1); fast(); sim.pause(true); assert.equal(sim.rate(), 1); sim.pause(false);
   // The ground ahead does not come: the core refuses the step, time stands and then goes on at the pilot's pace.
   fast(); const land = sim.ground(), fetch = globalThis.fetch; let let_go; globalThis.fetch = (u) => (/land\.gz/.test(u) ? new Promise((ok) => { let_go = () => ok(fetch(u)); }) : fetch(u)); land.tiles.clear(); sim.core.keepGround(0, 0, 0);

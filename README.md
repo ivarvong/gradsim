@@ -71,11 +71,11 @@ stick is a hand on a yoke (`web/pilot.js stepHand`): the circle's edge is the th
 own authority, all of it at rotation speed and less as dynamic pressure grows; in pitch 0.70 of it, chosen from a new pilot's flare), the stick follows the finger on a
 0.06 s time constant and returns to the trimmed position when the finger lifts (in pitch over a second; in the flare, low and at idle, a pull let go is held until the wheels are down or power is added, so a thumb lifted there does not drop the nose); the auto-rudder is on, and no finger,
 brake or trim rocker stays held when the page is hidden or loses the window; BRAKE held on for a second after the stop stays on until it is tapped, and slowly on the ground a sideways drag
-steers the nosewheel. SYS has the airplane's own autopilot and faster time under it (`docs/country.md`). Keyboard:
+steers the nosewheel. SYS has the airplane's autopilot, which Q switches too, and faster time under it (`docs/country.md`). Keyboard:
 arrows stick, W/S throttle, A/D rudder, B brake, `[` `]` trim, G/Y flaps, Space pause, C view, F runway or final,
 Q autopilot, P replay, M the Flight sheet. **Flight** has the airplane, the start, the weather, the time and where it is going; Start over,
 Replay, Copy link; and Settings (view, sound, controls and every key, your height, camera motion, usage data, About).
-**Programs** switches the autopilot and the training displays. The sky and orbit are at their addresses. URL parameters: `?mode=flight`, `?vehicle=sr71`, `?place=kbab|bkl|kjac`, `?mode=orbit`,
+**Programs** has your own programs, the examples and the training displays. The sky and orbit are at their addresses. URL parameters: `?mode=flight`, `?vehicle=sr71`, `?place=kbab|bkl|kjac`, `?mode=orbit`,
 `?tier=low|medium|high`. A query of only a tool flag still opens the airplane.
 
 **Run it locally.** The page needs no build:
@@ -131,7 +131,7 @@ the body, under a stated momentum convention; see "The SR-71A" below. The two C1
 ## Programs
 
 Autopilots, instruments and towers are programs: small WebAssembly files that the page loads, meters and can stop, through
-one interface that the built-in autopilots use too. Menu, Programs. To write one: [docs/programs.md](docs/programs.md);
+one interface that the SR-71's stability system uses too. The Cessna's autopilot is the airplane's own equipment (SYS, Q); a program called `autopilot` takes its place. Menu, Programs. To write one: [docs/programs.md](docs/programs.md);
 why it is as it is: [docs/programs-design.md](docs/programs-design.md). `node programs/run.mjs` flies one without a browser.
 
 ## Extensions in Tape (local experiment)
@@ -143,7 +143,7 @@ Set `TAPE_DIR` to a Tape checkout and `NODE25` to a Node 25 binary and `./check.
   write can be sent again safely. The log read back replays natively bit-for-bit.
 - `autopilot.tape`: a pure two-axis autopilot with no capabilities, asked for stick positions 30 times a second.
   The simulator records what it flew, so the flight replays without the autopilot. The page flew it until `programs/autopilot.rs`
-  took over; `test/programs-builtin.test.mjs` holds the two to the same integers.
+  took over, which is now an example, the heading hold; `test/programs-builtin.test.mjs` holds the two to the same integers.
 - `sr71.tape`: the SR-71A's SAS and autopilot, asked for surface commands 30 times a second (see "The SR-71A"); now `programs/sr71.rs`, held to it likewise.
 
 ## Layers

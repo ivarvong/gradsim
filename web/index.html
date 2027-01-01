@@ -58,7 +58,7 @@
   .group #programsBtn { flex: 0 0 auto; width: 44px; }
   @media (min-width: 1000px) { .group #programsBtn { width: 96px; } }
   .group .icon { flex: 0 0 44px; }
-  #programsBtn.on { background: var(--magenta); border-color: var(--magenta); color: #fff; }   /* the autopilot is flying */
+  #programsBtn.on, #sysBtn.on { background: var(--magenta); border-color: var(--magenta); color: #fff; }   /* a program, or the airplane's own autopilot, is flying */
   /* The flap selector: one segmented control, the lever's detent in cyan. */
   .seg { display: flex; flex: 1 1 0; border: 1px solid var(--hair); border-radius: var(--radius); overflow: hidden; background: var(--surface);
     -webkit-backdrop-filter: blur(14px) saturate(1.3); backdrop-filter: blur(14px) saturate(1.3); }
@@ -388,8 +388,8 @@
 <!-- Where the flight is going (airports.js): bearing, distance, time and fuel left there. Only while a field has been chosen. -->
 <button id="going" hidden aria-label="Where you are going: bearing, distance, time to go and fuel left there"><b id="goingTop"></b><span id="goingBelow"></span></button>
 <div id="topright" class="group" role="toolbar" aria-label="Systems, programs and pause">
-  <button id="sysBtn" aria-label="Systems: mixture, carburettor heat, magnetos, fuel selector, starter, engine and electrical readings">SYS</button>
-  <button id="programsBtn" aria-label="Programs: the autopilot, your own programs, the radio and the training displays" aria-expanded="false"><span class="wide">Programs</span><span class="narrow">{ }</span></button>
+  <button id="sysBtn" aria-label="Systems: the autopilot, mixture, carburettor heat, magnetos, fuel selector, starter, engine and electrical readings">SYS</button>
+  <button id="programsBtn" aria-label="Programs: your own programs, the radio and the training displays" aria-expanded="false"><span class="wide">Programs</span><span class="narrow">{ }</span></button>
   <button id="pause" class="icon" aria-label="Pause or resume the flight"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6v12M15 6v12"/></svg></button>
 </div>
 <div id="thumbs" class="group" role="group" aria-label="Brake and flaps">
@@ -413,7 +413,7 @@
   <!-- The airplane's own autopilot (cruise.js) and the pace of time under it; first on the sheet once it flies. -->
   <div id="cruise" class="acts">
     <h2>Autopilot</h2>
-    <div class="row"><span class="lab">Steers</span><div class="seg" id="sSteer"><button data-v="off">Off</button><button data-v="heading">Heading</button><button data-v="course" id="steerCourse">Course</button></div></div>
+    <div class="row" id="steerRow"><span class="lab">Steers</span><div class="seg" id="sSteer"><button data-v="off">Off</button><button data-v="heading">Heading</button><button data-v="course" id="steerCourse">Course</button></div></div>
     <div class="row" id="apHeadingRow"><span class="lab">Heading</span><div class="knob"><button id="apHeadingDown" aria-label="Autopilot heading left">&minus;</button><span id="apHeading"></span><button id="apHeadingUp" aria-label="Autopilot heading right">+</button></div></div>
     <div class="row" id="apAltitudeRow"><span class="lab">Altitude</span><div class="knob"><button id="apAltitudeDown" aria-label="Autopilot altitude down">&minus;</button><span id="apAltitude"></span><button id="apAltitudeUp" aria-label="Autopilot altitude up">+</button></div></div>
     <div class="row" id="rateRow"><span class="lab">Time</span><div class="seg" id="sRate"><button data-v="1" aria-label="Time as it is">1&times;</button><button data-v="2" aria-label="Time twice as fast">2&times;</button><button data-v="4" aria-label="Time four times as fast">4&times;</button><button data-v="8" aria-label="Time eight times as fast">8&times;</button></div></div>

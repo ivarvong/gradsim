@@ -96,7 +96,7 @@ The ABI the page drives is `CORE_ABI` in `web/core-archive.js`: a version, the e
 
 A state the saved-state format of which the page cannot read (`state-version`) has no motion the page can find either. Format 2 and later keep the motion in the thirteen words after the head, and `sim_state_adopt` must keep reading older formats when the format moves.
 
-The autopilot is in the link: whether it is engaged and its heading and pitch targets (three numbers after the vehicle's own in the page state; a link from before has none and opens with it off). The camera's look direction is in the link as yaw and pitch, which is also where a gyro look-around ends up; the gyro itself is the reader's device and is not switched on for them.
+The autopilot among the programs is in the link (the SR-71's; in the Cessna a program called autopilot or the heading hold, `programs/autopilot.rs`, which was the Cessna's autopilot until January 2027 and comes aboard for a link that has it on; the airplane's own is in the panel's state): whether it is engaged and its heading and pitch targets (three numbers after the vehicle's own in the page state; a link from before has none and opens with it off). The camera's look direction is in the link as yaw and pitch, which is also where a gyro look-around ends up; the gyro itself is the reader's device and is not switched on for them.
 
 ### How the flight got there (`&l=`)
 

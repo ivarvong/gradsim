@@ -2,6 +2,7 @@
 // all. Whoever comes back to the plain address finds it, paused, and it goes on to the bit as if the page had never closed.
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import * as page from "./support/page.mjs";
@@ -78,7 +79,7 @@ test("the plain address offers the flight, opens it paused where it was, and it 
 });
 
 test("the same with a program flying, its memory and the trim it holds with it", { skip }, async () => {
-  sim.autopilot(); page.fly(1); assert.equal(sim.ap().on, true); assert.equal(sim.cruise().on, false, "one autopilot at a time");
+  const { program: hold } = await sim.programs.load(readFileSync(new URL("../web/programs/autopilot.wasm", import.meta.url)), "heading_hold"); sim.programs.host.engage(hold); page.fly(1.1); assert.equal(sim.ap().on, true); assert.equal(sim.cruise().on, false, "one autopilot at a time");
   page.fly(7.5);
   const stored = [...page.stored], last = onDevice();
   while (get("tick") < last.tick + 30 * 120) page.frames(1);

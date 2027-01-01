@@ -29,7 +29,8 @@ export const KEYS = Object.freeze([
   { group: "Fly", keys: "Shift+\\", does: "Attitude hold on or off. On: the arrows set the pitch and the bank, and they stay when you let go (near level the wings level themselves). Off: the yoke centres when you let go", act: "keyHold", shift: true, codes: { Backslash: null }, only: "c172" },
   { group: "Fly", keys: "\\", does: "Auto-rudder on or off: it holds the centreline on the ground and the ball in the air", act: "assist", shift: false, codes: { Backslash: null } },
   { group: "Fly", keys: "Backspace", does: "Mouse yoke on or off: the mouse moves the yoke, a click centres it, Escape lets the mouse go", act: "mouseYoke", codes: { Backspace: null } },
-  { main: true, group: "Fly", keys: "Q", does: "Autopilot on or off (holds heading and pitch; the yoke moves its targets)", act: "autopilot", codes: { KeyQ: null } },
+  { main: true, group: "Fly", keys: "Q", does: "Autopilot on or off: it holds the heading and the height; the yoke takes the airplane back", act: "autopilot", codes: { KeyQ: null }, only: "c172" },
+  { main: true, group: "Fly", keys: "Q", does: "Autopilot on or off: it holds the heading, and the Mach number or the pitch; the yoke moves its targets", act: "autopilot", codes: { KeyQ: null }, only: "sr71" },
 
   { group: "Brakes", keys: "Shift+B", does: "Parking brake on or off", act: "parkingBrake", shift: true, codes: { KeyB: null } },
   { main: true, group: "Brakes", keys: "B", does: "Both brakes (hold)", hold: true, shift: false, codes: { KeyB: [["brakeLeft", 1], ["brakeRight", 1]] } },

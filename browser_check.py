@@ -196,11 +196,13 @@ async def main():
         await page.evaluate("sim.camera({mode: 'eye'}); sim.pause(false); sim.shiftHours(0)")
         await page.set_viewport_size({"width": 1280, "height": 800})
         await page.wait_for_timeout(500)
-        # The autopilot is a Tape program run in the page by Tape's own host. Engage it on final and let it fly.
+        # The heading hold is a program from the examples (programs/autopilot.rs). Engage it on final and let it fly.
         ap_t0 = await page.evaluate("sim.start('final'); sim.scene(false); sim.core.get('tick')")
         await page.wait_for_function(f"sim.core.get('tick') > {ap_t0 + 240}", timeout=60000)
         before = json.loads(await page.evaluate("JSON.stringify(sim.core.snapshot())"))
-        await page.evaluate("sim.autopilot()")
+        await page.evaluate("document.getElementById('programsBtn').dispatchEvent(new PointerEvent('pointerdown', {bubbles: true})); document.getElementById('example-heading_hold').click()")
+        await page.wait_for_function("sim.ap().loaded", timeout=60000)
+        await page.evaluate("sim.programs.host.engage(sim.programs.own()); document.getElementById('programsBtn').dispatchEvent(new PointerEvent('pointerdown', {bubbles: true}))")
         await page.wait_for_function(f"sim.core.get('tick') > {ap_t0 + 240 + 120 * 12}", timeout=120000)
         tape = json.loads(await page.evaluate("JSON.stringify(sim.ap())"))
         after = json.loads(await page.evaluate("JSON.stringify(sim.core.snapshot())"))
@@ -228,9 +230,9 @@ async def main():
           f"{approach['agl'] / 0.3048:.0f} ft above ground; PAPI 16 {papi_later['papi']['16']}")
     print("in-page replay of the approach:", approach_verdict.splitlines()[0])
     ap_off = abs((math.degrees(after["heading"] - tape["heading"]) + 180) % 360 - 180)
-    print(f"Tape autopilot in the page: loaded {tape['loaded']}, engaged {tape['on']}, {tape['calls']} calls, last {tape['micros']:.0f} microseconds; "
+    print(f"heading hold in the page: loaded {tape['loaded']}, engaged {tape['on']}, {tape['calls']} calls, last {tape['ms'] * 1000:.0f} microseconds; "
           f"after 12 s heading {math.degrees(after['heading']):.1f} against a target of {math.degrees(tape['heading']):.1f}, bank {math.degrees(after['roll']):+.1f} deg")
-    print("in-page replay of the autopilot flight:", ap_verdict.splitlines()[0])
+    print("in-page replay of the heading hold's flight:", ap_verdict.splitlines()[0])
     print(f"cockpit on final (393 x 852): airframe drawn {cockpit['drawn']} ({cockpit['triangles']} triangles), runway threshold at NDC y {cockpit['thresholdY']:.3f}, "
           f"glareshield sill at {cockpit['sillY']:.3f}; shadows: {shadows['cascades']} cascades of {shadows['size']} from the {shadows['light']}, splits {shadows['splits']} m")
     # The aircraft: drawn around the pilot, the runway clear above its sill on final on a phone held upright; shadows by day.

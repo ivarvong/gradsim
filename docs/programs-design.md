@@ -10,11 +10,11 @@ A visitor could load nothing. The page's own pieces each had a way in of their o
 
 | Piece | Its private door | Now |
 | --- | --- | --- |
-| Cessna autopilot, a Tape program | `flown()` in flight-page.js wrote its answer over the pilot's controls; it was asked once a frame and answered later, so the same flight depended on the frame rate | `programs/autopilot.rs`, called every 4 ticks |
+| Cessna autopilot, a Tape program | `flown()` in flight-page.js wrote its answer over the pilot's controls; it was asked once a frame and answered later, so the same flight depended on the frame rate | `programs/autopilot.rs`, called every 4 ticks; since January 2027 an example, the heading hold |
 | SR-71 stability system and autopilot, a Tape program | `sr71-page.js` asked it, and the frame loop waited for its answer before it could draw | `programs/sr71.rs`; the waiting is gone |
 | Heading bug on the instruments | read from the page's autopilot state | any program's `publish.heading_bug` |
 | Instruments: flight display, dials, training displays | drawn by the page straight from the core | still the page's; `programs/pfd.rs` shows the same can be built outside |
-| the autopilot on the Cessna's panel | inside the core, as the airplane's equipment, worked by panel switches the page never touches | reachable: `panel.autopilot` and the rest |
+| the autopilot on the Cessna's panel | inside the core, as the airplane's equipment, worked by panel switches the page never touches | the Cessna's only autopilot: the Systems sheet and the Q key work it (`web/cruise.js`), and a program can (`panel.autopilot` and the rest) or takes its place by the name `autopilot` |
 | Radio navigation in the page | `nav.js` keeps a radio of its own beside the core's | still the page's; programs read the core's receivers |
 | A tower | there was none | `programs/tower.rs` |
 
