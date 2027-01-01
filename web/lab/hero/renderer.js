@@ -1175,7 +1175,7 @@ function pageSide(core, canvas, opts, inner) {
     setSky({ clouds, mie }) { if (clouds) core.clouds.setWeather(clouds); if (mie !== undefined) S.mie = mie; inner.snap(); },
     /** "hero": this renderer's own state (exposure, the light in use, sizes, GPU errors), for checks. */
     inspect: (id) => (id === "pipeline" ? { scene: core.size().render, hero: true } : id === "lights" ? { papiUnits: [] }
-      : id === "hero" ? { gpuSample, fit: FIT_NAME, ground: terrain.stats(), bytes: Object.fromEntries(Object.entries(core.ledger.read()).map(([k, l]) => [k, l.bytes])), weatherRedraws: core.clouds.info().weatherRedraws, ...core.size(), exposure: S.exposure, exposureSteady: inner.steady(), light: core.light().source, sun: [S.sunAz, S.sunEl], moon: S.moon, frame: S.frame, errors: core.gpu.errors.slice(0, 8), failed,
+      : id === "hero" ? { gpuSample, fit: FIT_NAME, pictures: core.pictures(), ground: terrain.stats(), bytes: Object.fromEntries(Object.entries(core.ledger.read()).map(([k, l]) => [k, l.bytes])), weatherRedraws: core.clouds.info().weatherRedraws, ...core.size(), exposure: S.exposure, exposureSteady: inner.steady(), light: core.light().source, sun: [S.sunAz, S.sunEl], moon: S.moon, frame: S.frame, errors: core.gpu.errors.slice(0, 8), failed,
         eye: last?.cam.eye ?? null, dir: last?.cam.dir ?? null, pos: last?.fs?.posW ?? null, bodyToW: last?.fs ? [...last.fs.bodyToW] : null, mode: last?.mode ?? null, lift: last?.fs?.lift ?? null, inRegion: last ? inRegion(last.cam.eye) : null } : {}),
     counters: () => ({ tiles: 0, cells: 0, inFlight: 0, decoded: 0, uploaded: 0, worstUploadMs: 0 }),
     timing: () => ({}),
