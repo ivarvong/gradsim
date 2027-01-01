@@ -497,7 +497,7 @@ export async function createWeatherMap(gpu) {
     texture, view: texture.createView({ dimension: "2d-array" }), topsView: tops.createView({ dimension: "2d-array" }),
     instViews: [instA.createView({ dimension: "2d-array" }), instB.createView({ dimension: "2d-array" }), instC.createView({ dimension: "2d-array" })],
     /** Every level covers N texels of the full texture; a level with fewer texels of its own uses a larger texel. */
-    update(cam, alt, s, shell, prof) {
+    update(cam, alt, s, shell, prof, later = null) {   // later: whole maps are not made now but put in this list, a job each
       const k0 = alt < 6000 ? 0 : alt < 14000 ? 1 : 2;
       const to = (s.wind[0] + 180) * Math.PI / 180, wd = [Math.sin(to), -Math.cos(to)];
       const stateKey = [s.cover, s.growth, s.towers, s.deck, s.seed, s.variability, shell, k0, s.wind[0], th.key, s.cluster ?? 0].join();
@@ -517,9 +517,10 @@ export async function createWeatherMap(gpu) {
         const w = prof?.writes("weather" + k);   // one clock over the map and its tops
         // Each part is a job of its own, a whole map one of bands: as one it ended the graphics in Safari on a slow chip (docs/lost-graphics.md).
         const areas = move ? move.strips : mapBands(rect[k], n, k, th.d, th.e);
-        room(16 * Math.max(...areas.map((a) => cloudTable(rect[k], a, th.d, th.e).cells)));
-        areas.forEach((area, i) => {
-          const { t, cells } = cloudTable(rect[k], area, th.d, th.e), u = new ArrayBuffer(160);
+        const at = rect[k], { d, e } = th;
+        const jobs = areas.map((area, i) => () => {
+          const { t, cells } = cloudTable(at, area, d, e), u = new ArrayBuffer(160);
+          room(16 * cells);
           new Float32Array(u).set(gen); new Int32Array(u).set(t, 24);
           device.queue.writeBuffer(bufs[k], 0, u);
           const enc = device.createCommandEncoder();
@@ -536,8 +537,10 @@ export async function createWeatherMap(gpu) {
           }
           device.queue.submit([enc.finish()]);
         });
+        if (later && !move) later.push(...jobs); else for (const go of jobs) go();
       }
-      if (table?.size > KEPT) { table.destroy(); table = null; }   // what is submitted keeps it until it is done
+      const tidy = () => { if (table?.size > KEPT) { table.destroy(); table = null; } };   // what is submitted keeps it until it is done
+      if (later?.length) later.push(tidy); else tidy();
     },
     rects: () => rect, redraws: () => redraws, TH_N,
     /** The core's updrafts (index.js from web/wx/thermals.js): cells i0.., j0.. (north, east), TH_N x TH_N texels of
