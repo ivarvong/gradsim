@@ -23,7 +23,7 @@
   };
   // Where the browser's graphics process is: an error scope is answered in the order of the calls, as soon as the process gets there.
   const marks = []; let on = false, lastP = "";
-  let dev0 = null; const mark = (l) => { if (!on || !dev0 || marks.length > 6000) return; const m = [l, performance.now(), 0]; marks.push(m); push.call(dev0, "internal"); pop.call(dev0).then(() => { m[2] = performance.now(); }); };
+  let dev0 = null; const mark = (l) => { if (!on || !dev0 || marks.length > 9000) return; const m = [l, performance.now(), 0]; marks.push(m); push.call(dev0, "internal"); pop.call(dev0).then(() => { m[2] = performance.now(); }); };
   const push = GPUDevice.prototype.pushErrorScope, pop = GPUDevice.prototype.popErrorScope;
   for (const c of [GPURenderPassEncoder, GPUComputePassEncoder]) {
     P(c, "setPipeline", (w) => function (p) { const r = w.call(this, p); lastP = pipe.get(p) ?? "?"; if (lastP === "cloud places") on = true; mark("set " + lastP); return r; });
@@ -32,7 +32,13 @@
   P(GPUCommandEncoder, "finish", (w) => function (...a) { const r = w.apply(this, a); mark("finish after " + lastP); return r; });
   for (const k of ["createRenderPipeline", "createComputePipeline", "createRenderPipelineAsync", "createComputePipelineAsync", "createShaderModule", "createTexture", "createBuffer", "createBindGroup", "createQuerySet"]) P(GPUDevice, k, (w) => function (d) { const r = w.call(this, d); mark(k + " " + (d?.label ?? "")); return r; });
   for (const k of ["submit", "writeTexture", "copyExternalImageToTexture"]) P(GPUQueue, k, (w) => function (...a) { const r = w.apply(this, a); mark(k + " after " + lastP); return r; });
-  const gaps = () => { const o = []; let was = 0; for (const [l, t, e] of marks) { const from = Math.max(was, t); if (!e) { o.push(`never ${l}`); break; } if (e - from > 25) o.push(`${(e - from).toFixed(0)}ms @${(e / 1000).toFixed(2)} (sent ${(t / 1000).toFixed(2)}) ${l}`); was = Math.max(was, e); } return o.slice(0, 120); };
+  const names = new WeakMap(); for (const k of ["createBuffer", "createTexture", "createBindGroup"]) P(GPUDevice, k, (w) => function (d) { const r = w.call(this, d); names.set(r, (d?.label ?? "") + " " + (d?.size ?? "")); return r; });
+  P(GPUQueue, "writeBuffer", (w) => function (b, at, x, ...a) { const r = w.call(this, b, at, x, ...a); mark("writeBuffer " + (names.get(b) ?? "") + " at " + at + " of " + x.byteLength); return r; });
+  for (const k of ["beginRenderPass", "beginComputePass", "copyTextureToTexture", "copyBufferToBuffer", "copyBufferToTexture", "resolveQuerySet", "clearBuffer"]) P(GPUCommandEncoder, k, (w) => function (d, ...a) { const r = w.call(this, d, ...a); mark(k + " " + (d?.label ?? "") + " after " + lastP); return r; });
+  for (const c of [GPURenderPassEncoder, GPUComputePassEncoder]) P(c, "setBindGroup", (w) => function (...a) { const r = w.apply(this, a); mark("setBindGroup " + a[0] + " for " + lastP); return r; });
+  P(GPUTexture, "createView", (w) => function (d) { const r = w.call(this, d); mark("createView " + (names.get(this) ?? "")); return r; });
+  P(GPUBuffer, "mapAsync", (w) => function (...a) { const r = w.apply(this, a); mark("mapAsync " + (names.get(this) ?? "")); return r; });
+  const gaps = () => { const o = []; let was = 0; for (const [l, t, e] of marks) { const from = Math.max(was, t); if (!e) { o.push(`never ${l}`); break; } if (e - from > 25) o.push((marks[marks.findIndex((q) => q[1] === t && q[0] === l) - 1]?.[0] ?? '') + ' THEN ' + `${(e - from).toFixed(0)}ms @${(e / 1000).toFixed(2)} (sent ${(t / 1000).toFixed(2)}) ${l}`); was = Math.max(was, e); } return o.slice(0, 120); };
   const name = (m) => m.l + " [" + m.p.slice(0, 9).join(", ") + "]";
   // What was handed over from a second before the first frame until five after it: when, when done, and what.
   const first = () => { const all = [...jobs.map((j) => [j[1], j[2], name(j[3])]), ...hand.map((j) => [j.t, 0, name(j.me)])].sort((a, b) => a[0] - b[0]), k = all.findIndex((j) => /^frame/.test(j[2])), t0 = all[k]?.[0] ?? 0;
