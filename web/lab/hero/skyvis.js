@@ -95,8 +95,8 @@ export async function createSkyVis(gpu, terrain, { bounce = true, prof } = {}) {
     { binding: 6, visibility: GPUShaderStage.FRAGMENT, texture: {} }] });
   const pipe = await fullscreenPipeline(gpu, "sky visibility", SKYVIS_FS, ["rgba16float"], { layout: device.createPipelineLayout({ bindGroupLayouts: [layout] }) });
   const bind = () => device.createBindGroup({ layout, entries: [...terrain.heightEntries, { binding: 6, resource: terrain.farShadowT.createView() }] });
-  let group = bind(), tile = 0, key = null, built = false;
-  terrain.onRegion?.((was, slide) => { group = bind(); slide(t, was, terrain.farMap); tile = 0; });      // (worked out again over what it was)
+  let group = bind(), tile = 0, key = null, built = false, strip = 4;
+  terrain.onRegion?.((was, slide) => { group = bind(); slide(t, was, terrain.farMap); tile = 0; strip = 1; });      // (worked out again over what it was)
   return {
     view,
     done: () => built,
@@ -106,8 +106,8 @@ export async function createSkyVis(gpu, terrain, { bounce = true, prof } = {}) {
       // depend solely on the region's fixed height and canopy fields.
       if (bounce && sunKey !== key) { key = sunKey; tile = 0; }
       if (tile === 64 || !terrain.farShadowDone()) return;
-      tile = drawMapStrip(device, view, pipe, group, SKYVIS_N, tile, 4, !built && tile === 0, prof?.writes("sky-visibility"));
-      if (tile === 64) built = true;
+      tile = drawMapStrip(device, view, pipe, group, SKYVIS_N, tile, strip, !built && tile === 0, prof?.writes("sky-visibility"));
+      if (tile === 64) { built = true; strip = 4; }
     },
   };
 }

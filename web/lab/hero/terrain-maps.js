@@ -44,7 +44,7 @@ export function terrainMaps({ terrain: R, fine: Fi, canopy: C }) {
   // smeared down it (rounds w08 town, house, shore).
   openShell(shell, C.cols, C.rows);
   for (let k = 0; k < C.cols * C.rows; k++) {
-    can[k * 4] = Math.round(shell[k] / 63 * 255); can[k * 4 + 1] = Math.round(C.cover[k] * 255); can[k * 4 + 2] = C.groundShare[k] * 85; can[k * 4 + 3] = C.water ? 255 - C.water[k] : 255;
+    can[k * 4] = Math.round(shell[k] / 63 * 255); can[k * 4 + 1] = Math.round(C.cover[k] * 255); can[k * 4 + 2] = C.brush ? C.brush[k] : C.groundShare[k] * 85; can[k * 4 + 3] = C.water ? 255 - C.water[k] : 255;
   }
   // Derivative maps (m/m). In the fine box the true surface is bilinear(tile) + residual: differentiate that.
   const derRegion = f16(derivatives(R.heights, R.cols, R.rows, R.dx, R.dz));
