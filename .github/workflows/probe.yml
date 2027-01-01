@@ -5,7 +5,7 @@ permissions: { contents: read }
 concurrency: { group: probe, cancel-in-progress: true }
 jobs:
   apple:
-    strategy: { fail-fast: false, matrix: { where: [mac-now] } }
+    strategy: { fail-fast: false, matrix: { where: [mac-1, mac-2, mac-3] } }
     runs-on: macos-26
     timeout-minutes: 25
     steps:
@@ -13,7 +13,7 @@ jobs:
         with: { persist-credentials: false }
       - if: matrix.where == 'mac-before'
         run: git fetch -q --depth 1 origin f2e7b02cb024523852c300d68c11aa32dc91f8c4 && git checkout -q FETCH_HEAD -- web
-      - run: python3 -I scripts/cd/safari.py web --log-pictures
+      - run: python3 -I scripts/cd/safari.py web --log-pictures --part=$(echo ${{ matrix.where }} | tail -c 2)/3
   layout:
     runs-on: macos-15
     timeout-minutes: 12

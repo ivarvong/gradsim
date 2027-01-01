@@ -1,6 +1,6 @@
 """The page in Safari on a Mac with Apple graphics: does it draw the world, and go on drawing it? (docs/cd.md, docs/lost-graphics.md)
 
-    python3 -I scripts/cd/safari.py [web | the built assets] [--log-pictures]
+    python3 -I scripts/cd/safari.py [web | the built assets] [--log-pictures] [--part=2/3]   (every third view, from the second)
 
 Judged from the picture itself: a black world with working instruments reports no error at all. Each view must be lit a second after the first
 picture, four seconds after it and when everything is in, with the graphics never lost and the page never started again.
@@ -78,7 +78,8 @@ def main():
     for domain in ("-g", "com.apple.WebKit.GPU", "com.apple.WebKit.WebContent", "com.apple.Safari"): run("defaults", "write", domain, "WebKitAllowWebGPUOnVMs", "-bool", "YES")
     print("Safari", run("defaults", "read", "/Applications/Safari.app/Contents/Info", "CFBundleShortVersionString").stdout.strip(), run("sw_vers", "-productVersion").stdout.strip(), flush=True)
     port, bad = serve(root, said), 0
-    for v in VIEWS:
+    k, n = next((map(int, a[7:].split("/")) for a in sys.argv if a.startswith("--part=")), (1, 1))
+    for v in VIEWS[k - 1::n]:
         name = v["name"]; ask = quote(json.dumps({k: v[k] for k in ("name", "phone", "plant") if k in v})); began = time.time()
         r = run("open", "-a", "Safari", f"http://localhost:{port}/?{v['query']}&look={ask}")
         if r.returncode: sys.exit("Safari did not open: " + r.stderr)
