@@ -26,7 +26,7 @@ test("a dropped submission leaves the light's tables empty for two seconds of fr
 test("when the meter finds no light they are drawn with the next frame", async () => {
   let frame = 0; const { full, atmo } = await sky(() => frame < 1);
   atmo.buildStatic(5); frame++;
-  assert.ok(lightLost({ direct: 0, sky: 0, lux: 0 })); assert.ok(!lightLost(null), "no reading yet"); assert.ok(!lightLost({ lux: 2e-4 }), "a dark night");
+  assert.ok(lightLost({ direct: 0, sky: 0, lux: 0 })); assert.ok(lightLost({ lux: NaN }), "not a number"); assert.ok(!lightLost(null), "no reading yet"); assert.ok(!lightLost({ lux: 2e-4 }), "a dark night");
   atmo.redo(); atmo.buildStatic(5);
   assert.equal(full.size, 2);
 });

@@ -48,9 +48,11 @@ export function collected(gpu, made) {
 export function createLedger(device) {
   const lines = new Map();     // feature -> { bytes, peak, objects }
   const line = (id) => { let l = lines.get(id); if (!l) lines.set(id, l = { bytes: 0, peak: 0, objects: 0 }); return l; };
-  const off = (e) => { if (!e.live) return; e.live = false; e.line.bytes -= e.bytes; e.line.objects--; };
+  const all = { bytes: 0, peak: 0 };
+  const off = (e) => { if (!e.live) return; e.live = false; all.bytes -= e.bytes; e.line.bytes -= e.bytes; e.line.objects--; };
   function add(object, l, bytes) {
     const e = { line: l, bytes, live: true }, destroy = object.destroy;
+    all.bytes += bytes; if (all.bytes > all.peak) all.peak = all.bytes;
     l.bytes += bytes; l.objects++; if (l.bytes > l.peak) l.peak = l.bytes;
     object.destroy = function () { off(e); return destroy.call(this); };
     return object;
@@ -79,6 +81,8 @@ export function createLedger(device) {
     /** { feature: { bytes, peak, objects } } now. */
     read: () => Object.fromEntries([...lines].map(([id, l]) => [id, { ...l }])),
     bytes: (id) => lines.get(id)?.bytes ?? 0,
-    total: () => { let s = 0; for (const l of lines.values()) s += l.bytes; return s; },
+    total: () => all.bytes,
+    /** The most there has been at once (the features' own peaks don't fall together). */
+    peak: () => all.peak,
   };
 }

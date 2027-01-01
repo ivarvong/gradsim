@@ -1,39 +1,57 @@
 // The graphics stop (an iPhone, 31 December 2026): the page starts them again, the flight in its address, and never for ever.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { planAgain, watchGraphics, SAID, GAVE_UP } from "../web/again.js";
-import { SMALLER_KEY } from "../web/lab/hero/fit.js";
-import { createWitness } from "../web/lab/hero/gpu.js";
+import { partOf, planAgain, watchGraphics, SAID, GAVE_UP } from "../web/again.js";
+import { PARTS, SMALLER_KEY, WITHOUT_KEY } from "../web/lab/hero/fit.js";
+import { createFlight, createWitness } from "../web/lab/hero/gpu.js";
 
 const MIN = 60000, memory = (m = new Map()) => ({ m, getItem: (k) => m.get(k) ?? null, setItem: (k, v) => { m.set(k, v); } });
 /** A page: what it saved, said and how often it started again. Each has its own ears, as each load has. */
 function page(store, { phone = true, at = 0, hidden = false } = {}) {
   const heard = {}, was = globalThis.addEventListener; globalThis.addEventListener = (t, f) => { heard[t] = f; };
-  const doc = Object.assign(new EventTarget(), { visibilityState: hidden ? "hidden" : "visible" }), p = { log: [], fire: (t) => heard[t](), doc };
-  p.first = watchGraphics({ save: () => p.log.push("save"), say: (t) => p.log.push(t), reload: () => p.log.push("reload"), phone, store, doc, now: () => at });
+  const doc = Object.assign(new EventTarget(), { visibilityState: hidden ? "hidden" : "visible" }), p = { log: [], fire: (t, detail) => heard[t]({ detail }), doc };
+  p.first = watchGraphics({ save: () => p.log.push("save"), say: (t) => p.log.push(t), reload: () => p.log.push("reload"), release: () => p.log.push("release"), wait: 0, phone, store, doc, now: () => at });
   globalThis.addEventListener = was;
   return p;
 }
 
-test("a lost chip: the flight goes into the address, the page starts again, a size down on a phone, and says so once", () => {
+test("a lost chip: the flight goes into the address, the graphics are let go of, the page starts again, a size down on a phone, and says so once", () => {
   const store = memory(), one = page(store);
   assert.equal(one.first, null);
   one.fire("sim:gpulost"); one.fire("sim:gpulost");
-  assert.deepEqual(one.log, ["save", "reload"]);
+  assert.deepEqual(one.log, ["save", "release", "reload"]);
   assert.equal(store.getItem(SMALLER_KEY), "1");
   assert.equal(page(store).first, SAID);
   assert.equal(page(store).first, null, "a reload by hand is not a failure");
 });
 
-test("dropped work: the same size first, then a size down, then the page says that it stops", () => {
-  const store = memory();
-  for (const [at, log, small] of [[0, ["save", "reload"], null], [MIN, ["save", "reload"], "1"], [2 * MIN, ["save", GAVE_UP], "1"]]) {
-    const p = page(store, { at }); p.fire("sim:gpudropped");
-    assert.deepEqual(p.log, log); assert.equal(store.getItem(SMALLER_KEY), small);
+test("a phone that keeps failing: each start asks for less than the one before, then the page says that it stops", () => {
+  const store = memory(), left = [];
+  for (const at of ["clouds", "start", "flight", "flight"]) {
+    const p = page(store, { at: left.length * MIN }); p.fire("sim:gpulost", `unknown; at=${at} start=1 size=phone`);
+    left.push([p.log.at(-1), store.getItem(SMALLER_KEY), store.getItem(WITHOUT_KEY)]);
   }
+  assert.deepEqual(left, [["reload", "", "clouds"], ["reload", "1", "clouds"], ["reload", "1", PARTS.join()], [GAVE_UP, "1", PARTS.join()]]);
+  assert.equal(page(store, { at: 5 * MIN }).first, null, "what it said stands: no new line on top of it");
   const later = page(store, { at: 30 * MIN }); later.fire("sim:gpulost");
-  assert.deepEqual(later.log, ["save", "reload"], "half an hour later it may try again");
+  assert.deepEqual(later.log, ["save", "release", "reload"], "it held for half an hour: once more");
 });
+
+test("a part costs itself, not the size of the rest; two at once can't be told apart", () => {
+  const plan = (part, o = {}) => planAgain([], 0, { phone: true, part, ...o });
+  assert.deepEqual(plan("vegetation"), { start: true, past: [0], smaller: false, without: ["vegetation"] });
+  assert.deepEqual(plan("vegetation", { without: ["vegetation"] }), { start: true, past: [0], smaller: true, without: ["vegetation"] });
+  assert.deepEqual(plan("clouds+occlusion"), { start: true, past: [0], smaller: true, without: [] });
+  assert.equal(partOf("destroyed; at=objects start=2 size=phone"), "objects"); assert.equal(partOf("no light; at=clouds start=1"), ""); assert.equal(partOf(undefined), "");
+});
+
+test("a computer: as it was the first time, then as a phone", () => {
+  const store = memory(), seen = [];
+  for (const at of [0, MIN, 2 * MIN]) { const p = page(store, { at, phone: false }); p.fire("sim:gpudropped", "1 of 9 done once; at=surface"); seen.push([store.getItem(SMALLER_KEY), store.getItem(WITHOUT_KEY)]); }
+  assert.deepEqual(seen, [["", ""], ["", "surface"], ["1", "surface"]]);
+});
+
+test("the messages tell nobody to close an app", () => { for (const t of [SAID, GAVE_UP]) { assert.doesNotMatch(t, /close|tab|app/i); assert.ok(t.length < 120); } });
 
 test("lost in the background: started again when it is looked at, and held against nobody", () => {
   const store = memory();
@@ -41,18 +59,18 @@ test("lost in the background: started again when it is looked at, and held again
     const p = page(store, { hidden: true }); p.fire("sim:gpulost");
     assert.deepEqual(p.log, [], "not while nobody looks");
     p.doc.visibilityState = "visible"; p.doc.dispatchEvent(new Event("visibilitychange"));
-    assert.deepEqual(p.log, ["save", "reload"]);
+    assert.deepEqual(p.log, ["save", "release", "reload"]);
   }
-  assert.equal(store.getItem(SMALLER_KEY), null);
+  assert.ok(!store.getItem(SMALLER_KEY)); assert.ok(!store.getItem(WITHOUT_KEY));
 });
 
 test("refused in the background and noticed on coming back: the same size again, and held against nobody", () => {
   const store = memory();
   for (let k = 0; k < 4; k++) {
     const p = page(store, { at: k * MIN }); p.doc.dispatchEvent(new Event("visibilitychange")); p.fire("sim:gpudropped");
-    assert.deepEqual(p.log, ["save", "reload"]);
+    assert.deepEqual(p.log, ["save", "release", "reload"]);
   }
-  assert.equal(store.getItem(SMALLER_KEY), null);
+  assert.ok(!store.getItem(SMALLER_KEY)); assert.ok(!store.getItem(WITHOUT_KEY));
 });
 
 test("a look that goes missing accuses nobody, and the next one still tells", async () => {
@@ -66,8 +84,7 @@ test("a look that goes missing accuses nobody, and the next one still tells", as
 
 test("without storage it does not go round for ever", () => {
   const p = page({ getItem() { throw new Error("no"); }, setItem() { throw new Error("no"); } }); p.fire("sim:gpulost");
-  assert.deepEqual(p.log, ["save", GAVE_UP]);
-  assert.equal(planAgain([], 0, { kind: "lost", phone: false }).smaller, false, "a computer keeps its size the first time");
+  assert.deepEqual(p.log, ["save", "release", GAVE_UP]);
 });
 
 /** A chip that does what it is sent, but for the submissions `drop` names (from 1), and says nothing about it. */
@@ -99,4 +116,15 @@ test("a sound chip is never accused", async () => {
   assert.deepEqual(a.events, []);
   const errors = [], b = chip(new Set([1]), errors); b.send(); b.send(); errors.push("a refused command buffer"); assert.equal(await b.witness.look(), null, "an error of ours is told as one");
   assert.deepEqual(b.events, []);
+});
+
+test("waiting for the chip: for what was sent until now, though frames keep coming, and never for ever", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const ends = [], queue = { submit() {}, onSubmittedWorkDone: () => new Promise((r) => ends.push(r)) }, flight = createFlight({ queue });
+  await flight.caughtUp(); await flight.idle();
+  queue.submit([]); queue.submit([]); let caught = false, idle = false;
+  flight.caughtUp().then(() => { caught = true; }); flight.idle().then(() => { idle = true; }); queue.submit([]);
+  ends[0](); ends[1](); ends[2](); await new Promise(setImmediate);
+  assert.ok(caught); assert.ok(!idle, "one came after"); assert.match(flight.story(), /^jobs=1\/\d+ms longest=\d+ms$/);
+  t.mock.timers.tick(8000); await new Promise(setImmediate); assert.ok(idle, "gives up");
 });

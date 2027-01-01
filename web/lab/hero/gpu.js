@@ -1,5 +1,9 @@
 // WebGPU plumbing for the hero renderer: device, pipelines with error surfacing, textures, mips, GPU pass timing.
 
+const made = new Set(), released = new WeakSet();
+/** Give all the graphics memory back, before the page starts itself again (again.js): a phone may still hold the old page's when the new one asks for its own. */
+export function releaseGraphics() { for (const d of made) { released.add(d); d.destroy(); } made.clear(); }
+
 /** `canvas` null: the device alone; the canvas is taken later with gpu.attach(canvas) (renderer.js: last, so a failed start leaves it untouched). */
 export async function initGPU(canvas = null) {
   if (!navigator.gpu) throw new Error("WebGPU is not available in this browser");
@@ -20,12 +24,27 @@ export async function initGPU(canvas = null) {
     },
   });
   const errors = [];
-  device.addEventListener("uncapturederror", (e) => { errors.push(e.error.message); console.error("GPU:", e.error.message); });
-  device.lost.then((i) => { errors.push("device lost: " + i.message); if (i.reason !== "destroyed") globalThis.dispatchEvent?.(new CustomEvent("sim:gpulost", { detail: i.message })); });
-  const witness = createWitness(device, errors);
+  const flight = createFlight(device), tell = (type, what) => globalThis.dispatchEvent?.(new CustomEvent(type, { detail: [what, gpu?.story()].filter(Boolean).join("; ") }));
+  let gpu = null;
+  device.addEventListener("uncapturederror", (e) => {
+    if (released.has(device)) return;   // what was still on its way when this page let go
+    const why = e.error.message; errors.push(why); console.error("GPU:", why);
+    if (errors.length > 3) return;
+    tell("sim:gpuerror", why.slice(0, 90));
+    // WebKit on a phone refuses a buffer or a texture this way and stays alive: what was to be in it is missing from then on.
+    if (typeof GPUOutOfMemoryError === "function" && e.error instanceof GPUOutOfMemoryError) tell("sim:gpudropped", "out of memory");
+  });
+  // Safari also gives "destroyed" as the reason when its own graphics process ended. Only what this page let go of itself is no failure.
+  device.lost.then((i) => { errors.push("device lost: " + i.message); if (!released.has(device)) tell("sim:gpulost", [i.reason, i.message].filter(Boolean).join(" ")); });
+  made.add(device);
+  const witness = createWitness(device, errors, (what) => tell("sim:gpudropped", what));
   const format = navigator.gpu.getPreferredCanvasFormat();
   const info = adapter.info ?? {};
-  const gpu = { adapter, device, witness, context: null, format, errors, checks: [], features: new Set(requiredFeatures), info: { vendor: info.vendor, architecture: info.architecture, device: info.device, description: info.description },
+  gpu = { adapter, device, witness, flight,
+    /** What is going on, for a report of a failure: the renderer adds its own (renderer.js). */
+    parts: new Set(["start"]), more: () => "",
+    story: () => [`at=${[...gpu.parts].join("+") || "flight"}`, gpu.more(), flight.story()].filter(Boolean).join(" "),
+    context: null, format, errors, checks: [], features: new Set(requiredFeatures), info: { vendor: info.vendor, architecture: info.architecture, device: info.device, description: info.description },
     attach(cv, composite = false) {
       const context = cv.getContext("webgpu");
       if (!context) throw new Error("the canvas has no WebGPU context (it already has another)");
@@ -40,6 +59,40 @@ export async function initGPU(canvas = null) {
 }
 
 /**
+ * How much the chip still has to do. The page can hand over work far faster than a phone's chip gets through it, and nothing in
+ * WebGPU holds it back: at the start seconds of it lay queued behind each other, the first picture last. A chip that is kept busy for
+ * too long is reset by the system, which ends the page's graphics and silently drops what lay behind (docs/lost-graphics.md).
+ * `n`: submissions not done yet. `idle(most)`: a promise for when no more than `most` are left. One that never comes back
+ * would hold the page for ever, so a wait ends after `LONGEST` ms whatever happens.
+ */
+const LONGEST = 8000;
+export function createFlight(device) {
+  const queue = device.queue, submit = queue.submit.bind(queue), flight = { n: 0, most: 0, longest: 0, idle, caughtUp, story }, waiting = new Set(), sent = [];
+  const look = () => { for (const w of [...waiting]) if (flight.n <= w.most) { waiting.delete(w); w.go(); } };
+  let last = 0;   // when the chip was last done with something: a job behind another starts then
+  const done = () => { const t = performance.now(), ms = t - Math.max(last, sent.shift()); last = t; if (ms > flight.longest) flight.longest = ms; flight.n--; look(); };
+  /** Jobs in hand, how long the first of them has been waited for, and the longest so far, ms. */
+  function story() { return `jobs=${flight.n}${sent.length ? "/" + Math.round(performance.now() - Math.max(last, sent[0])) + "ms" : ""} longest=${Math.round(flight.longest)}ms`; }
+  queue.submit = (buffers) => {
+    submit(buffers);
+    if (!queue.onSubmittedWorkDone) return;
+    if (++flight.n > flight.most) flight.most = flight.n;
+    sent.push(performance.now());
+    queue.onSubmittedWorkDone().then(done, done);
+  };
+  /** When all that has been sent until now is done, however much follows it: frames go on meanwhile. */
+  function caughtUp() {
+    if (!flight.n) return Promise.resolve();
+    return new Promise((r) => { const t = setTimeout(r, LONGEST), go = () => { clearTimeout(t); r(); }; queue.onSubmittedWorkDone().then(go, go); });
+  }
+  function idle(most = 0) {
+    if (flight.n <= most) return Promise.resolve();
+    return new Promise((r) => { const w = { most, go: () => { clearTimeout(w.t); r(); } }; w.t = setTimeout(() => { waiting.delete(w); r(); }, LONGEST); waiting.add(w); });
+  }
+  return flight;
+}
+
+/**
  * Whether the work the page submits is done. A browser may throw a command buffer away without an error: WebKit calls the
  * device lost for most failures, but not when the driver discarded the work because the chip was reset or because the app was in
  * the background (Source/WebGPU/WebGPU/Queue.mm, the completed handler, read 31 December 2026), and reports it as done. What
@@ -51,7 +104,7 @@ export async function initGPU(canvas = null) {
  * "sim:gpudropped" then says so, and the page starts its graphics again (again.js). A look can go missing too, and would then read the old
  * numbers: looks have a number of their own, and one that has not moved says nothing.
  */
-export function createWitness(device, errors = []) {
+export function createWitness(device, errors = [], tell = (what) => globalThis.dispatchEvent?.(new CustomEvent("sim:gpudropped", { detail: what }))) {
   const { STORAGE, COPY_SRC, COPY_DST, MAP_READ } = GPUBufferUsage, queue = device.queue, frames = new WeakSet();
   const count = device.createBuffer({ label: "witness", size: 12, usage: STORAGE | COPY_SRC }), out = device.createBuffer({ label: "witness", size: 12, usage: COPY_DST | MAP_READ });
   // One pipeline for the three numbers: how many workgroups are sent says which one goes up.
@@ -90,7 +143,7 @@ export function createWitness(device, errors = []) {
         if (!missing[0] && !missing[1]) return null;
         gone.forEach((_, k) => { gone[k] += missing[k]; });
         const lost = { frames: missing[0], once: missing[1], written: wrote };
-        if (lost.once || wrote) globalThis.dispatchEvent?.(new CustomEvent("sim:gpudropped", { detail: `${lost.once} of ${upTo[1]} done once, ${lost.frames} of ${upTo[0]} frames` }));
+        if (lost.once || wrote) tell(`${lost.once} of ${upTo[1]} done once, ${lost.frames} of ${upTo[0]} frames`);
         return lost;
       } catch { return null; } finally { busy = false; }
     },
