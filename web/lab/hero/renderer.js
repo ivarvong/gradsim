@@ -84,7 +84,7 @@
 // coordinates into W, and every direction through north-east-down at that point, so the two agree at any distance.
 import { c172State } from "../../aircraft/c172-state.js";
 import { createControlGlass } from "./control-glass.js";
-import { initGPU, tex, makeMipper, makeProfiler, m4, v3, compileBehind } from "./gpu.js";
+import { initGPU, tex, makeMipper, makeProfiler, m4, v3, compileBehind, passAgain, passByPipeline } from "./gpu.js";
 import { FRAME_FLOATS } from "./shaders/common.js";
 import { FIT, FIT_NAME, IS_SMALLER, WITHOUT, AGAIN_KEY } from "./fit.js";
 import { createAtmosphere } from "./atmosphere.js";
@@ -310,7 +310,7 @@ export async function createHeroRenderer(canvas, opts = {}) {
   const lights = await createLights(own("lights"), frameBuffer, objects.airport.lights, atmo);
   const stars = opts.page ? await createStars(own("sky"), frameBuffer, atmo, async () => {
     const root = opts.root ?? base, { stars: file } = await (await fetch(new URL("world.json", root))).json();
-    return (await fetch(new URL(file.file, root))).arrayBuffer();
+    return (await fetch(new URL(file.file, root), { priority: "low" })).arrayBuffer();   // asked for when the first frame is drawn: the picture doesn't wait for them
   }, async () => {
     const root = opts.root ?? base, map = (await (await fetch(new URL("regions.json", root))).json()).sky?.moon_albedo;
     return map && { bytes: await (await fetch(new URL(map.file, root))).arrayBuffer(), mean: map.near_side_mean };
@@ -661,12 +661,25 @@ export async function createHeroRenderer(canvas, opts = {}) {
   // Frames the chip has not finished, and when a new part last came in (`arrivals` below).
   let drawing = 0, arrivedAt = -Infinity, arrivedWas = 0;
   const WARM = 4, MOST = 4;   // CHOSEN. frames in pieces; frames in hand when all goes well (one to three in every browser measured)
-  /** Whether to leave this frame out: the chip is behind, and another would only wait in the queue. While a part is new, one at a time. */
-  function behindHand() {
+  // Before the very first: the clouds' map for its view, a small job at a time. Handed over together with that frame it was a burst of seventy
+  // submissions, and Safari on a slow chip still lost its graphics over it in a tenth of the starts.
+  let weather = late && opts.page ? "due" : "in";
+  // The very first frame, and the first one with a new part in it, is drawn to get the chip ready and not shown: its pieces go over one at a
+  // time, each when the one before is done. A browser holds its page still until the chip has taken on all of a picture it is to show: in
+  // Safari 2 to 4 s in one go for these, and now and then the graphics were lost over it (docs/lost-graphics.md).
+  let warming = null, pictures = 0;
+  const sendOneByOne = async (jobs) => { for (const job of jobs) { device.queue.submit([job]); await gpu0.flight.idle(0); } };
+  /** Whether to leave this frame, of view `v`, out: the chip is behind, and another would only wait in the queue. While a part is new, one at a time. */
+  function behindHand(v) {
+    if (weather === "due") {
+      weather = "coming";
+      clouds.prepare({ eye: v.cam.eye, seaY: world.terrain.geoid, time: S.time }, () => gpu0.flight?.idle(1)).catch((e) => console.warn("hero renderer: the clouds' map comes with the first frame:", e)).then(() => { weather = "in"; });
+    }
+    if (weather === "coming") return true;
     if (arrivals !== arrivedWas) { arrivedWas = arrivals; arrivedAt = S.frame; }
     return drawing >= (S.frame < WARM || S.frame - arrivedAt < WARM ? 1 : MOST);
   }
-  /** One frame: `v` = { cam, fs, mode } (see the contract at the top). */
+  /** One frame: `v` = { cam, fs, mode } (see the contract at the top). True if it is shown. */
   function render(v) {
     lastCam = v.cam;
     const st = updateUniforms(v), { g, lighting, post } = T, ac = airframeIn(v.mode, st.fs) && !SKIP.has("aircraft");
@@ -677,7 +690,11 @@ export async function createHeroRenderer(canvas, opts = {}) {
     // The first frames, and those in which a new part is drawn for the first time, cost the chip many times what the later ones do (every
     // shadow at once, memory touched for the first time): they go over in pieces, so that no piece keeps it for long (gpu.js createFlight).
     const pieces = S.frame < WARM || S.frame - arrivedAt < WARM;
-    const piece = () => { if (!pieces) return; device.queue.submit([enc.finish()]); enc = device.createCommandEncoder({ label: "frame" }); };
+    const warm = opts.page && late && gpu0.flight && (S.frame === 0 || S.frame === arrivedAt) ? [] : null;
+    const piece = () => { if (!pieces) return; if (warm) warm.push(enc.finish()); else device.queue.submit([enc.finish()]); enc = device.createCommandEncoder({ label: "frame" }); };
+    // In a frame that isn't shown every pipeline draws in a job of its own: the first use of one costs the chip, and the land, the airport and the
+    // airplane together held it for over two seconds.
+    const begin = (d) => (warm ? passByPipeline((first) => enc.beginRenderPass(first ? d : passAgain(d)), piece) : enc.beginRenderPass(d));
     // A split frame (splitNext below): the same picture, each drawer in a pass of its own so that each has its own time.
     const split = SPLIT || (splitNow && !SKIP.has("shadow"));
     splitNow = false;
@@ -701,7 +718,7 @@ export async function createHeroRenderer(canvas, opts = {}) {
         MODS.forEach((m, i) => sub("m" + i, false, (p) => m.drawShadow?.(p, k, cascades[k], st)));
         continue;
       }
-      const pass = enc.beginRenderPass({ colorAttachments: [], depthStencilAttachment: { view: shadowViews[k], depthLoadOp: "clear", depthStoreOp: "store", depthClearValue: 0 }, timestampWrites: prof.writes("shadow" + k) });
+      const pass = begin({ colorAttachments: [], depthStencilAttachment: { view: shadowViews[k], depthLoadOp: "clear", depthStoreOp: "store", depthClearValue: 0 }, timestampWrites: prof.writes("shadow" + k) });
       if (!SKIP.has("shadow") && !emptied) {
         if (!SKIP.has("terrain")) terrain.drawShadow(pass, k, cascades[k]);
         // The last cascade (to 9 km) holds terrain only: a tree's or a house's shadow is under a texel there, and
@@ -731,9 +748,9 @@ export async function createHeroRenderer(canvas, opts = {}) {
     }
     {
       // The aircraft's own layer, every frame (lighting.js aircraftShadow: contact-hardening from the sun's disc).
-      const pass = enc.beginRenderPass({ colorAttachments: [], timestampWrites: prof.writes("aircraft-shadow"), depthStencilAttachment: { view: shadowViews[AC_LAYER], depthLoadOp: "clear", depthStoreOp: "store", depthClearValue: 0 } });
+      const pass = begin({ colorAttachments: [], timestampWrites: prof.writes("aircraft-shadow"), depthStencilAttachment: { view: shadowViews[AC_LAYER], depthLoadOp: "clear", depthStoreOp: "store", depthClearValue: 0 } });
       if (ac && !SKIP.has("shadow")) aircraft.drawShadow(pass, AC_FRAME);
-      pass.end();
+      pass.end(); if (warm) piece();
     }
     if (split) {
       // Same order as below, one pass per drawer; later passes load what the earlier ones wrote.
@@ -744,7 +761,7 @@ export async function createHeroRenderer(canvas, opts = {}) {
         ["scenery", (p) => { if (!SKIP.has("scenery")) scenery.draw(p, st.eye, planes); }], ...mods.filter((x) => !x[2])];
       subs.forEach(([name, draw], i) => { const a = gbufAttach(g); const p = enc.beginRenderPass({ ...(i ? load(a) : a), timestampWrites: prof.writes("gb:" + name) }); draw(p); p.end(); });
     } else {
-      const pass = enc.beginRenderPass({ ...gbufAttach(g), timestampWrites: prof.writes("gbuffer") });
+      const pass = begin({ ...gbufAttach(g), timestampWrites: prof.writes("gbuffer") });
       // Planes are camera-relative: hand the scenery a camera at the origin's equivalent by shifting the test.
       // Front to back: the aircraft first, so the depth test rejects the world behind it before its fragment shaders run
       // (in the cockpit the panel and cabin cover most of the screen; tools/budget.py measured the order).
@@ -773,7 +790,7 @@ export async function createHeroRenderer(canvas, opts = {}) {
     // After the lighting pass, before the forward pass: a module's own passes over the lit HDR (water, local lights).
     for (const m of MODS) m.encodeAfterLighting?.(enc, st, prof);
     {
-      const pass = enc.beginRenderPass({ colorAttachments: [{ view: lighting.hdrView, loadOp: "load", storeOp: "store" }], depthStencilAttachment: { view: g.depthView, depthReadOnly: true }, timestampWrites: prof.writes("forward") });
+      const pass = begin({ colorAttachments: [{ view: lighting.hdrView, loadOp: "load", storeOp: "store" }], depthStencilAttachment: { view: g.depthView, depthReadOnly: true }, timestampWrites: prof.writes("forward") });
       stars?.draw(pass);
       if (!SKIP.has("lights") && !SKIP.has("light sprites")) lights.draw(pass);
       if (ac) aircraft.drawForward(pass, v.mode);
@@ -784,25 +801,31 @@ export async function createHeroRenderer(canvas, opts = {}) {
     // After the clouds are composited: a module's reads of the finished sky (water keeps it for next frame's reflections).
     for (const m of MODS) m.encodeAfterClouds?.(enc, st);
     piece();
-    const target = gpu.context.getCurrentTexture();
+    const target = warm ? device.createTexture({ label: "a frame not shown", format: gpu.format, size: [canvas.width, canvas.height], usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST }) : gpu.context.getCurrentTexture();
     post.encode(enc, target.createView(), prof);
     if (glass) glass(enc, target, prof, opts.page.controlGlass());
     tail?.(enc, prof);
     prof.resolve(enc);
-    device.queue.submit([enc.finish()]);
-    if (gpu0.flight && device.queue.onSubmittedWorkDone) { drawing++; const done = () => { drawing--; }; device.queue.onSubmittedWorkDone().then(done, done); }
+    if (warm) {
+      warm.push(enc.finish()); drawing++;
+      warming = sendOneByOne(warm).catch((e) => console.warn("hero renderer: a frame was not sent:", e)).then(() => { warming = null; drawing--; target.destroy(); });
+    } else { device.queue.submit([enc.finish()]); pictures++; }
+    if (!warm && gpu0.flight && device.queue.onSubmittedWorkDone) { drawing++; const done = () => { drawing--; }; device.queue.onSubmittedWorkDone().then(done, done); }
     // Queue completion is later than frame submission and still precedes
     // presentation. Observe once without fencing the simulation loop.
-    if (opts.page && S.frame === 0) device.queue.onSubmittedWorkDone().then(() => performance.mark("sim:hero-frame1-gpu", { detail: gpu0.story() }), () => mark("frame1-failed"));
+    if (opts.page && pictures === 1 && !warm) device.queue.onSubmittedWorkDone().then(() => performance.mark("sim:hero-frame1-gpu", { detail: gpu0.story() }), () => mark("frame1-failed"));
     prev = { vpNJ: st.vpNJ, eye: st.eye, fs: st.fs };
     // The exposure is not known to be right for this picture until a reading of it is in: after a change of view,
     // of light or a cut (settled() waits for it).
     const key = (ac ? v.mode : "") + "|" + light.source + "|" + st.sun.map((x) => x.toFixed(3)).join();
     if (key !== drawnKey || sinceCut === 0) { drawnKey = key; exposureSteady = false; }
     drawnMode = ac ? v.mode : null;
-    if (S.frame % 30 === 29) gpu0.witness.look();
+    if (S.frame % 30 === 29 && !warm) gpu0.witness.look();
     S.frame++; sinceCut++;
+    return !warm;
   }
+  /** When all that was sent until now is done, a frame that is going over in pieces included. */
+  async function caughtUp() { await warming; await gpu0.flight?.caughtUp(); }
 
   // ---- exposure ----
   let metEv = 0;
@@ -847,7 +870,7 @@ export async function createHeroRenderer(canvas, opts = {}) {
     try {
       const next = await buildTargets(width, height, scaleFor(width, height, scale)), old = T;
       T = next; prev = null; sinceCut = 0;
-      await device.queue.onSubmittedWorkDone();
+      await warming; await device.queue.onSubmittedWorkDone();
       old.post.dof?.destroy();
       for (const t of [...old.textures, ...old.made]) t.destroy();   // a second destroy() does nothing
     } finally { rebuilding = false; }
@@ -883,11 +906,11 @@ export async function createHeroRenderer(canvas, opts = {}) {
       // what is coming in, until the chip has drawn it.
       const stage = async (name, f) => {
         if (WITHOUT.has(name)) { mark("without-" + name); return; }
-        try { await gpu0.flight?.caughtUp(); await rest(); gpu0.parts.add(name); await f(); await drawn(); } catch (e) { console.warn("hero renderer: " + name + " did not arrive:", e); }
+        try { await caughtUp(); await rest(); gpu0.parts.add(name); await f(); await drawn(); } catch (e) { console.warn("hero renderer: " + name + " did not arrive:", e); }
         if (alone) await new Promise((r) => setTimeout(r, 100));   // graphics that are lost end every wait first, and say so after
         gpu0.parts.delete(name); mark("late-" + name);
       };
-      const drawn = async () => { if (alone) { await rest(); await rest(); } await gpu0.flight?.caughtUp(); };
+      const drawn = async () => { if (alone) { await rest(); await rest(); } await caughtUp(); };
       const alone = FIT_NAME === "phone";   // one at a time there: less in memory at once, and a failure has one name
       const airframe = () => stage("occlusion", async () => { await aircraft.finish?.(turnNow); releaseMeshes(model); });
       gpu0.parts.delete("start");
@@ -921,7 +944,7 @@ export async function createHeroRenderer(canvas, opts = {}) {
   const core = {
     finish, finished: () => finished,
     /** Whether the meter finds light in the world: "lit", "dark" (a black picture), or "unread" before its first reading. */
-    caughtUp: () => gpu0.flight?.caughtUp(),
+    caughtUp, pictures: () => pictures,
     lightSeen: () => (dark ? "dark" : luxSeen === null ? "unread" : "lit"),
     S, gpu, world, objects, get model() { return model; }, scenery, terrain, clouds, stars, skyVis, hiz, prof, groundAt, imageryReady, PASSES, night: N, modules: MODS, moduleNames: () => MODS.map((m, i) => m.name ?? "m" + i),
     /** The reference mode: { state: off | building | on | failed, ...pt.js stats() }. */
@@ -1054,8 +1077,9 @@ function pageSide(core, canvas, opts, inner) {
     try {
       const sample = timing ? onSample : null, frameId = sourceFrame;
       core.prof.enabled = traceGPU || !!sample;
-      if (core.behindHand()) return;
-      core.render(last); core.meterAndAdapt();
+      if (core.behindHand(last)) return;
+      if (!core.render(last)) return;
+      core.meterAndAdapt();
       if (traceGPU || sample) core.prof.read().then(t => {
         if (!(t?.$span > 0)) return;
         if (traceGPU || traceMode === "sample") gpuSample = { sample: ++sampleFrame, spanMs: t.$span, passes: t, intervals: t.$iv };
@@ -1151,11 +1175,13 @@ function pageSide(core, canvas, opts, inner) {
     setSky({ clouds, mie }) { if (clouds) core.clouds.setWeather(clouds); if (mie !== undefined) S.mie = mie; inner.snap(); },
     /** "hero": this renderer's own state (exposure, the light in use, sizes, GPU errors), for checks. */
     inspect: (id) => (id === "pipeline" ? { scene: core.size().render, hero: true } : id === "lights" ? { papiUnits: [] }
-      : id === "hero" ? { gpuSample, fit: FIT_NAME, ground: terrain.stats(), bytes: Object.fromEntries(Object.entries(core.ledger.read()).map(([k, l]) => [k, l.bytes])), weatherRedraws: core.clouds.info().weatherRedraws, ...core.size(), exposure: S.exposure, exposureSteady: inner.steady(), light: core.light().source, sun: [S.sunAz, S.sunEl], moon: S.moon, frame: S.frame, errors: core.gpu.errors.slice(0, 8), failed,
+      : id === "hero" ? { gpuSample, fit: FIT_NAME, pictures: core.pictures(), ground: terrain.stats(), bytes: Object.fromEntries(Object.entries(core.ledger.read()).map(([k, l]) => [k, l.bytes])), weatherRedraws: core.clouds.info().weatherRedraws, ...core.size(), exposure: S.exposure, exposureSteady: inner.steady(), light: core.light().source, sun: [S.sunAz, S.sunEl], moon: S.moon, frame: S.frame, errors: core.gpu.errors.slice(0, 8), failed,
         eye: last?.cam.eye ?? null, dir: last?.cam.dir ?? null, pos: last?.fs?.posW ?? null, bodyToW: last?.fs ? [...last.fs.bodyToW] : null, mode: last?.mode ?? null, lift: last?.fs?.lift ?? null, inRegion: last ? inRegion(last.cam.eye) : null } : {}),
     counters: () => ({ tiles: 0, cells: 0, inFlight: 0, decoded: 0, uploaded: 0, worstUploadMs: 0 }),
     timing: () => ({}),
     lightSeen: () => core.lightSeen(),
+    /** Whether a picture has been shown yet, or none will be: the first waits for the clouds' map and a frame that isn't shown. */
+    drew: () => core.pictures() > 0 || !!failed,
     /** When the chip has done all it was sent until now (at most 8 s). */
     caughtUp: () => core.caughtUp(),
   };

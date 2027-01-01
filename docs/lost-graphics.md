@@ -11,6 +11,8 @@ browser reports the graphics lost. **No iPhone has shown the page below to be cu
 | Seen in Safari 27.2 on GitHub's Mac (a virtual machine with Apple graphics) | The same page at a phone's sizes: lost or black in 2 of 3 views, drew in the third. At a computer's sizes it died at the first picture nearly every time. The system's log says that the graphics chip was restarted then ("GPURestartSignaled"), and WebKit's graphics process ended itself |
 | Seen there, by leaving things out | Not the airplane, the shadows, the trees, the motion blur, the scene's size or the number of workers. Not memory: with 2.3 GB more taken, the phone's sizes lived. Without **the clouds' map** the page lived; with a computer's clouds' map at a phone's other sizes it died, 2 of 2 |
 | Seen there, mended | The map works each cloud out once. The same map to the bit, in 17 to 40 times less work (Dawn on a software chip). The computer's sizes then lived 4 of 4, and so did the phone's sizes with the computer's map, 2 of 2 |
+| Counted there, one start after another (an hour of five Macs) | Before: the computer's sizes lost the graphics 9 of 9 times, each time in the clouds' map. With the map mended: 9 of 140, each time in the first frame; a phone's sizes 0 of 49, and once more on a Mac slowed down by measuring. Nearly all of it was one job: the airplane, the land and the airport drawn for the first time, 2 to 2.8 s in one go, at a phone's sizes too. With every pipeline of that frame in a job of its own, 1 s at most: **0 of 43**, and 0 of 15 at a phone's sizes |
+| Seen in Safari's own stack | The page stood still for 2 to 3.6 s right after the first frame: the browser holds it until the chip has taken on all of a picture that is to be shown |
 | Read | WebKit's Queue.mm at 304ea53: a command buffer that fails makes the device lost, but not when it was refused in the background or its underlying error is 0x5 or 0x10a; it is then reported as done. 0x5 is, as far as we know, work thrown away because the chip was restarted for somebody else's fault |
 | Inferred | That the iPhone fails for the same reason: the map was made with the first picture, and the system there also cuts off work that holds the chip too long. And that a restart which threw away the light's tables gives the black world: leaving those tables empty draws the phone's picture, lamps and all |
 | Not known | Whether a phone's memory limit plays a part as well. The Mac can't show it |
@@ -19,8 +21,9 @@ An earlier version of this page gave the emptied tables as the cause. That was a
 
 ## What the page does
 
-1. **Short jobs.** Nothing handed to the chip may hold it for long. The clouds' map goes over in bands, each with a table of the clouds it needs (`lab/hero/clouds/weather.js`), the cloud noise in slabs (`noise.js`). The
-   first frames, and those after a part arrives, go over in pieces, and the next waits until the chip has caught up (`gpu.js createFlight`, `renderer.js behindHand`).
+1. **Short jobs.** Nothing handed to the chip may hold it for long. The clouds' map goes over in bands, each with a table of the clouds it needs (`lab/hero/clouds/weather.js`), and before the first frame there are never more than two of them in hand (`clouds/index.js prepare`); the cloud noise goes in slabs (`noise.js`). The
+   very first frame, and the first with a new part in it, is not shown: each pipeline draws in a job of its own, sent when the one before is done (`renderer.js sendOneByOne`, `gpu.js passByPipeline`). The next three
+   go over in pieces, and each waits until the chip has caught up (`gpu.js createFlight`, `renderer.js behindHand`).
 2. **One part at a time on a phone.** Behind the first picture (sky, land, airport, aircraft) come the cabin's shade, the clouds, the buildings and roads, the water and ground, and the trees, each once the one before has been drawn. `renderer.js finish`
 3. **The light's tables** (transmittance, multiple scattering) are drawn again every two seconds, in turn, and with the next frame when the meter reads no light. If it reads none for three seconds the page starts again. `lab/hero/atmosphere.js`, `renderer.js meterAndAdapt`
 4. **Everything else that is drawn once** is watched, not drawn again: every command buffer adds one to a number on the chip, frames to one and work done once to another, and every 30
@@ -57,4 +60,4 @@ The simulated iPhone in Xcode (iOS 26.5) offers web pages no graphics, so it can
 | Aircraft: meshes, dials' artwork, registration, baked shade | at the start | blank dials, holes, a cabin without shade |
 | Film grades, stars, the Moon's face | at the start | wrong colour, an empty night |
 
-`test/again.test.mjs`, `test/light-heals.test.mjs`, `test/cloud-map.test.mjs`, and the page in Safari: `scripts/cd/safari.py`.
+`test/again.test.mjs`, `test/light-heals.test.mjs`, `test/cloud-map.test.mjs`, `test/load-budget.test.mjs` (no more than a frame at one go), `test/pass-by-pipeline.test.mjs`, and the page in Safari: `scripts/cd/safari.py`.

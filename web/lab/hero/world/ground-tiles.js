@@ -139,12 +139,14 @@ export function createTileCache(gpu, source, { layers = 256, label = "tiles", co
         if (layer < 0) { t.bitmap?.close?.(); return; }
         if (keyOf[layer] >= 0) layerOf.delete(keyOf[layer]);
         upload(layer, t); keyOf[layer] = key; layerOf.set(key, layer); stamp[layer] = clock; dirty = true; loaded++; bytes += t.bytes ?? 0;
-        pump();
-      }, (e) => { pending.delete(key); failed.add(key); if (failed.size < 4) console.warn(`${label}: tile ${k}/${x}-${y} failed`, e); pump(); });
+        next();
+      }, (e) => { pending.delete(key); failed.add(key); if (failed.size < 4) console.warn(`${label}: tile ${k}/${x}-${y} failed`, e); next(); });
       pending.set(key, p);
     }
     void keep;
   };
+  // The first frame asks for the first few. No more until after the second: that is the first picture, and it does not wait for the photograph.
+  const next = () => { if (clock > 2) pump(); };
   return {
     texture, source, grid: g, layers, layerOf,
     view: texture.createView({ dimension: "2d-array" }),
@@ -153,7 +155,7 @@ export function createTileCache(gpu, source, { layers = 256, label = "tiles", co
       clock++;
       wanted = keys.filter((k) => source.keys.has(k)).slice(0, layers);
       for (const k of wanted) { const l = layerOf.get(k); if (l !== undefined) stamp[l] = clock; }
-      pump();
+      if (clock === 1) pump(); else next();
     },
     settled: () => wanted.every((k) => layerOf.has(k) || failed.has(k)),
     takeDirty() { const d = dirty; dirty = false; return d; },

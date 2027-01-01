@@ -30,7 +30,8 @@ const { GRAPHICS_MB } = await import(WEB + "/lab/hero/fit.js");   // not before 
 const gpu = $("scene").gpuContext?.d.device, faults = [];
 if (!gpu) { console.error("FAULT the page did not start WebGPU"); process.exit(1); }
 sim.start("final", 1460); sim.pause(true);
-const frames = async (n) => { for (let i = 0; i < n; i++) { sim.scene(true); page.frames(1, 16.7); await gpu.queue.onSubmittedWorkDone(); await wait(1); } };
+// Counted in pictures shown: the first one waits for the clouds' map and a frame that is not shown (lab/hero/renderer.js).
+const frames = async (n) => { for (const t = Date.now(), until = sim.inspect("hero").pictures + n; sim.inspect("hero").pictures < until && Date.now() - t < 600e3;) { sim.scene(true); page.frames(1, 16.7); await gpu.queue.onSubmittedWorkDone(); await wait(1); } };
 await frames(what === "memory" ? 30 : 60);
 let said;
 if (what === "memory") {
