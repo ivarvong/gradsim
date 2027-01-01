@@ -35,6 +35,11 @@ Everything is drawn on a flat chart true at its origin; the origin goes along ev
 A phone keeps the picture about the aircraft whole in the texture that held the region's photograph (`web/lab/hero/near-tier.js`), and no layer for the country is made before a flight
 leaves its region. Brush on open ground is made up, by the land cover (`data/made.js` BRUSH). The autopilot holds a height and a heading and looks at neither: ground ahead that it would
 pass less than 500 ft over is said, and time goes back to the pilot's own pace (`web/cruise.js` risingGround).
+Land and airports come in by the rules for short jobs ([lost graphics](lost-graphics.md)): between two whole frames, never while one is still going over in
+pieces. A frame with something never drawn before (the first square, each airport) is not shown, and each of its pipelines draws in a job of its own; the
+frames after a further square are shown and go over in pieces. What a frame may draw with is given back once the chip has caught up. A failure meanwhile is
+reported as `at=land`. `scripts/cd/safari.py` looks at two places away from HPN.
+
 Farther out the far field moves as it does for the SR-71 (`data/fartravel.js`). Where a square's files are missing the last square stays, and beyond it the far field alone.
 
 **Starts**: `?mode=flight&airport=KDXR` begins at any airport of `airports-*.json` whose square has been made, at the end of its longest runway; the picture

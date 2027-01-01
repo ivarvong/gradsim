@@ -1266,6 +1266,7 @@ export async function createTerrain(gpu, frameBuffer, shadowFrameBuffers, world,
       if (!S.photo) { S.photo = createTileCache(gpu, webpSource(I), { layers: photoLayers, label: "photo (webp)" }); setPyramids(); }
       const t0 = performance.now();
       while ((updates < 2 || !settled()) && performance.now() - t0 < 90000) await new Promise((r) => setTimeout(r, 50));
+      if (!S.photo) return 0;      // (let go of meanwhile: the aircraft has left the region, follow.js)
       onProgress(`imagery ${JSON.stringify(S.photo.stats())}`);
       return S.photo.stats().loaded;
     },

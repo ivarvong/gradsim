@@ -19,8 +19,8 @@ VIEWS = [
     {"name": "phone at dusk", "query": "mode=flight&t=2026-12-31T21:58:00Z", "phone": True},
     {"name": "phone, SR-71", "query": "mode=flight&vehicle=sr71&t=2026-06-21T20:00:00Z", "phone": True},
     {"name": "phone, another airport", "query": "mode=flight&airport=KDXR&t=2026-06-21T16:00:00Z", "phone": True},
-    # 1.7 km inside the edge of HPN's own land: the land made on the way takes its place at once (lab/hero/follow.js).
-    {"name": "phone, leaving the first land", "query": "mode=flight&lat=41.06&lon=-73.83&h=900&t=2026-06-21T16:00:00Z", "phone": True},
+    # 1.85 km inside the edge of HPN's own land: it begins there, and the land made on the way takes its place at once (lab/hero/follow.js).
+    {"name": "phone, leaving the first land", "query": "mode=flight&lat=41.06&lon=-73.828&h=900&t=2026-06-21T16:00:00Z", "phone": True},
     {"name": "computer at noon", "query": "mode=flight&t=2026-06-21T16:00:00Z"},
     {"name": "phone, graphics lost once", "query": "mode=flight&t=2026-06-21T16:00:00Z", "phone": True, "plant": "lost once"},
     {"name": "no light, planted", "query": "mode=flight&t=2026-06-21T16:00:00Z", "phone": True, "plant": "no light"},
