@@ -37,10 +37,11 @@ export const FIRST = ["terrain", "ephemeris", "fine_terrain", "landcover", "cano
 export const THEN = ["objects", "buildings", "streets"];
 /**
  * The ground of the whole country (web/country.js, bake/country.py `publish`, which names these): the index of its tiles,
- * the continent's coarse tile under what has not been made, and the tile under each world's own start. `base` may be
- * another host: every file is named by what is in it. An index is kept for as long as a flight flown over it should replay.
+ * the continent's coarse tile under what has not been made, and the tile under each world's own start. `home`: the squares that
+ * are in `base` (south, west, north, east, by row and column); the others are at `far` (country.js landAt). Every file is named by what is in it. An index is kept for as long as a flight flown over it should replay.
  */
 export const COUNTRY = { base: "world/country/", index: "country-096cfe579dc04142.simland", coarse: "world/conus/conus-180s-229b9c4d414e.simtile.bin",
+  home: [162, -298, 166, -293], far: null,
   picture: "picture-a7d9bacacd28.json", airports: "airports-e324f66b6c70.json",   // what is drawn of it (lab/hero/data/near.js, world/country-airport.js)
   under: { "world/": "164_-295-e9d6638704eb4b0a.land.gz" } };
 const BAKED = "lab/hero/world/baked/";   // of Westchester's own photograph: only a surveyed airport reads them

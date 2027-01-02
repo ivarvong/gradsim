@@ -1,0 +1,56 @@
+# The land between the airports (land/README.md): made from its public sources when what makes it changes, held to the page's own list, and kept
+# for two weeks as what Cloudflare is given. It sends nothing anywhere: no secret is named here.
+name: Make the land
+on:
+  push:
+    branches: ["claude/**"]
+    paths: ["land/cells.json", "land/make.sh", "land/requirements.txt", "land/build.mjs", "land/cloudflare.config.ts", "land/_headers", "land/worker.js", "bake/country*.py", ".github/workflows/land.yml"]
+permissions:
+  contents: read
+concurrency:
+  group: land-${{ github.ref }}
+  cancel-in-progress: true
+env:
+  CF_SEND_TELEMETRY: "false"
+jobs:
+  # What Cloudflare is given, from one small file: says in a minute whether the host's own settings are right.
+  given:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: 24 }
+      - run: npm ci --ignore-scripts
+      - run: |
+          mkdir -p "$RUNNER_TEMP/one" && cp web/world/country/164_-295-*.land.gz "$RUNNER_TEMP/one"
+          node land/build.mjs "$RUNNER_TEMP/one" "$RUNNER_TEMP/gradsim-land"
+          cd "$RUNNER_TEMP/gradsim-land" && find . -type f && cat .cloudflare/output/v1/workers/default/*.json
+          "$GITHUB_WORKSPACE/node_modules/.bin/cf" deploy --help
+          "$GITHUB_WORKSPACE/node_modules/.bin/cf" deploy --prebuilt --dry-run || "$GITHUB_WORKSPACE/node_modules/.bin/cf" workers versions create --prebuilt --dry-run
+
+  make:
+    needs: given
+    runs-on: ubuntu-24.04
+    timeout-minutes: 240
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: 24 }
+      - run: |
+          python3 -m venv "$RUNNER_TEMP/venv" && "$RUNNER_TEMP/venv/bin/pip" install --quiet -r land/requirements.txt
+          echo "$RUNNER_TEMP/venv/bin" >> "$GITHUB_PATH"
+      - run: npm ci --ignore-scripts
+      - run: bash land/make.sh "$RUNNER_TEMP/work"
+      - id: same
+        run: node land/check.mjs "$RUNNER_TEMP/work/land"
+        continue-on-error: true
+      - run: |
+          node land/build.mjs "$RUNNER_TEMP/work/land" "$RUNNER_TEMP/gradsim-land"
+          tar -cf "$GITHUB_WORKSPACE/gradsim-land.tar" -C "$RUNNER_TEMP" gradsim-land && sha256sum "$GITHUB_WORKSPACE/gradsim-land.tar"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: { name: gradsim-land, path: gradsim-land.tar, retention-days: 14, compression-level: 0 }
+      - if: steps.same.outcome != 'success'
+        run: echo "what was made here is not what the page asks for" && exit 1

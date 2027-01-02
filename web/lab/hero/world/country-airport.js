@@ -10,7 +10,7 @@ const COME = 18000, GO = 26000;
 
 export default async function createCountryAirports(ctx, shared) {
   if (!ctx.country) return null;
-  const { base, index } = ctx.country, { frame, terrain: T } = ctx.world, all = await earlyJson(base + ctx.country.airports);
+  const { country } = ctx, { frame, terrain: T } = ctx.world, all = await earlyJson(country.base + country.airports);
   const list = all.map((a) => ({ a, at: frame.toW(a.lat, a.lon) }));
   let turn = 0;       // counts the origin's moves: what was asked for before one is thrown away
   /** A baked region draws its own. */
@@ -19,7 +19,7 @@ export default async function createCountryAirports(ctx, shared) {
   const far = (o, eye) => Math.hypot(o.at[0] - eye[0], o.at[2] - eye[2]);
   /** `at`: the frame it is made in, where that is not W's yet (ahead). */
   async function make(o, at = frame) {
-    const made = await job("countryairport", [{ base, index, airport: o.a, origin: [at.lat0, at.lon0], maxTexture: Math.min(8192, ctx.gpu.device.limits.maxTextureDimension2D) }]);
+    const made = await job("countryairport", [{ country, airport: o.a, origin: [at.lat0, at.lon0], maxTexture: Math.min(8192, ctx.gpu.device.limits.maxTextureDimension2D) }]);
     const { default: createAirport } = await import("./airport.js"), { sampler } = await import("./country-airport-made.js");
     const ground = sampler(made.tiles, at), manifest = { airports: [o.a] }, held = [];
     // Its own fields: the region's pavement is what the region's props stand on.

@@ -3,7 +3,7 @@
 // Sentinel-2). The far field's own maps are 164 m heights and 500 m colour, which is right for the horizon and a blur
 // under a Cessna. The layout is data/farfield.js's (row 0 south, one 2048^2 height map, one 1920 x 1440 colour map), so
 // globe.js puts it in layers of the same arrays. Pure but for the fetches; runs in a worker (gfx/jobkinds.js "nearbox").
-import { parseCountry, tileFile, unpackTile, gunzip, NOT_MADE } from "../../../country.js";
+import { parseCountry, landAt, tileFile, unpackTile, gunzip, NOT_MADE } from "../../../country.js";
 import { parseTile } from "../../../world.js";
 import { slopes } from "./farfield.js";
 import { fewerPosts } from "./fartravel.js";
@@ -33,7 +33,7 @@ export async function buildNear(input, { fetchBytes = async (u) => { const r = a
   for (let r = r0; r <= r1; r++) for (let c = c0; c <= c1; c++) {
     const key = r + "," + c, f = index.cells.get(key);
     if (f === NOT_MADE || (f && !picture.cells[key])) return null;
-    cells.push(f ? { r, c, ground: base + tileFile(r, c, f), image: base + picture.cells[key] } : { r, c });
+    cells.push(f ? { r, c, ground: landAt(input.country, tileFile(r, c, f)), image: landAt(input.country, picture.cells[key]) } : { r, c });
   }
   if (!cells.some((q) => q.ground)) return null;
   const n = 2048, W = 1920, H = 1440, heights = new Float32Array(n * n), data = new Uint8Array(W * H * 4), gain = picture.gain;

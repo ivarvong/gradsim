@@ -6,7 +6,7 @@
 // equator and Greenwich (`i0`, `j0`), and a tree is drawn from the number of its cell (veg/place.js): the same tree stands in the same
 // place in every square that holds it, so a move shows only at the far edge. Pure but for the fetches; runs in a worker
 // (gfx/jobkinds.js "made").
-import { parseCountry, tileFile, unpackTile, gunzip, NOT_MADE } from "../../../country.js";
+import { parseCountry, landAt, tileFile, unpackTile, gunzip, NOT_MADE } from "../../../country.js";
 import { parseTile } from "../../../world.js";
 import { terrainMaps } from "../terrain-maps.js";
 import { makeFrame } from "./frame.js";
@@ -49,7 +49,7 @@ export async function buildMade(input, { fetchBytes = async (u) => { const r = a
   for (let r = r0; r <= r1; r++) for (let c = c0; c <= c1; c++) {
     const key = r + "," + c, f = index.cells.get(key);
     if (f === NOT_MADE || (f && !picture.cover?.[key])) return null;
-    cells.push({ r, c, ground: f && base + tileFile(r, c, f), cover: f && base + picture.cover[key], roads: f && picture.roads?.[key] && base + picture.roads[key] });      // (no file: open water, at the geoid)
+    cells.push({ r, c, ground: f && landAt(country, tileFile(r, c, f)), cover: f && landAt(country, picture.cover[key]), roads: f && picture.roads?.[key] && landAt(country, picture.roads[key]) });      // (no file: open water, at the geoid)
   }
   if (!cells.some((q) => q.ground)) return null;
   const heights = new Float32Array(n * n), cover = new Uint8Array(SIDE * SIDE).fill(5), tiles = [], lines = [];

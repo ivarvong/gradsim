@@ -20,6 +20,15 @@ export function parseCountry(buffer) {
 /** The file of a tile, by its cell and its fingerprint: a tile made again is another file. */
 export const tileFile = (row, column, fingerprint) => `${row}_${column}-${fingerprint}.land.gz`;
 
+/**
+ * Where a square's file is. The squares around HPN come with the site; every other is on a host of its own (`far`, land/README.md), which a
+ * release of the site never sends again. `country`: files.js COUNTRY. `file`: `<row>_<column>-...`, of any kind.
+ */
+export function landAt({ base, far = null, home = null }, file) {
+  const [r, c] = far && home ? file.match(/^(-?\d+)_(-?\d+)-/).slice(1).map(Number) : [];
+  return (r === undefined || (r >= home[0] && c >= home[1] && r <= home[2] && c <= home[3]) ? base : far) + file;
+}
+
 /** No tile has this fingerprint: the cell is land and has not been made. */
 export const NOT_MADE = "0".repeat(16);
 
@@ -139,7 +148,7 @@ export function overCountry(core, { index, coarse, tiles }) {
 export async function openCountry(core, { country, lat, lon, fetchBytes, metres = 8000, later = 20000 }) {
   if (!core.hasCountry) return null;
   const [index, coarse] = await Promise.all([fetchBytes(country.base + country.index), fetchBytes(country.coarse)]);
-  const stream = new GroundStream(core, index, (file, priority) => fetchBytes(country.base + file, priority));
+  const stream = new GroundStream(core, index, (file, priority) => fetchBytes(landAt(country, file), priority));
   if (stream.what(lat, lon) !== "land") return null;
   stream.coarse = coarse;
   overCountry(core, { index, coarse, tiles: [] });

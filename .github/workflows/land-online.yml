@@ -1,0 +1,21 @@
+# The land between the airports as it is online: every file that the page can ask for, read from its public address and held to its name.
+name: The land online
+on:
+  push:
+    branches: ["claude/**"]
+    paths: ["web/files.js", "web/world/country/**", "land/check.mjs", ".github/workflows/land-online.yml"]
+permissions:
+  contents: read
+jobs:
+  read:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: 24 }
+      - run: |
+          far=$(node -p "require('./web/files.js').COUNTRY.far ?? ''")
+          if [ -z "$far" ]; then echo "::notice::The page asks no other host for land yet."; exit 0; fi
+          node land/check.mjs "$far"
