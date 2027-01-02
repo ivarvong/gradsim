@@ -5,7 +5,7 @@
 #   bash land/make.sh <work>          JOBS=4
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd); repo=$(dirname "$here"); mkdir -p "$1/states" "$1/land"; work=$(cd "$1" && pwd); cells="$here/cells.json"; jobs=${JOBS:-4}
-# In this order: a road on a border is written as often as there are states that have it, one after the other.
+# A road on a border is written as often as there are states that have it.
 states="California Connecticut Illinois Indiana Iowa Nebraska Nevada New_Jersey New_York Ohio Pennsylvania Utah Wyoming"
 for s in $states; do
   z="$work/states/TRAN_${s}_State_Shape.zip"

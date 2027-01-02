@@ -9,8 +9,11 @@ The zips are https://prd-tnm.s3.amazonaws.com/StagedProducts/Tran/Shape/. A cell
 differences to the next as zigzag varints, x then y, in sixteenths of an arc second from the cell's south-west corner; a count of 0 ends a
 kind. Lines are cut at the cell's edge and thinned to TOLERANCE.
 """
-import argparse, gzip, json, math, os, re, struct, zipfile
+import argparse, json, math, os, re, struct, sys, zipfile
 import numpy as np
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from country import packed_as_one
 
 PER, UNITS, TOLERANCE = 4, 900 * 16, 3.0      # cells a degree; units along a cell; metres
 # By the data's functional class (TNMFRC): 1 controlled access and 5 ramps; 2 highways; 3 connecting roads; 4 local roads. Ferries, tunnels, tracks and the unknown are left out.
@@ -82,7 +85,7 @@ def pack(lines):
         for p in lines.get(k, []):
             varints([len(p)], out); d = np.diff(p, axis=0, prepend=0).ravel(); varints((np.where(d < 0, -2 * d - 1, 2 * d)).tolist(), out)
         out.append(0)
-    return gzip.compress(bytes(out), 9, mtime=0)
+    return packed_as_one(bytes(out))
 
 
 def state(job):
@@ -112,7 +115,7 @@ if __name__ == "__main__":
             for cell, lines in got.items():
                 for k, l in lines.items(): every.setdefault(cell, {}).setdefault(k, []).extend(l)
     for cell, lines in every.items():
-        # In the order of their corners, so that the same cell is the same bytes, and neighbours are near each other.
-        b = pack({k: sorted(l, key=lambda q: (q[0][1] // 900, q[0][0], q[0][1], len(q))) for k, l in lines.items()}); total += len(b)
+        # In the order of their corners, and two of one corner by all their points: the same cell is the same bytes whichever state came first, and neighbours are near each other.
+        b = pack({k: sorted(l, key=lambda q: (q[0][1] // 900, q[0][0], q[0][1], len(q), q.ravel().tolist())) for k, l in lines.items()}); total += len(b)
         open(os.path.join(a.out, f"{cell[0]}_{cell[1]}.roads.gz"), "wb").write(b)
     print(f"{len(every)} cells, {total / 1e6:.2f} MB")

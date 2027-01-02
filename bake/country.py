@@ -129,12 +129,18 @@ def tile(row, column, geoid):
     return body + struct.pack("<Q", fnv1a(body)), empty
 
 
+def packed_as_one(b):
+    """gzip, the same bytes from every Python: what made it is a byte of the header, 3 to Python 3.12 and 255 to 3.13, and a file is named by its bytes."""
+    z = bytearray(gzip.compress(b, 9, mtime=0)); z[8:10] = b"\x02\xff"
+    return bytes(z)
+
+
 def pack(raw):
     a = np.frombuffer(raw[HEAD:-8], "<u2").reshape(N, N).astype(np.int32); p = np.zeros_like(a)
     p[1:, 1:] = a[:-1, 1:] + a[1:, :-1] - a[:-1, :-1]; p[0, 1:] = a[0, :-1]; p[1:, 0] = a[:-1, 0]
     d = (a - p + 32768 & 65535) - 32768; z = (d << 1) ^ (d >> 31)   # differences wrap in 16 bits, as the page's sums do: a first post above 9,100 ft is more than 32,767
     if ((d.cumsum(0).cumsum(1) - a) & 65535).any(): raise SystemExit("a packed tile does not unpack to itself")
-    return gzip.compress(raw[:HEAD] + raw[-8:] + (z & 255).astype(np.uint8).tobytes() + (z >> 8).astype(np.uint8).tobytes(), 9, mtime=0)
+    return packed_as_one(raw[:HEAD] + raw[-8:] + (z & 255).astype(np.uint8).tobytes() + (z >> 8).astype(np.uint8).tobytes())
 
 
 name = lambda row, column: f"n{row:+04d}e{column:+05d}.simtile"

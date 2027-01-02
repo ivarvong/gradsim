@@ -7,8 +7,11 @@ modified Copernicus Sentinel data (2021) processed by ESA WorldCover consortium"
 A byte an arc second, 900 by 900, row 0 south: trees 0..15 in the high half, in the low half the commonest of the rest (KINDS). Packed as
 the differences along a row, then gzip.
 """
-import argparse, gzip, json, math, os
+import argparse, gzip, json, math, os, sys
 import numpy as np
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from country import packed_as_one
 
 N, PER = 900, 4
 URL = "/vsicurl/https://esa-worldcover.s3.eu-central-1.amazonaws.com/v200/2021/map/ESA_WorldCover_10m_2021_v200_{}{:02d}{}{:03d}_Map.tif"
@@ -19,7 +22,7 @@ KINDS = [30, 40, 50, 20, 60, 80, 90, 70, 100]
 def pack(cover):
     """uint8 [N, N], row 0 south -> bytes. unpackCover in web/lab/hero/data/made.js undoes it."""
     d = cover.copy(); d[:, 1:] = (cover[:, 1:].astype(int) - cover[:, :-1]) & 255
-    b = gzip.compress(d.tobytes(), 9, mtime=0)
+    b = packed_as_one(d.tobytes())
     assert (np.cumsum(np.frombuffer(gzip.decompress(b), np.uint8).reshape(cover.shape), axis=1, dtype=np.uint8) == cover).all()
     return b
 

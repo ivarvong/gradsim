@@ -39,9 +39,14 @@ export async function wrong(name, b) {
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  const from = process.argv[2], online = /^https:/.test(from), names = wanted(), faults = [], kept = {}; let bytes = 0, k = 0;
+  const from = process.argv[2], online = /^https:/.test(from), names = wanted(), faults = [], kept = {}, there = online ? [] : readdirSync(from); let bytes = 0, k = 0;
   const get = async (name) => {
-    if (!online) return new Uint8Array(readFileSync(`${from}/${name}`));
+    if (!online) {
+      if (there.includes(name)) return new Uint8Array(readFileSync(`${from}/${name}`));
+      const [square] = /^-?\d+_-?\d+-/.exec(name), end = name.slice(name.indexOf(".")), other = there.find((f) => f.startsWith(square) && f.endsWith(end)); if (!other) throw new Error("not there");
+      const b = new Uint8Array(readFileSync(`${from}/${other}`)), sum = (x) => createHash("sha256").update(x).digest("hex").slice(0, 12);
+      throw new Error(`not there, but ${other}, ${b.length} bytes, unpacked ${end.endsWith(".gz") ? sum(await gunzip(b)) : sum(b)}`);
+    }
     for (let tries = 0; ; tries++) try {
       const r = await fetch(new URL(name, from), { headers: { origin: "https://gradsim.com" } }), h = (n) => r.headers.get(n);
       if (!r.ok) throw new Error("HTTP " + r.status);
