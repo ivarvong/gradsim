@@ -99,7 +99,9 @@ export function install(width, height, coarse) {
   set("history", { replaceState(_, __, url) { location.href = location.origin + location.pathname + url; const i = url.indexOf("#"); location.search = i < 0 ? url : url.slice(0, i); location.hash = i < 0 ? "" : url.slice(i); } });
   set("localStorage", { getItem: (k) => stored.get(k) ?? null, setItem: (k, v) => { stored.set(k, String(v)); }, removeItem: (k) => { stored.delete(k); } });
   set("navigator", { userAgent: "node", maxTouchPoints: coarse ? 5 : 0, getGamepads: () => pads, clipboard: { writeText: async () => {} } });
-  set("fetch", async (url) => {
+  const online = globalThis.fetch;      // (the land between the airports is on a host of its own: files.js COUNTRY.far. No test asks it; tools/cross-country do.)
+  set("fetch", async (url, o) => {
+    if (/^https:/.test(url)) return online(url, o);
     try {
       const b = readFileSync(new URL(String(url), WEB));
       return { ok: true, arrayBuffer: async () => b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength), json: async () => JSON.parse(b.toString("utf8")) };

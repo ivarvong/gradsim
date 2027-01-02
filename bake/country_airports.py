@@ -97,7 +97,9 @@ def publish(path,out,cells,tiles):
         rw=[r for r in a["runways"] if r["length_ft"]>=2000 and r["width_ft"]>=40]
         if not rw: continue
         e=[e for r in rw for e in r["ends"]]; lat,lon=sum(x["lat"] for x in e)/len(e),sum(x["lon"] for x in e)/len(e); c=(math.floor(lat*4),math.floor(lon*4))
-        if c not in want: continue
+        # All of it on ground that is made, with the 0.01 degrees round it that its pavement is laid on (country-airport-made.js): half an airport is none.
+        lo,hi=[[math.floor((f(x[k] for x in e)+s*.01)*4) for k in ("lat","lon")] for f,s in ((min,-1),(max,1))]
+        if any((i,j) not in want for i in range(lo[0],hi[0]+1) for j in range(lo[1],hi[1]+1)): continue
         b=open(os.path.join(tiles,f"n{c[0]:+04d}e{c[1]:+05d}.simtile"),"rb").read(); g=np.frombuffer(b[64:208],"<f4").mean()
         h=np.frombuffer(b[208:-8],"<u2").reshape(901,901)[round((lat-c[0]/4)*3600),round((lon-c[1]/4)*3600)]*.1-500-g
         got.append(dict(id=a["id"],city=a["city"],state=a["state"],lat=round(lat,7),lon=round(lon,7),elevation_ft=round(float(h)/.3048),assumed="marking",

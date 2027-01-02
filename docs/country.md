@@ -38,9 +38,13 @@ pass less than 500 ft over is said, and time goes back to the pilot's own pace (
 Land and airports come in by the rules for short jobs ([lost graphics](lost-graphics.md)): between two whole frames, never while one is still going over in
 pieces. A frame with something never drawn before (the first square, each airport) is not shown, and each of its pipelines draws in a job of its own; the
 frames after a further square are shown and go over in pieces. What a frame may draw with is given back once the chip has caught up. A failure meanwhile is
-reported as `at=land`. `scripts/cd/safari.py` looks at two places away from HPN.
+reported as `at=land`. `scripts/cd/safari.py` looks at three places away from HPN, one of them in Utah, whose land comes from the other host.
 
 Farther out the far field moves as it does for the SR-71 (`data/fartravel.js`). Where a square's files are missing the last square stays, and beyond it the far field alone.
+
+**Where the files are.** The 30 squares around HPN come with the site. The other 754 of the route to the Pacific are on a host of their own, `https://gradsim-land.ivar.workers.dev/`,
+public and kept for a year by every cache, since a file's name is its content ([land/README.md](../land/README.md): how they are made, checked and sent). `web/files.js` COUNTRY
+has the two addresses and `web/country.js` landAt picks. The index and the lists come with the site, so a release says which files it wants.
 
 **Starts**: `?mode=flight&airport=KDXR` begins at any airport of `airports-*.json` whose square has been made, at the end of its longest runway; the picture
 counts its metres from the nearest region. Programs aboard read the runways of that region and of the field they started from, not the whole

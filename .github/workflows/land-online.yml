@@ -3,7 +3,7 @@ name: The land online
 on:
   push:
     branches: ["claude/**"]
-    paths: ["web/files.js", "web/world/country/**", "land/check.mjs", ".github/workflows/land-online.yml"]
+    paths: ["web/files.js", "web/country.js", "tools/cross-country/**", "web/world/country/**", "land/check.mjs", ".github/workflows/land-online.yml"]
 permissions:
   contents: read
 jobs:
@@ -19,3 +19,6 @@ jobs:
           far=$(node -p "require('./web/files.js').COUNTRY.far ?? ''")
           if [ -z "$far" ]; then echo "::notice::The page asks no other host for land yet."; exit 0; fi
           node land/check.mjs "$far"
+      # The page itself, over that land: every airport of the route chosen by touch, and a leg far from HPN flown by touch. Nothing is drawn.
+      - run: node tools/cross-country/fields.mjs
+      - run: node tools/cross-country/touch.mjs 7

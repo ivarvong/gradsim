@@ -1,6 +1,6 @@
 # The land between the airports
 
-The site carries the ground around HPN, 30 squares of a quarter of a degree. The route from HPN to the Pacific needs 746 more: what the wheels
+The site carries the ground around HPN, 30 squares of a quarter of a degree. The route from HPN to the Pacific needs 754 more: what the wheels
 feel, the colour, the woods and the roads, 3,000 files and about half a gigabyte (docs/country.md says what each file is). They are on a host of their own,
 `https://gradsim-land.ivar.workers.dev/`, so that a release of the site never sends them again. An airplane asks only for the squares around it,
 45 to 81 MB over a leg of the route.
@@ -28,4 +28,5 @@ From a computer that is signed in to Cloudflare (`cf`) and GitHub (`gh`), in a c
     (cd "$work/gradsim-land" && CF_SEND_TELEMETRY=false "$OLDPWD/node_modules/.bin/cf" deploy --prebuilt)
     node land/check.mjs https://gradsim-land.ivar.workers.dev/                                    # 0 faults: it is there
 
-More squares later: add them to `cells.json`, and send the whole set again; Cloudflare takes only the files it does not have.
+More squares later: add them to `cells.json`, make the lists again, keep the old index in COUNTRY.before (a link to a flight of then goes on
+over it to the bit), and send the whole set again; Cloudflare takes only the files it does not have.

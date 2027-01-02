@@ -4,7 +4,7 @@ name: Make the land
 on:
   push:
     branches: ["claude/**"]
-    paths: ["land/cells.json", "land/make.sh", "land/requirements.txt", "land/build.mjs", "land/cloudflare.config.ts", "land/_headers", "land/worker.js", "bake/country*.py", ".github/workflows/land.yml"]
+    paths: ["land/cells.json", "land/make.sh", "land/requirements.txt", "land/build.mjs", "land/cloudflare.config.ts", "land/_headers", "land/worker.js", "bake/country*.py", "web/world/country/**", ".github/workflows/land.yml"]
 permissions:
   contents: read
 concurrency:

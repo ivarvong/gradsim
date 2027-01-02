@@ -22,6 +22,8 @@ VIEWS = [
     # 1.85 km inside the edge of HPN's own land: it begins there, and the land made on the way takes its place at once (lab/hero/follow.js).
     {"name": "phone, leaving the first land", "query": "mode=flight&lat=41.06&lon=-73.828&h=900&t=2026-06-21T16:00:00Z", "phone": True},
     {"name": "computer at noon", "query": "mode=flight&t=2026-06-21T16:00:00Z"},
+    # Ground, colour, woods and roads all come from the land's own host (land/README.md), through the browser's own rules for another host.
+    {"name": "phone, an airport in Utah", "query": "mode=flight&airport=KOGD&t=2026-06-21T18:00:00Z", "phone": True},
     {"name": "phone, graphics lost once", "query": "mode=flight&t=2026-06-21T16:00:00Z", "phone": True, "plant": "lost once"},
     {"name": "no light, planted", "query": "mode=flight&t=2026-06-21T16:00:00Z", "phone": True, "plant": "no light"},
 ]

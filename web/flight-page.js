@@ -2490,13 +2490,21 @@ export async function bootFlight(scene, catalog = null) {
     // The Cessna's ground is the whole country's where that has been made (country.js). A checkride's is the airport's own
     // tile, and so is that of a flight whose link was saved over it. A start on the runway waits for the tile it stands on.
     const task = scene.tools?.mission || /[#&]c=/.test(location.hash), begun = field ?? runwayEnd(world.manifest, START.airport, START.runway), begin = scene.lat != null ? { ...begun.end, lat: scene.lat, lon: scene.lon } : begun.end;
-    const flown = scene.state?.ok ? decodeState(scene.state.text) : null, overTile = flown?.ok && (() => {
-      core.setTerrainTile(world.tileBytes); core.init({ lat: begin.lat, lon: begin.lon, heading: begin.true_heading });
+    const flown = scene.state?.ok ? decodeState(scene.state.text) : null, sameGround = () => {
+      core.init({ lat: begin.lat, lon: begin.lon, heading: begin.true_heading });
       return readHeader(core.saveState()).header.terrain === flown.state.header.terrain;
-    })();
-    land = runtime.vehicle === "c172" && !task && !overTile
-      ? await openCountry(core, { country: COUNTRY, lat: begin.lat, lon: begin.lon, fetchBytes: bytes, ...(scene.start === "runway" && scene.lat == null && !field ? { metres: 300 } : {}) })
-        .catch((err) => { console.warn("the country's ground did not load, the airport's alone is flown: " + err); return null; }) : null;
+    }, overTile = flown?.ok && (core.setTerrainTile(world.tileBytes), sameGround());
+    const over = (index) => openCountry(core, { country: { ...COUNTRY, index }, lat: begin.lat, lon: begin.lon, fetchBytes: bytes, ...(scene.start === "runway" && scene.lat == null && !field ? { metres: 300 } : {}) })
+      .catch((err) => { console.warn("the country's ground did not load, the airport's alone is flown: " + err); return null; });
+    if (runtime.vehicle === "c172" && !task && !overTile) {
+      land = await over(COUNTRY.index);
+      // A flight that goes on goes on over the index it was flown over, when there was less of the country, or nothing of it is exact.
+      if (land && flown?.ok && !sameGround()) {
+        let was = null;
+        for (const index of COUNTRY.before) if ((was = await over(index)) && sameGround()) break; else was = null;
+        land = was ?? await over(COUNTRY.index);
+      }
+    } else land = null;
     if (!land) core.setTerrainTile(world.tileBytes);
     refreshPads();
     // An airport nobody has made the ground for, or nobody knows, is said and the usual start is flown.
@@ -2596,7 +2604,7 @@ export async function bootFlight(scene, catalog = null) {
       base: new URL(worldBase, location.href).href, root: new URL("world/", location.href).href, strict: true, aircraft: VISUAL, prepared,
       page: { world, anchor, wind: sceneryWind(sr71 ? "" : scenarioText(initialScenario)).surface, controlGlass: device === "desktop" ? () => !capturing && hands === "keys" : null },
       begin: land ? history_.spot(location.hash) ?? { lat: scene.lat ?? end.lat, lon: scene.lon ?? end.lon } : null,
-      country: land ? { ...COUNTRY, base: new URL(COUNTRY.base, location.href).href } : null,
+      country: land ? { ...COUNTRY, index: land.file, base: new URL(COUNTRY.base, location.href).href } : null,
       sceneryModules, vegetationModule, recorder: meter, late: params.get("late") !== "0",   // ?late=0: no picture until all of it is ready
       clouds: { weather: "scattered", quality: { tier: "high" } },
       status: phase => {

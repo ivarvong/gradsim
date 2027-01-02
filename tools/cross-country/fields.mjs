@@ -1,6 +1,6 @@
 // Every airport of the route chosen with a finger at a phone's size, from the page's plain address: Flight, Start, "Another airport…", its
-// identifier typed, the first line tapped; then the page that opens, and Fly. Nothing is drawn. It needs the ground under them, which the
-// repository has about Westchester alone (bake/country*.py makes the rest).
+// identifier typed, the first line tapped; then the page that opens, and Fly. Nothing is drawn. The ground under them
+// comes from the land's own host (files.js COUNTRY.far), so this needs the network.
 //   node tools/cross-country/fields.mjs            all of them, each in a process of its own
 //   node tools/cross-country/fields.mjs KBKL       one
 import { spawnSync } from "node:child_process";

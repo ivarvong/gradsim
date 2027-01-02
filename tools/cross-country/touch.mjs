@@ -109,5 +109,5 @@ export async function flyByTouch(leg, { to = leg.to, say = () => {}, address = "
 }
 if (import.meta.url === "file://" + process.argv[1]) {
   const n = process.argv[2], leg = JSON.parse(readFileSync(new URL(n ? "./route.json" : "./hpn-dxr.json", import.meta.url), "utf8"))[n ?? 0], t0 = process.hrtime.bigint();
-  const { done } = await flyByTouch(leg, { say: console.log, address: n > 0 ? "?mode=flight&airport=K" + leg.from : undefined }); console.log(JSON.stringify(done, null, 1), Number(process.hrtime.bigint() - t0) / 1e9 + " s"); process.exit(0);
+  const { done } = await flyByTouch(leg, { say: console.log, address: n > 0 ? "?mode=flight&airport=K" + leg.from : undefined }); console.log(JSON.stringify(done, null, 1), Number(process.hrtime.bigint() - t0) / 1e9 + " s"); process.exit(done.touchdown && done.again ? 0 : 1);
 }

@@ -62,7 +62,7 @@ def passes(square, years):
                 try: q = json.loads(get(f"{BUCKET}{at}{name}/{name}.json"))["properties"]
                 except Exception: continue
                 if q.get("eo:cloud_cover", 100) < 30: found.append((q["eo:cloud_cover"] + .25 * q.get("s2:nodata_pixel_percentage", 0), name))
-    return sorted(found)[:10]
+    return sorted(found)
 
 
 def read(scene, band, row, column, w, h):
@@ -103,9 +103,11 @@ def cell(row, column, scenes, only_clear=False):
 def _one(job):
     os.environ.setdefault("GDAL_DISABLE_READDIR_ON_OPEN", "EMPTY_DIR")
     from PIL import Image
-    row, column, scenes, out, picked = job; name = os.path.join(out, f"{row}_{column}.webp")
+    row, column, scenes, out, picked, more = job; name = os.path.join(out, f"{row}_{column}.webp")
     if picked and os.path.exists(name): return row, column, os.path.getsize(name), 1., None
     rgb, water, have = cell(row, column, scenes, picked)
+    # The clearest can all be of one orbit, whose strip ends here (Cheyenne: 38 % of the cell in each of ten): then the passes beside it as well.
+    if picked and more and have.mean() <= .6: rgb, water, have = cell(row, column, scenes + more, picked)
     if picked and .6 < have.mean() < 1:      # what no pass has is out at sea, or a few places: as around them
         from scipy.ndimage import distance_transform_edt
         near = distance_transform_edt(~have, return_distances=False, return_indices=True); rgb, water, have[:] = rgb[tuple(near)], water[tuple(near)], True
@@ -126,7 +128,8 @@ if __name__ == "__main__":
         cells = [c for c in cells if not os.path.exists(os.path.join(a.out, f"{c[0]}_{c[1]}.webp"))]
         of = {tuple(c): squares(*c) for c in cells}; every = sorted(set().union(*of.values())); print(len(cells), "cells,", len(every), "squares", flush=True)
         with ThreadPoolExecutor(24) as t: best = dict(zip(every, t.map(lambda q: passes(q, a.pick), every)))
-    scenes = lambda c: [name for _, name in sorted(sum((best[q] for q in of[tuple(c)]), []))] if a.pick else a.scenes
+    scenes = lambda c: [name for _, name in sorted(sum((best[q][:10] for q in of[tuple(c)]), []))] if a.pick else a.scenes
+    more = lambda c: [name for _, name in sorted(sum((best[q][10:40] for q in of[tuple(c)]), []))] if a.pick else []
     with Pool(a.jobs) as pool:
-        for r in pool.imap_unordered(_one, [(*c, scenes(c), a.out, bool(a.pick)) for c in cells]): print(*r, flush=True); total += r[2]
+        for r in pool.imap_unordered(_one, [(*c, scenes(c), a.out, bool(a.pick), more(c)) for c in cells]): print(*r, flush=True); total += r[2]
     print(f"{total / 1e6:.1f} MB")

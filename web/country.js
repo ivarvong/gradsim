@@ -150,7 +150,7 @@ export async function openCountry(core, { country, lat, lon, fetchBytes, metres 
   const [index, coarse] = await Promise.all([fetchBytes(country.base + country.index), fetchBytes(country.coarse)]);
   const stream = new GroundStream(core, index, (file, priority) => fetchBytes(landAt(country, file), priority));
   if (stream.what(lat, lon) !== "land") return null;
-  stream.coarse = coarse;
+  stream.coarse = coarse; stream.file = country.index;
   overCountry(core, { index, coarse, tiles: [] });
   await stream.pin(lat, lon, metres, true);
   if (later > metres) stream.pin(lat, lon, later).catch(() => {});

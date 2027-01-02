@@ -40,9 +40,10 @@ export const THEN = ["objects", "buildings", "streets"];
  * the continent's coarse tile under what has not been made, and the tile under each world's own start. `home`: the squares that
  * are in `base` (south, west, north, east, by row and column); the others are at `far` (country.js landAt). Every file is named by what is in it. An index is kept for as long as a flight flown over it should replay.
  */
-export const COUNTRY = { base: "world/country/", index: "country-096cfe579dc04142.simland", coarse: "world/conus/conus-180s-229b9c4d414e.simtile.bin",
-  home: [162, -298, 166, -293], far: null,
-  picture: "picture-a7d9bacacd28.json", airports: "airports-e324f66b6c70.json",   // what is drawn of it (lab/hero/data/near.js, world/country-airport.js)
+export const COUNTRY = { base: "world/country/", index: "country-e95c874609c5c922.simland", coarse: "world/conus/conus-180s-229b9c4d414e.simtile.bin",
+  before: ["country-096cfe579dc04142.simland"],      // (to January 2: HPN's 30 squares alone; flight-page.js, a link to a flight of then)
+  home: [162, -298, 166, -293], far: "https://gradsim-land.ivar.workers.dev/",
+  picture: "picture-e0f175bee3f5.json", airports: "airports-4bc78ca1149b.json",   // what is drawn of it (lab/hero/data/near.js, world/country-airport.js)
   under: { "world/": "164_-295-e9d6638704eb4b0a.land.gz" } };
 const BAKED = "lab/hero/world/baked/";   // of Westchester's own photograph: only a surveyed airport reads them
 
