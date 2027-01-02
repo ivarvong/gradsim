@@ -18,20 +18,20 @@ VIEWS = [
     {"name": "phone at noon", "query": "mode=flight&t=2026-06-21T16:00:00Z", "phone": True},
     {"name": "phone at dusk", "query": "mode=flight&t=2026-12-31T21:58:00Z", "phone": True},
     {"name": "phone, SR-71", "query": "mode=flight&vehicle=sr71&t=2026-06-21T20:00:00Z", "phone": True},
-    {"name": "phone, another airport", "query": "mode=flight&airport=KDXR&t=2026-06-21T16:00:00Z", "phone": True},
+    {"name": "phone, another airport", "query": "mode=flight&airport=KDXR&t=2026-06-21T16:00:00Z", "phone": True, "at": (41.37, -73.48)},
     # 1.85 km inside the edge of HPN's own land: it begins there, and the land made on the way takes its place at once (lab/hero/follow.js).
     {"name": "phone, leaving the first land", "query": "mode=flight&lat=41.06&lon=-73.828&h=900&t=2026-06-21T16:00:00Z", "phone": True},
     {"name": "computer at noon", "query": "mode=flight&t=2026-06-21T16:00:00Z"},
     # Ground, colour, woods and roads all come from the land's own host (land/README.md), through the browser's own rules for another host.
-    {"name": "phone, an airport in Utah", "query": "mode=flight&airport=KOGD&t=2026-06-21T18:00:00Z", "phone": True},
+    {"name": "phone, an airport in Utah", "query": "mode=flight&airport=KOGD&t=2026-06-21T18:00:00Z", "phone": True, "at": (41.19, -112.01)},
     {"name": "phone, graphics lost once", "query": "mode=flight&t=2026-06-21T16:00:00Z", "phone": True, "plant": "lost once"},
     {"name": "no light, planted", "query": "mode=flight&t=2026-06-21T16:00:00Z", "phone": True, "plant": "no light"},
 ]
 WHEN = ["1 s after the first picture", "4 s after the first picture", "3 s after everything is in"]
 
 
-def verdict(said, starts=1):
-    """What is wrong with a view, from what the page sent (a list of reports), when it should take `starts` starts. Empty: nothing."""
+def verdict(said, starts=1, at=None):
+    """What is wrong with a view, from what the page sent (a list of reports), when it should take `starts` starts and stand at `at` (latitude, longitude). Empty: nothing."""
     wrong = []
     if any(r["start"] > starts for r in said): wrong.append("the page had to start again")
     said = [r for r in said if r["start"] >= starts]
@@ -45,6 +45,9 @@ def verdict(said, starts=1):
         for kind, what in (("beat", "the page last ran"), ("frame", "the browser last drew")):
             last = [r for r in said if r["kind"] == kind]
             wrong.append(f"{what} at {last[-1]['at']} s" + (f", waiting for {last[-1]['waits']}" if kind == "beat" else "") if last else f"{what}: never")
+    # A page that can't have an airport's land says so and begins at HPN, which is lit as well: where it stands, and on what, is asked.
+    for r in said:
+        if at and r["kind"] == "done" and (max(abs(a - b) for a, b in zip(r.get("at") or (0, 0), at)) > 0.05 or not r.get("land")): wrong.append(f"it stands at {r.get('at')}, over {r.get('land') or 'the land it has with it'}")
     for when in WHEN:
         p = seen.get(when)
         if p is None: wrong.append("no picture " + when)
@@ -95,7 +98,7 @@ def main():
         over = lambda got: any(x["kind"] == "done" for x in got) or planted and any(x["start"] > 1 for x in got)   # that page starts itself again, as it should
         while time.time() - began < WAIT and not over(said.get(name, [])): time.sleep(0.5)
         run("osascript", "-e", 'quit app "Safari"'); time.sleep(2)
-        got = said.get(name, []); wrong = verdict(got, 2 if v.get("plant") == "lost once" else 1); ok = bool(wrong) == planted; bad += not ok
+        got = said.get(name, []); wrong = verdict(got, 2 if v.get("plant") == "lost once" else 1, v.get("at")); ok = bool(wrong) == planted; bad += not ok
         for i, p in enumerate(x for x in got if x["kind"] == "picture" and x["jpg"]):
             open(f"{out}/{name.replace(', ', ' ').replace(' ', '-')}-{i + 1}.jpg", "wb").write(base64.b64decode(p["jpg"].split(",")[-1]))
             if "--log-pictures" in sys.argv: print("@picture", name.replace(" ", "-"), i + 1, p["jpg"].split(",")[-1])

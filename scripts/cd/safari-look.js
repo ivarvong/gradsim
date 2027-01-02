@@ -61,6 +61,6 @@
     for (const t = performance.now(); performance.now() - t < 30000 && !passed("world");) await sleep(200);   // the ground's photograph may still be coming; by the clock: Safari stretches a still page's sleeps
     await sleep(3000); await look("3 s after everything is in");
     const story = (mark) => performance.getEntriesByName("sim:hero-" + mark).at(-1)?.detail ?? "";
-    await tell("done", { wrong, first: story("frame1-gpu"), end: story("finished"), land: land(), waits: window.sim?.unsettled?.() ?? null });
+    await tell("done", { wrong, first: story("frame1-gpu"), end: story("finished"), land: land(), at: ["lat", "lon"].map((k) => (window.sim?.core?.get(k) ?? 0) * 180 / Math.PI), waits: window.sim?.unsettled?.() ?? null });
   })();
 })();

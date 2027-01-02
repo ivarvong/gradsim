@@ -6,6 +6,9 @@ on:
     paths: ["web/files.js", "web/country.js", "tools/cross-country/**", "web/world/country/**", "land/check.mjs", ".github/workflows/land-online.yml"]
 permissions:
   contents: read
+concurrency:
+  group: land-online-${{ github.ref }}
+  cancel-in-progress: true
 jobs:
   read:
     runs-on: ubuntu-24.04

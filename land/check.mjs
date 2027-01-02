@@ -52,6 +52,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
       return b;
     } catch (e) { if (tries === 3) throw e; await new Promise((ok) => setTimeout(ok, 1000 << tries)); }
   };
+  await get(names[0]).catch((e) => { console.log(`${from} does not have the land: ${e.message}`); process.exit(1); });
   await Promise.all(Array.from({ length: 16 }, async () => {
     while (k < names.length) { const name = names[k++]; try { const b = await get(name), no = await wrong(name, b); bytes += b.length; if (no) faults.push(`${name}: ${no}`); } catch (e) { faults.push(`${name}: ${e.message}`); } }
   }));
